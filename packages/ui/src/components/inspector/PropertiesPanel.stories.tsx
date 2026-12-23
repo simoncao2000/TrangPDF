@@ -20,6 +20,15 @@ export const Default: Story = {
   ),
 };
 
+export const SelectedSignature: Story = {
+  /** @returns Properties for the selected signature. */
+  render: () => (
+    <EditorFixture sample="signed">
+      <PropertiesPanel />
+    </EditorFixture>
+  ),
+};
+
 export const Signatures: Story = {
   beforeEach: seedSignatures,
   /** @returns The signature tiles beside a drop target. */

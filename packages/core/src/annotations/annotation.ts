@@ -39,6 +39,7 @@ export type HighlightAnnotation = TextMarkupAnnotation;
 /** Freehand drawing, also used for drawn signatures. */
 export interface InkAnnotation extends AnnotationBase {
   readonly kind: "ink";
+  readonly signature?: true;
   readonly strokes: readonly (readonly PdfPoint[])[];
   readonly lineWidth: number;
 }
@@ -69,6 +70,7 @@ export interface ImageFile {
 /** A picture placed on the page, stretched to fill `rect`. PDFium draws it. */
 export interface ImageAnnotation extends AnnotationBase {
   readonly kind: "image";
+  readonly signature?: true;
   /** The picture, when the image is first written; read back records do not carry it. */
   readonly image?: ImageFile;
 }
@@ -115,6 +117,15 @@ export type EditableAnnotation = Exclude<Annotation, OtherAnnotation>;
  */
 export function isEditable(annotation: Annotation): annotation is EditableAnnotation {
   return annotation.kind !== "other";
+}
+
+/**
+ * Reports whether the annotation is a signature.
+ * @param annotation The annotation to check.
+ * @returns Whether the annotation is a signature.
+ */
+export function isSignature(annotation: Annotation): boolean {
+  return "signature" in annotation && annotation.signature === true;
 }
 
 /**

@@ -73,6 +73,7 @@ export function SignatureTile({ signature, selected }: { signature: SavedSignatu
       target.onCreate({
         id,
         kind: "image",
+        signature: true,
         rect,
         color: style.color,
         opacity: 1,

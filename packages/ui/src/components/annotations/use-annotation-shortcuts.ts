@@ -4,12 +4,13 @@ import { useEditorServices } from "../../editor/hooks";
 import { useShortcuts } from "../../hooks/use-shortcut";
 import { useAnnotationUi } from "../../state/annotation-store";
 import { useToast } from "../../state/toast-store";
-import { ANNOTATION_NAMES } from "./annotation-display";
+import { annotationName } from "./annotation-display";
 
 /**
  * Keys for the selected annotation: Delete or Backspace removes it (with an Undo toast), Escape
  * lets go of it.
  * @param enabled Turn off while a dialog is open.
+ * @returns Nothing.
  */
 export function useAnnotationShortcuts(enabled: boolean): void {
   const { session } = useEditorServices();
@@ -23,7 +24,7 @@ export function useAnnotationShortcuts(enabled: boolean): void {
     select(null);
     if (!target) return;
     session.dispatch((content) => deleteAnnotations(content, selected.pageId, [target]));
-    show(`${ANNOTATION_NAMES[target.kind]} deleted`, { action: { label: "Undo", run: () => session.undo() } });
+    show(`${annotationName(target)} deleted`, { action: { label: "Undo", run: () => session.undo() } });
   }, [session, selected, select, show]);
 
   useShortcuts(

@@ -106,7 +106,7 @@ test("flatten export in Quick Look and the app", async ({ page }, info) => {
   await page.getByLabel("contact", { exact: true }).check();
   await sign(page, false);
   await palette(page, ">Select");
-  await expect(page.locator('[data-annotation][aria-label="Image"]')).toHaveCount(1);
+  await expect(page.locator('[data-annotation][aria-label="Signature"]')).toHaveCount(1);
   // Form pages contain only widgets. Append a selectable corpus line for the markup operation.
   await append(page, "text.pdf");
   await palette(page, ":2");
@@ -276,7 +276,7 @@ test("phone gestures, markup menu, page menu and tap-to-sign", async ({ page }, 
   await palette(page, ">Back to reading");
   await sign(page, true);
   await palette(page, ">Select");
-  await expect(page.locator('[data-annotation][aria-label="Image"]')).toHaveCount(1);
+  await expect(page.locator('[data-annotation][aria-label="Signature"]')).toHaveCount(1);
 });
 
 /** @param fixtures Playwright fixtures. @returns After checking the first-use menu and dismissal. */

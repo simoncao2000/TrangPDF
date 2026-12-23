@@ -8,7 +8,7 @@ import type { Command, CommandEngine } from "../document/commands";
 import type { DocumentContent } from "../document/document-state";
 import { pageEditCommand } from "../document/page-edit-command";
 import type { PageAddress } from "../engine/protocol";
-import type { Annotation, AnnotationKind, EditableAnnotation } from "./annotation";
+import { isSignature, type Annotation, type AnnotationKind, type EditableAnnotation } from "./annotation";
 
 const KIND_LABELS: Record<AnnotationKind, string> = {
   highlight: "highlight",
@@ -27,6 +27,15 @@ const KIND_LABELS: Record<AnnotationKind, string> = {
 };
 
 /**
+ * Names an annotation in undo and redo commands.
+ * @param annotation The affected annotation.
+ * @returns Its command label.
+ */
+function commandName(annotation: Annotation): string {
+  return isSignature(annotation) ? "signature" : KIND_LABELS[annotation.kind];
+}
+
+/**
  * Adds an annotation to a page.
  * @param content The current content.
  * @param pageId The page.
@@ -34,7 +43,7 @@ const KIND_LABELS: Record<AnnotationKind, string> = {
  * @returns The command.
  */
 export function addAnnotation(content: DocumentContent, pageId: string, annotation: EditableAnnotation): Command {
-  return pageEditCommand(content, pageId, `Add ${KIND_LABELS[annotation.kind]}`, {
+  return pageEditCommand(content, pageId, `Add ${commandName(annotation)}`, {
     apply: (engine, at) => engine("putAnnotation", { ...at, annotation }),
     undo: (engine, at) => engine("removeAnnotation", { ...at, id: annotation.id }),
   });
@@ -54,7 +63,7 @@ export function editAnnotation(
   before: EditableAnnotation,
   after: EditableAnnotation,
 ): Command {
-  return pageEditCommand(content, pageId, `Edit ${KIND_LABELS[after.kind]}`, {
+  return pageEditCommand(content, pageId, `Edit ${commandName(after)}`, {
     apply: (engine, at) => engine("putAnnotation", { ...at, annotation: after }),
     undo: (engine, at) => engine("putAnnotation", { ...at, annotation: before }),
   });
@@ -78,9 +87,7 @@ export function deleteAnnotations(
     ...(annotation.replies ?? []).map((reply) => reply.id),
   ]);
   const label =
-    annotations.length === 1
-      ? `Delete ${KIND_LABELS[annotations[0]!.kind]}`
-      : `Delete ${annotations.length} annotations`;
+    annotations.length === 1 ? `Delete ${commandName(annotations[0]!)}` : `Delete ${annotations.length} annotations`;
   // Every call is sent before any is awaited, so they reach the worker in order.
   const each = (engine: CommandEngine, at: PageAddress, method: "removeAnnotation" | "restoreAnnotation") =>
     Promise.all(ids.map((id) => engine(method, { ...at, id })));

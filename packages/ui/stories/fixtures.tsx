@@ -20,12 +20,19 @@ import encryptedPdf from "../../../test-corpus/encrypted-harbour.pdf?url";
 import { useAnnotationUi } from "../src/state/annotation-store";
 import { useTextSelection } from "../src/state/text-selection-store";
 import { useViewer } from "../src/state/viewer-store";
-import { mark, rect, textObject } from "./sample-data";
+import { mark, rect, signatureMark, textObject } from "./sample-data";
 import { useEditorServices } from "../src/editor/hooks";
 import { usePageDrawInfo } from "../src/components/viewer/use-page-geometry";
 
-export type Sample = "threePages" | "text" | "form" | "encrypted" | "highlighted" | "empty";
-const samples = { threePages, text: textPdf, highlighted: textPdf, form: formPdf, encrypted: encryptedPdf };
+export type Sample = "threePages" | "text" | "form" | "encrypted" | "highlighted" | "signed" | "empty";
+const samples = {
+  threePages,
+  text: textPdf,
+  highlighted: textPdf,
+  signed: textPdf,
+  form: formPdf,
+  encrypted: encryptedPdf,
+};
 
 /**
  * Creates a routed preview with its own worker and workspace.
@@ -49,6 +56,7 @@ export function EditorFixture({
     const engine = new EngineClient(spawnEngineWorker());
     const workspace = createWorkspace(() => createDocumentSession(engine));
     let active = true;
+    const previousAnnotationUi = useAnnotationUi.getState();
     /** @returns Nothing once the preview is ready. */
     const load = async () => {
       await engine.call("init", { wasmUrl: new URL(wasmUrl, window.location.href).href }).promise;
@@ -60,11 +68,16 @@ export function EditorFixture({
         return { name: "Sample.pdf", bytes: await response.arrayBuffer() };
       };
       if (sample !== "empty") await workspace.open(await open());
-      if (sample === "highlighted") {
+      if (sample === "highlighted" || sample === "signed") {
         const session = workspace.activeSession();
         const page = session.store.getState().pages[0]!;
-        session.dispatch((content) => addAnnotation(content, page.id, mark));
+        const annotation = sample === "highlighted" ? mark : signatureMark;
+        session.dispatch((content) => addAnnotation(content, page.id, annotation));
         await session.settled();
+        if (active && sample === "signed") {
+          useAnnotationUi.getState().setTool("select");
+          useAnnotationUi.getState().select({ pageId: page.id, id: annotation.id });
+        }
       }
       if (!active) return;
       setServices({
@@ -89,6 +102,7 @@ export function EditorFixture({
     });
     return () => {
       active = false;
+      if (sample === "signed") useAnnotationUi.setState(previousAnnotationUi);
       engine.dispose();
     };
   }, [sample]);
