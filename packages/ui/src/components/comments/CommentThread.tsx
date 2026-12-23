@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { useAnnotationUi } from "../../state/annotation-store";
-import { ANNOTATION_NAMES, cssColor } from "../annotations/annotation-display";
+import { annotationName, cssColor } from "../annotations/annotation-display";
 import { CommentBody } from "./CommentBody";
 import { CommentComposer } from "./CommentComposer";
 import { relativeTime } from "./relative-time";
@@ -60,13 +60,14 @@ export function CommentThread({ pageId, annotation, open, onOpen }: CommentThrea
   const [editing, setEditing] = useState(false);
   const { comment, replies = [] } = annotation;
   const plain = comment ? commentText(comment.body) : "";
-  const name = ANNOTATION_NAMES[annotation.kind];
+  const name = annotationName(annotation);
   const quote = annotation.kind === "highlight" ? annotation.quote : undefined;
 
   const body = (
     <>
       <ThreadHead
         kind={annotation.kind}
+        name={name}
         color={cssColor(annotation.color)}
         author={comment?.author || name}
         time={relativeTime(comment?.modified ?? null)}
@@ -138,6 +139,7 @@ export function CommentThread({ pageId, annotation, open, onOpen }: CommentThrea
 
 interface ThreadHeadProps {
   readonly kind: AnnotationKind;
+  readonly name: string;
   /** The annotation's colour, which tints its icon. */
   readonly color: string;
   readonly author: string | undefined;
@@ -148,34 +150,44 @@ interface ThreadHeadProps {
 
 /**
  * The first line of a thread: what kind of mark it is, who wrote the comment, and when.
- * @param props Kind, colour, author, time and the delete callback.
+ * @param props Kind, name, colour, author, time and the delete callback.
  * @returns The line.
  */
-function ThreadHead({ kind, color, author, time, onDelete }: ThreadHeadProps) {
+function ThreadHead({ kind, name, color, author, time, onDelete }: ThreadHeadProps) {
   const Icon = KIND_ICONS[kind];
   return (
     <div className="flex items-center gap-2">
       <span
         className="grid size-5.5 shrink-0 place-items-center rounded-xs text-ink"
         style={{ backgroundColor: `color-mix(in srgb, ${color} 35%, transparent)` }}
-        title={ANNOTATION_NAMES[kind]}
+        title={name}
       >
         <Icon className="size-3.5" aria-hidden="true" />
       </span>
       <span className="truncate text-xs font-semibold text-ink">{author}</span>
       <span className="ml-auto shrink-0 text-xs text-muted">{time}</span>
-      {onDelete && (
-        <button
-          type="button"
-          aria-label={`Delete ${ANNOTATION_NAMES[kind].toLowerCase()}`}
-          title={`Delete ${ANNOTATION_NAMES[kind].toLowerCase()} (Delete)`}
-          onClick={onDelete}
-          className="grid size-6 shrink-0 place-items-center rounded-xs text-muted transition-colors duration-(--duration-press) hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-focus focus-visible:outline-none"
-        >
-          <Trash2 className="size-3.5" aria-hidden="true" />
-        </button>
-      )}
+      {onDelete && <DeleteMarkButton name={name} onDelete={onDelete} />}
     </div>
+  );
+}
+
+/**
+ * Deletes an annotation from its thread or directly from the page.
+ * @param props The annotation name and delete callback.
+ * @returns The delete button.
+ */
+export function DeleteMarkButton({ name, onDelete }: { readonly name: string; onDelete(): void }) {
+  const label = `Delete ${name.toLowerCase()}`;
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={`${label} (Delete)`}
+      onClick={onDelete}
+      className="grid size-6 shrink-0 place-items-center rounded-xs text-muted transition-colors duration-(--duration-press) hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-focus focus-visible:outline-none pointer-coarse:size-11"
+    >
+      <Trash2 className="size-3.5" aria-hidden="true" />
+    </button>
   );
 }
 

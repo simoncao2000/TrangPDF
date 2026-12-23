@@ -207,14 +207,19 @@ export async function stroke(page: Page, tool: string, line: { x: number; y: num
   await page.mouse.up();
 }
 
-/** @param page Browser tab. @param touch Place with touchscreen. @returns After placing the signature. */
-/** @param page Browser tab. @param touch Place with touchscreen. @returns After the signature is placed. */
-export async function sign(page: Page, touch: boolean) {
+/**
+ * Places a typed signature.
+ * @param page Browser tab.
+ * @param touch Place with touchscreen.
+ * @param horizontalPosition Fraction of the page width for a mouse drop.
+ * @returns After the signature is placed.
+ */
+export async function sign(page: Page, touch: boolean, horizontalPosition = 0.5) {
   await palette(page, ">Fit page");
   await palette(page, ">Sign");
   const dialog = page.getByRole("dialog", { name: "Add your signature" });
   const box = await bounds(await rendered(page));
-  const x = box.x + box.width * 0.5;
+  const x = box.x + box.width * horizontalPosition;
   // Desktop: bottom of the page, clear of the form fields. Phone: upper page, clear of the floating tool card.
   const y = box.y + box.height * (touch ? 0.3 : 0.9);
   if (touch) await page.getByRole("toolbar", { name: "Tools" }).getByRole("button", { name: /^Sign/ }).tap();
@@ -236,7 +241,7 @@ export async function sign(page: Page, touch: boolean) {
     await page.mouse.move(x, y, { steps: 12 });
     await page.mouse.up();
   }
-  await expect(page.locator('[data-page] [data-annotation][aria-label="Image"]')).toHaveCount(1);
+  await expect(page.locator('[data-page] [data-annotation][aria-label="Signature"]')).toHaveCount(1);
 }
 
 /**

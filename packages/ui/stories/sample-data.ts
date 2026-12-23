@@ -66,6 +66,24 @@ export const mark = {
   comment: { body, author: "Linh", modified: null },
 } satisfies Annotation;
 
+export const signatureMark = {
+  id: "sample-signature",
+  kind: "ink",
+  signature: true,
+  rect: { ...rect, height: 30 },
+  strokes: [
+    [
+      { x: rect.x + 2, y: rect.y + 3 },
+      { x: rect.x + 12, y: rect.y + 27 },
+      { x: rect.x + 23, y: rect.y + 5 },
+      { x: rect.x + 42, y: rect.y + 12 },
+    ],
+  ],
+  lineWidth: 2,
+  opacity: 1,
+  color,
+} satisfies Annotation;
+
 export const box = {
   id: "sample-box",
   kind: "textBox",

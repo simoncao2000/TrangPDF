@@ -1,8 +1,8 @@
 /** Names and colours for showing annotations in the interface. */
-import type { Annotation, Rgb } from "@pdf-editor/core";
+import { isSignature, type Annotation, type Rgb } from "@pdf-editor/core";
 
 /** What each kind is called in labels, toasts and screen readers. */
-export const ANNOTATION_NAMES: Record<Annotation["kind"], string> = {
+const ANNOTATION_NAMES: Record<Annotation["kind"], string> = {
   highlight: "Highlight",
   underline: "Underline",
   strikeout: "Strikethrough",
@@ -17,6 +17,15 @@ export const ANNOTATION_NAMES: Record<Annotation["kind"], string> = {
   textBox: "Text box",
   other: "Annotation",
 };
+
+/**
+ * Names an annotation for labels, toasts and screen readers.
+ * @param annotation The annotation to name.
+ * @returns Its display name.
+ */
+export function annotationName(annotation: Annotation): string {
+  return isSignature(annotation) ? "Signature" : ANNOTATION_NAMES[annotation.kind];
+}
 
 /**
  * A CSS colour from 0–255 channels.
