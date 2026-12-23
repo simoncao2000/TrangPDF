@@ -1,5 +1,5 @@
 import { commitAddedText } from "../page-text/draft-commands";
-import { useFrameMove } from "../text-format/FrameEdges";
+import { useFrameMove, type PenOffset } from "../text-format/FrameEdges";
 import {
   CSS_PIXELS_PER_POINT,
   missingFontCharacter,
@@ -45,6 +45,8 @@ import {
   type FormatToggle,
 } from "../text-format/use-text-style";
 import { useTextPageColors } from "../text-format/use-text-page-colors";
+
+import { usePageTextObjects } from "./use-page-annotations";
 
 interface NewTextEditorProps {
   readonly at: ScreenPoint;
@@ -94,7 +96,6 @@ function Draft({
   revision,
   onDone,
 }: NewTextEditorProps & { readonly defaults: RunStyle }) {
-  const movement = useFrameMove({ inset: 0 });
   const [editor] = useLexicalComposerContext();
   const { session } = useEditorServices();
   const wide = useMediaQuery(WIDE_LAYOUT_QUERY);
@@ -112,7 +113,9 @@ function Draft({
   const trigger = useRef<HTMLElement | null>(null);
   const returnToEditor = useRef(false);
   const finished = useRef(false);
-  const firstBaseline = useRef(0);
+  const pen = useRef<PenOffset>(undefined);
+  const lines = usePageTextObjects(pageId, revision, true);
+  const movement = useFrameMove({ inset: 0, lines, frame, origin: pen, typed: true });
   const pageColors = useTextPageColors(pageId, revision);
 
   /** @returns Nothing. */
@@ -140,7 +143,7 @@ function Draft({
     const origin = screenToPdf(
       {
         x: at.x + movement.offsetRef.current.x,
-        y: at.y + movement.offsetRef.current.y + firstBaseline.current,
+        y: at.y + movement.offsetRef.current.y + (pen.current?.baseline ?? 0),
       },
       frame,
     );
@@ -178,7 +181,7 @@ function Draft({
       const root = editor.getRootElement();
       if (root) {
         const lines = editorTextRuns(editor.getEditorState(), defaults);
-        firstBaseline.current = alignDraft(root, lines, { scale, fontSize });
+        pen.current = { start: 0, baseline: alignDraft(root, lines, { scale, fontSize }) };
       }
     };
     align();

@@ -1,16 +1,17 @@
-import { TEXT_OUTLINE_GAP } from "./frame-edge";
-import { useLayoutEffect, useRef, useState } from "react";
+import { displayedSize, type ScreenPoint } from "@pdf-editor/core";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { onFrameEdge } from "./frame-edge";
 import { insetBox, pointerDelta } from "./frame-move";
 import { SnapGuides } from "./SnapGuides";
 import {
-  snapCandidates,
   snapMove,
   snapThreshold,
+  textSnapBoxes,
   type SnapBox,
-  type SnapCandidates,
   type SnapGuideLines,
+  type SnapPage,
+  type TextSnapTargets,
 } from "./snap-guides";
 
 const ZERO = { x: 0, y: 0 };
@@ -18,67 +19,73 @@ const ZERO = { x: 0, y: 0 };
 /** Inset the move outline enough to keep its hit band outside the edited text. */
 const FRAME_OUTLINE_INSET = 2;
 
-/** Marks the page's outlined text lines so a moving frame can line up with them. */
-export const TEXT_LINE_ATTRIBUTE = "data-text-line";
-
-/** Carries a text line's baseline (page-local pixels) so a moving frame can line its own baseline up with it. */
-export const TEXT_BASELINE_ATTRIBUTE = "data-text-baseline";
-
-/** What the frame needs to know about the text it wraps. */
-export interface FrameMoveOptions {
+interface FrameMoveOptions extends TextSnapTargets {
   /** How far the frame extends beyond the text on each side (default: the outline inset). */
   readonly inset?: number;
-  /** The edited line's id, so it never snaps to its own original position. */
-  readonly skip?: string;
-  /** Distance from the frame's top to the text baseline, when known. */
-  readonly baseline?: number;
+  /** From the frame's top left to where the first line's pen starts, as far as each is known. */
+  readonly origin?: PenOffset | RefObject<PenOffset | undefined>;
+  /** Whether the text was typed here, so its own width counts instead of the frame's. */
+  readonly typed?: boolean;
 }
-/**
- * @param page The page element.
- * @param pageBox The page's bounds on screen.
- * @param skip The text line (by id) that is being edited, if any.
- * @returns The other text lines' boxes in page-local pixels.
- */
-function textLineBoxes(page: Element, pageBox: DOMRect, skip?: string): SnapBox[] {
-  const boxes: SnapBox[] = [];
-  for (const line of page.querySelectorAll(`[${TEXT_LINE_ATTRIBUTE}]`)) {
-    if (line.getAttribute(TEXT_LINE_ATTRIBUTE) === skip || line.classList.contains("invisible")) continue;
-    const rect = line.getBoundingClientRect();
-    const baseline = Number(line.getAttribute(TEXT_BASELINE_ATTRIBUTE));
-    boxes.push({
-      ...(line.hasAttribute(TEXT_BASELINE_ATTRIBUTE) && Number.isFinite(baseline) ? { baseline } : {}),
-      left: rect.left - pageBox.left + TEXT_OUTLINE_GAP,
-      right: rect.right - pageBox.left - TEXT_OUTLINE_GAP,
-      top: rect.top - pageBox.top + TEXT_OUTLINE_GAP,
-      bottom: rect.bottom - pageBox.top - TEXT_OUTLINE_GAP,
-    });
-  }
-  return boxes;
+
+/** Distances from a frame's top left corner, in screen pixels. */
+export interface PenOffset {
+  readonly start?: number | undefined;
+  readonly baseline?: number | undefined;
 }
 
 /**
- * @param frame The frame's bounds on screen at pointer down.
- * @param pageBox The page's bounds on screen.
- * @param inset How far the frame extends beyond its text.
- * @param baseline Distance from the frame's top to the text baseline, if known.
- * @returns The wrapped text's box in page-local pixels.
+ * @param line The first line's box in page-local pixels.
+ * @param outline The frame's top left corner in page-local pixels.
+ * @returns Where the line's pen starts within the frame, as far as it is known.
  */
-function draggedBox(frame: DOMRect, pageBox: DOMRect, inset: number, baseline?: number): SnapBox {
-  const text = insetBox(frame, inset);
+export function penOffset(line: SnapBox, outline: ScreenPoint): PenOffset {
   return {
-    left: text.left - pageBox.left,
-    right: text.right - pageBox.left,
-    top: text.top - pageBox.top,
-    bottom: text.bottom - pageBox.top,
-    ...(baseline === undefined ? {} : { baseline: frame.top - pageBox.top + baseline }),
+    start: line.start === undefined ? undefined : line.start - outline.x,
+    baseline: line.baseline === undefined ? undefined : line.baseline - outline.y,
   };
 }
 
 /**
- * @param options The text inset, the line being edited and its baseline offset.
+ * @param frame The frame around the text.
+ * @returns The right edge of its widest typed line in client pixels, or undefined when it is empty.
+ */
+function typedRight(frame: Element): number | undefined {
+  const rights = Array.from(
+    frame.querySelectorAll("[data-lexical-text]"),
+    /** @param text One styled span. @returns Its right edge. */
+    (text) => text.getBoundingClientRect().right,
+  );
+  return rights.length ? Math.max(...rights) : undefined;
+}
+
+/**
+ * @param frame The frame at pointer down.
+ * @param page The page's top left corner in client pixels, inside its border.
+ * @param options The frame's inset, pen offsets and whether its text was typed.
+ * @returns The wrapped text's box in page-local pixels.
+ */
+function draggedBox(frame: Element, page: ScreenPoint, options: FrameMoveOptions): SnapBox {
+  const outer = frame.getBoundingClientRect();
+  const text = insetBox(outer, options.inset ?? FRAME_OUTLINE_INSET);
+  const { origin } = options;
+  const { start, baseline } = (origin && "current" in origin ? origin.current : origin) ?? {};
+  const right = options.typed ? (typedRight(frame) ?? text.left) : text.right;
+  return {
+    left: text.left - page.x,
+    right: right - page.x,
+    top: text.top - page.y,
+    bottom: text.bottom - page.y,
+    ...(start === undefined ? {} : { start: outer.left - page.x + start }),
+    ...(baseline === undefined ? {} : { baseline: outer.top - page.y + baseline }),
+  };
+}
+
+/**
+ * @param options The page's text targets, text inset and pen offsets.
  * @returns A marker for the outline, its live translation, and its translation at commit time.
  */
-export function useFrameMove(options: FrameMoveOptions = {}) {
+export function useFrameMove(options: FrameMoveOptions) {
   const latest = useRef(options);
   useLayoutEffect(() => {
     latest.current = options;
@@ -98,9 +105,9 @@ export function useFrameMove(options: FrameMoveOptions = {}) {
           id: number;
           start: typeof ZERO;
           initial: typeof ZERO;
-          box: DOMRect;
-          page: DOMRect;
-          candidates: SnapCandidates;
+          box: SnapBox;
+          page: SnapPage;
+          targets: readonly SnapBox[];
         }
       | undefined;
     let hover: HTMLElement | SVGElement | undefined;
@@ -137,16 +144,15 @@ export function useFrameMove(options: FrameMoveOptions = {}) {
       event.preventDefault();
       event.stopPropagation();
       const pageBox = page.getBoundingClientRect();
+      // The page's text is placed inside its border.
+      const corner = { x: pageBox.left + page.clientLeft, y: pageBox.top + page.clientTop };
       drag = {
         id: event.pointerId,
         start: { x: event.clientX, y: event.clientY },
         initial: offsetRef.current,
-        box: frame.getBoundingClientRect(),
-        page: pageBox,
-        candidates: snapCandidates({
-          boxes: textLineBoxes(page, pageBox, latest.current.skip),
-          page: { width: pageBox.width, height: pageBox.height },
-        }),
+        box: draggedBox(frame, corner, latest.current),
+        page: displayedSize(latest.current.frame),
+        targets: textSnapBoxes(latest.current),
       };
       frame.setPointerCapture(event.pointerId);
     }
@@ -162,12 +168,12 @@ export function useFrameMove(options: FrameMoveOptions = {}) {
     function move(event: PointerEvent) {
       if (drag) {
         if (drag.id !== event.pointerId) return;
-        const { start, initial, box, page: pageBox, candidates } = drag;
+        const { start, initial, box, page: size, targets } = drag;
         const result = snapMove({
-          box: draggedBox(box, pageBox, latest.current.inset ?? FRAME_OUTLINE_INSET, latest.current.baseline),
+          box,
           delta: pointerDelta(start, { x: event.clientX, y: event.clientY }),
-          candidates,
-          page: { width: pageBox.width, height: pageBox.height },
+          targets,
+          page: size,
           threshold: snapThreshold(event.pointerType),
           disabled: event.altKey,
         });

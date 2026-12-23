@@ -6,7 +6,8 @@ import {
   TEXT_OUTLINE_GAP,
   textFrameRect,
 } from "../text-format/frame-edge";
-import { useFrameMove } from "../text-format/FrameEdges";
+import { screenBoxOf } from "../text-format/snap-guides";
+import { penOffset, useFrameMove } from "../text-format/FrameEdges";
 import {
   CSS_PIXELS_PER_POINT,
   pdfToScreen,
@@ -50,6 +51,8 @@ import { useTextStyleDraft } from "../text-format/use-text-style";
 import { usePaperColour, usePlacedCaret, useRevealOnTouch, useSourceFaces } from "./page-editor-hooks";
 import { PageTextControls } from "./PageTextControls";
 import { focusZoomFactor, TOUCH_POINTER_QUERY } from "./focus-zoom";
+
+import { usePageTextObjects } from "../annotations/use-page-annotations";
 
 interface PageTextEditorProps {
   readonly object: PageTextObject;
@@ -122,11 +125,15 @@ function Draft({
   readonly defaults: RunStyle;
 }) {
   const outline = textFrameRect(object.bounds, frame);
-  const frameBaseline = source[0]?.baseline;
+  const lines = usePageTextObjects(pageId, revision, true);
+  const [edited, setEdited] = useState(false);
   const movement = useFrameMove({
+    lines,
+    frame,
     inset: TEXT_OUTLINE_GAP,
-    skip: object.id,
-    ...(frameBaseline ? { baseline: pdfToScreen(frameBaseline, frame).y - outline.y } : {}),
+    skip: [object.id],
+    origin: penOffset(screenBoxOf(object, frame), outline),
+    typed: edited,
   });
   const [editor] = useLexicalComposerContext();
   const { session } = useEditorServices();
@@ -141,7 +148,6 @@ function Draft({
   useTextStyleDraft(editor, pageId, defaults, true);
   const facesReady = useSourceFaces(session, pageId, source);
   const marker = useRef<HTMLSpanElement>(null);
-  const [edited, setEdited] = useState(false);
   // Until something changes the page's own ink stays in view, whatever face the browser has for it.
   const ink = !edited && movement.offset.x === 0 && movement.offset.y === 0;
   useEffect(
