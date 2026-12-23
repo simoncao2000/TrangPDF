@@ -332,7 +332,7 @@ function Draft({
             <ContentEditable
               aria-label="New text"
               spellCheck
-              className="min-w-full whitespace-pre caret-paper-focus outline-none"
+              className="min-w-full whitespace-pre antialiased caret-paper-focus outline-none"
             />
           }
           ErrorBoundary={LexicalErrorBoundary}

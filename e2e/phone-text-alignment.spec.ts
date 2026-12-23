@@ -21,12 +21,7 @@ async function zoomTo(page: Page, zoom: number) {
 
 for (const { name, line, baseline, embedded } of fixtures) {
   for (const zoom of [0.5, 1]) {
-    test(`phone gestures align PDF text in ${name} at ${zoom * 100}%`, async ({
-      page,
-      browser,
-      browserName,
-      baseURL,
-    }) => {
+    test(`phone gestures align PDF text in ${name} at ${zoom * 100}%`, async ({ page, browser, baseURL }) => {
       expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
       await page.addInitScript(() => {
         const load = FontFace.prototype.load;
@@ -76,7 +71,7 @@ for (const { name, line, baseline, embedded } of fixtures) {
         await caretInsideWord(root, "Courier", 1);
       }
       const draft = await draftInk(root);
-      if (embedded && browserName === "webkit") expect(draft.faces).toHaveLength(embedded);
+      if (embedded) expect(draft.faces).toHaveLength(embedded);
       const deltas = offset(draft);
       console.log(name, zoom, "ready", deltas, draft.size, draft.family);
       expect(draft.size).toBeGreaterThanOrEqual(16);
