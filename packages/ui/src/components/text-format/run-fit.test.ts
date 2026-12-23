@@ -68,3 +68,18 @@ it("counts the gap the page leaves before the next run", () => {
   expect(first!.ratio).toBe((42 * 2) / 40);
   expect(second!.ratio).toBe(60 / 35);
 });
+
+it("keeps the page's width for a space that starts the line in its own run", () => {
+  const ctx = {
+    font: "",
+    measureText: () => ({ width: 3, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 0 }),
+  } as unknown as CanvasRenderingContext2D;
+  const run = { font: "12px fixture", loadedFace: "fixture" };
+  const [blank, word] = measureSource(ctx, [
+    { ...run, text: " ", advance: 5.5 },
+    { ...run, text: "E", originalWidth: 3 },
+  ]);
+
+  expect(blank).toEqual({ ratio: 1, spacing: { face: "fixture", pixels: 2.5 }, blankStart: true });
+  expect(word!.blankStart).toBeUndefined();
+});
