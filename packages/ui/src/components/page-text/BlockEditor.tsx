@@ -369,7 +369,7 @@ function Draft({
                 aria-multiline
                 spellCheck
                 className={
-                  "relative min-w-full whitespace-pre-wrap caret-paper-focus outline-none " +
+                  "relative min-w-full whitespace-pre-wrap antialiased caret-paper-focus outline-none " +
                   "[overflow-wrap:normal] [&_[data-lexical-text]]:leading-[0]"
                 }
               />

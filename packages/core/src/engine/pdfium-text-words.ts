@@ -11,7 +11,7 @@ import { MIN_SPACE_EM, TextMeasure, widthOf, type FontFace } from "./pdfium-text
 import { TextObjectAccess, type TextPlacement } from "./pdfium-text-object";
 
 /** Word gap used when the original line has none to measure (a single word), in em. */
-const DEFAULT_WORD_GAP_EM = 0.3;
+export const DEFAULT_WORD_GAP_EM = 0.3;
 
 /** A word and where it starts along the line's baseline, from the line's origin. */
 interface PlacedWord {

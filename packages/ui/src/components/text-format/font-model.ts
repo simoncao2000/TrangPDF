@@ -315,8 +315,9 @@ export async function activateDocumentFont(
   const { pageId, session, signal } = activation;
   const { id, document: source } = choice;
   if (!source || choices.has(id)) return;
-  const face = source.bytes
-    ? await new FontFace(`pdf-face-${id}`, source.bytes, {
+  const program = source.preview ?? source.bytes;
+  const face = program
+    ? await new FontFace(`pdf-face-${id}`, program, {
         weight: source.style.bold ? "700" : "400",
         style: source.style.italic ? "italic" : "normal",
       }).load()
@@ -328,7 +329,7 @@ export async function activateDocumentFont(
     if (!pages.some(({ id }) => id === pageId)) releaseDocumentFont(id);
   });
   choices.set(id, {
-    choice: { ...choice, document: { ...source, bytes: undefined } },
+    choice: { ...choice, document: { ...source, bytes: undefined, preview: undefined } },
     face,
     pageId,
     session,

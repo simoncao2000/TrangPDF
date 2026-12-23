@@ -325,7 +325,7 @@ function Draft({
                 enterKeyHint="done"
                 spellCheck
                 className={
-                  "relative min-w-full whitespace-pre caret-paper-focus outline-none " +
+                  "relative min-w-full whitespace-pre antialiased caret-paper-focus outline-none " +
                   (ink ? "[-webkit-text-fill-color:transparent] [&_*]:decoration-transparent!" : "")
                 }
               />

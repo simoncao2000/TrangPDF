@@ -132,6 +132,18 @@ export class TextObjectAccess {
   }
 
   /**
+   * The Unicode text of a whole page.
+   * @param textPage The page's loaded text page.
+   * @returns Its text.
+   */
+  readPageText(textPage: number): string {
+    const count = this.pdfium.FPDFText_CountChars(textPage);
+    return this.heap.readWideString(
+      (ptr) => 2 * (ptr ? this.pdfium.FPDFText_GetText(textPage, 0, count, ptr) : count + 1),
+    );
+  }
+
+  /**
    * Loads a page's text page, runs `work`, and closes it.
    * @param page A loaded page.
    * @param work What to do with the text page.

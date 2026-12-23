@@ -400,7 +400,7 @@ export function createEngineHost(deps: EngineHostDeps): { receive(request: Engin
     },
     async getPageFonts(at) {
       const fonts = unwrap(requireEngine().getPageFonts(at));
-      return [fonts, fonts.flatMap(({ bytes }) => (bytes ? [bytes] : []))];
+      return [fonts, fonts.flatMap(({ bytes, preview }) => [bytes, preview].filter((font) => font !== undefined))];
     },
     async prepareFont({ bytes }) {
       try {

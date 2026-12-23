@@ -66,7 +66,10 @@ export function useSourceFaces(session: DocumentSession, pageId: string, source:
               .map((font) => {
                 const choice = pageFontChoice(documentChoiceId(session, pageId, font.id), font);
                 return activateDocumentFont(choice, activation).catch(() =>
-                  activateDocumentFont({ ...choice, document: { ...font, bytes: undefined } }, activation),
+                  activateDocumentFont(
+                    { ...choice, document: { ...font, bytes: undefined, preview: undefined } },
+                    activation,
+                  ),
                 );
               }),
           );

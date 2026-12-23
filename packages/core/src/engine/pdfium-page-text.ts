@@ -31,6 +31,7 @@ import {
 import { canSubsetFont, fontTable, missingFontCharacter } from "../page-text/sfnt";
 import { FLOAT_BYTES, PdfiumHeap } from "./pdfium-heap";
 import { LineMarks, type LineMark } from "./pdfium-line-marks";
+import { FontOutlines, TYPED_CHARACTERS } from "./pdfium-font-outlines";
 import { MATRIX_BYTES, MIN_SPACE_EM, TextMeasure } from "./pdfium-text-measure";
 import { TextObjectAccess, type TextPixels, type TextPlacement } from "./pdfium-text-object";
 import { readTextSeparators } from "./pdfium-text-separators";
@@ -321,6 +322,7 @@ export class PageTextObjects {
   private readonly marks: LineMarks;
   private readonly words: WordWriter;
   private readonly splitter: WideTextSplitter;
+  private readonly outlines: FontOutlines;
 
   /**
    * @param pdfium An initialised PDFium module.
@@ -333,6 +335,7 @@ export class PageTextObjects {
     this.marks = new LineMarks(pdfium);
     this.words = new WordWriter(pdfium);
     this.splitter = new WideTextSplitter(pdfium);
+    this.outlines = new FontOutlines(pdfium);
   }
 
   /**
@@ -354,6 +357,8 @@ export class PageTextObjects {
   listFonts(page: PageContext): PageFont[] {
     const seen = new Set<number>();
     const fonts: PageFont[] = [];
+    const used = this.objects.withTextPage(page.page, (textPage) => this.objects.readPageText(textPage));
+    const typed = [...new Set([...TYPED_CHARACTERS, ...used])].filter((char) => char.trim());
     const count = this.pdfium.FPDFPage_CountObjects(page.page);
     for (let index = 0; index < count; index++) {
       const object = this.pdfium.FPDFPage_GetObject(page.page, index);
@@ -366,9 +371,30 @@ export class PageTextObjects {
       const name = withoutSubsetTag(this.objects.fontName(font));
       if (!name) continue;
       const bytes = this.fontData(font);
-      fonts.push({ id, name, style: this.pageFontStyle(font, bytes), ...(bytes && { bytes }) });
+      const preview = this.previewFont(page, font, typed);
+      const style = this.pageFontStyle(font, bytes);
+      fonts.push({ id, name, style, ...(bytes && { bytes }), ...(preview && { preview }) });
     }
     return fonts;
+  }
+
+  /**
+   * Redraws an embedded font for browsers when its own program does not map every character it can write.
+   * @param page The page the font is used on.
+   * @param font The document font.
+   * @param typed The characters to cover where the font has them.
+   * @returns The font to show while typing, or undefined when the program itself will do.
+   */
+  private previewFont(page: PageContext, font: number, typed: readonly string[]): ArrayBuffer | undefined {
+    if (this.pdfium.FPDFFont_GetIsEmbedded(font) !== 1) return;
+    const probe = this.pdfium.FPDFPageObj_CreateTextObj(page.doc, font, 1);
+    const written = new Set(this.probeText(page, probe, typed.join("")));
+    const writable = typed.filter((char) => written.has(char));
+    const glyphs = this.outlines.read(font, writable).filter(({ width }) => width > 0);
+    const covered = String.fromCodePoint(...glyphs.map(({ code }) => code));
+    const bytes = this.fontData(font);
+    if (bytes && missingFontCharacter(bytes, covered, true) === undefined) return;
+    return this.outlines.build(font, glyphs);
   }
 
   /**
@@ -481,8 +507,9 @@ export class PageTextObjects {
             4,
             (ptr) => this.pdfium.FPDFFont_GetGlyphWidth(font, char.codePointAt(0)!, 1, ptr) && this.heap.float(ptr) > 0,
           );
+        const draws = !char.trim() || this.outlines.read(font, [char]).length > 0;
         const sample = char.trim() ? char : (face.anchor ?? "") + char + (face.anchor ?? "");
-        const covered = Boolean(mapped && this.drawsGlyph(font, char) && this.fontRoundTrips(page, font, sample));
+        const covered = Boolean(mapped && draws && this.fontRoundTrips(page, font, sample));
         face.characters.set(char, covered);
         if (covered && char.trim()) face.anchor = char;
       }
@@ -493,18 +520,6 @@ export class PageTextObjects {
       }
     }
     return face.style.bold === run.bold && face.style.italic === run.italic ? { font } : {};
-  }
-
-  /**
-   * Checks that a character leaves ink. A subset font can keep the encoding and width of letters it no longer draws.
-   * @param font The document font.
-   * @param char The character.
-   * @returns Whether the font has an outline for it, or needs none.
-   */
-  private drawsGlyph(font: number, char: string): boolean {
-    if (!char.trim()) return true;
-    const path = this.pdfium.FPDFFont_GetGlyphPath(font, char.codePointAt(0)!, 12);
-    return path > 0 && this.pdfium.FPDFGlyphPath_CountGlyphSegments(path) > 0;
   }
 
   /**

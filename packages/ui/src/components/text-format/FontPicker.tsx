@@ -293,7 +293,10 @@ export function FontPicker(props: FontPickerProps) {
       const documentFont = row.font.document;
       if (pageText && documentFont) {
         await activateDocumentFont(row.font, context).catch(() =>
-          activateDocumentFont({ ...row.font, document: { ...documentFont, bytes: undefined } }, context),
+          activateDocumentFont(
+            { ...row.font, document: { ...documentFont, bytes: undefined, preview: undefined } },
+            context,
+          ),
         );
         if (controller.signal.aborted) return;
         const { family, bold, italic: slanted } = documentFont.style;

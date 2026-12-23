@@ -60,6 +60,8 @@ export interface PageFont {
   readonly name: string;
   readonly style: FontStyle;
   readonly bytes?: ArrayBuffer;
+  /** A redrawn copy to show while typing, when browsers cannot use the program itself. */
+  readonly preview?: ArrayBuffer;
 }
 
 /** A line with an optional explicit baseline for legacy callers. */
