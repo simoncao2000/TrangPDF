@@ -1,5 +1,4 @@
 import { SnapGuides } from "../text-format/SnapGuides";
-import { TEXT_BASELINE_ATTRIBUTE, TEXT_LINE_ATTRIBUTE } from "../text-format/FrameEdges";
 import { isEditClick, openTextHit, pageHit } from "./page-hit";
 import { commitBlockDraft, commitPageDraft } from "./draft-commands";
 import { shouldZoomTap } from "../viewer/use-pinch-zoom";
@@ -50,7 +49,7 @@ import { useBlockSelection } from "./use-block-selection";
 import { readingOrder, selectionLineIds, spanIds, unionBounds } from "./line-range";
 import { useLineRangeGesture } from "./use-line-range-gesture";
 import { useSelectText } from "./use-select-text";
-import { screenBoxOf, useTextDrag } from "./use-text-drag";
+import { useTextDrag } from "./use-text-drag";
 
 const NewTextEditor = lazy(async () => ({ default: (await import("../annotations/NewTextEditor")).NewTextEditor }));
 
@@ -594,10 +593,7 @@ export function PageTextLayer({ page, zoom, width, height, onEmptyDoubleTap }: P
             <ParagraphFrame
               key={unit.id}
               bounds={unit.bounds}
-              {...{
-                [TEXT_LINE_ATTRIBUTE]: unit.id,
-                [TEXT_BASELINE_ATTRIBUTE]: screenBoxOf(unit.members[0], frame).baseline,
-              }}
+              data-text-line={unit.id}
               text={unit.text}
               frame={frame}
               hidden={hidden.has(unit.id)}

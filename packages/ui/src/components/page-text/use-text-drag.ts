@@ -1,15 +1,13 @@
-import { unionBounds } from "./line-range";
 import { POINTER_GESTURE_SLOP } from "./use-line-range-gesture";
 import type { PageFrame, PageTextObject, ScreenPoint } from "@pdf-editor/core";
-import type { PdfRect } from "@pdf-editor/shared";
-import { displayedSize, pdfRectToScreen, pdfToScreen, screenDeltaToPdf } from "@pdf-editor/core";
+import { displayedSize, screenDeltaToPdf } from "@pdf-editor/core";
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
 import {
-  snapCandidates,
+  screenBoxOf,
+  textSnapBoxes,
   snapMove,
   snapThreshold,
   type SnapBox,
-  type SnapCandidates,
   type SnapGuideLines,
 } from "../text-format/snap-guides";
 
@@ -31,7 +29,7 @@ interface Press {
   readonly threshold: number;
   readonly dragging: boolean;
   readonly box: SnapBox;
-  readonly candidates: SnapCandidates;
+  readonly targets: readonly SnapBox[];
 }
 
 export interface TextDrag {
@@ -52,26 +50,20 @@ export interface TextDrag {
 }
 
 /**
- * @param object A page text line.
+ * @param lines The lines that move together, at least one.
  * @param frame How the page is shown.
- * @returns The line's box in page-local pixels, with its first baseline when it has one.
+ * @returns Their shared box in page-local pixels, on the top line's baseline.
  */
-export function screenBoxOf(object: PageTextObject, frame: PageFrame): SnapBox {
-  const origin = object.runs?.[0]?.baseline;
+function dragBox(lines: readonly PageTextObject[], frame: PageFrame): SnapBox {
+  const boxes = lines.map((line) => screenBoxOf(line, frame));
+  const top = boxes.reduce((highest, box) => (box.top < highest.top ? box : highest));
+  if (boxes.length === 1) return top;
   return {
-    ...screenBounds(object.bounds, frame),
-    ...(origin ? { baseline: pdfToScreen(origin, frame).y } : {}),
-  };
-}
-
-/** @param bounds A PDF rectangle. @param frame How the page is shown. @returns Its box in page-local pixels. */
-function screenBounds(bounds: PdfRect, frame: PageFrame): SnapBox {
-  const box = pdfRectToScreen(bounds, frame);
-  return {
-    left: box.left,
-    top: box.top,
-    right: box.left + box.width,
-    bottom: box.top + box.height,
+    left: Math.min(...boxes.map(({ left }) => left)),
+    right: Math.max(...boxes.map(({ right }) => right)),
+    top: top.top,
+    bottom: Math.max(...boxes.map(({ bottom }) => bottom)),
+    ...(top.baseline === undefined ? {} : { baseline: top.baseline }),
   };
 }
 
@@ -112,18 +104,11 @@ export function useTextDrag(
     return snapMove({
       box: state.box,
       delta: { x: event.clientX - state.startX, y: event.clientY - state.startY },
-      candidates: state.candidates,
+      targets: state.targets,
       page,
       threshold: snapThreshold(event.pointerType),
       disabled: event.altKey,
     });
-  }
-
-  /** @param lines The moving lines. @returns The guides offered by the page and stationary lines. */
-  function candidatesFor(lines: readonly PageTextObject[]): SnapCandidates {
-    const movingIds = new Set(lines.map(({ id }) => id));
-    const boxes = objects.filter(({ id }) => !movingIds.has(id)).map((other) => screenBoxOf(other, frame));
-    return snapCandidates({ boxes, page: displayedSize(frame) });
   }
 
   return {
@@ -143,8 +128,8 @@ export function useTextDrag(
         canClick: !hasModifier(event),
         threshold: event.pointerType === "pen" ? POINTER_GESTURE_SLOP : DRAG_THRESHOLD,
         dragging: false,
-        box: lines.length === 1 ? screenBoxOf(object, frame) : screenBounds(unionBounds([object, ...lines]), frame),
-        candidates: candidatesFor(lines),
+        box: dragBox(lines.length ? lines : [object], frame),
+        targets: textSnapBoxes({ lines: objects, frame, skip: lines.map(({ id }) => id) }),
       };
     },
     onPointerMove(event) {

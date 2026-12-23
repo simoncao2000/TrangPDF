@@ -131,8 +131,8 @@ test("a short line press allows editing and a drag moves the line", async () => 
 });
 
 test.each([
-  { group: false, dx: 52, expected: 52 },
-  { group: true, dx: 52, expected: 55 },
+  { group: false, dx: 72, expected: 72 },
+  { group: true, dx: 72, expected: 75 },
   { group: true, dx: 4, expected: 4 },
 ])("drag with group=$group and dx=$dx commits a displacement of $expected", ({ group, dx, expected }) => {
   const frame: PageFrame = { cropBox: { x: 0, y: 0, width: 400, height: 600 }, zoom: 0.75, rotation: 0 };

@@ -38,7 +38,8 @@ import {
   TEXT_OUTLINE_GAP,
   textFrameRect,
 } from "../text-format/frame-edge";
-import { useFrameMove } from "../text-format/FrameEdges";
+import { screenBoxOf } from "../text-format/snap-guides";
+import { penOffset, useFrameMove } from "../text-format/FrameEdges";
 import { PageTextCover } from "../text-format/PageTextCover";
 import { registerEditFonts } from "../text-format/register-edit-fonts";
 import { runFamily, type RunStyle } from "../text-format/text-runs";
@@ -159,6 +160,7 @@ function usePlainParagraphs(editor: LexicalEditor): void {
  */
 function Draft({
   block,
+  objects,
   editable,
   source,
   defaults,
@@ -182,8 +184,16 @@ function Draft({
   const text = useRef<HTMLDivElement>(null);
   const probe = useRef<HTMLSpanElement>(null);
   const finished = useRef(false);
-  const movement = useFrameMove({ inset: TEXT_OUTLINE_GAP, skip: block.id });
   const outline = textFrameRect(block.bounds, frame);
+  const first = editable.items[0]?.source[0];
+  const firstLine = objects.find(({ id }) => id === first?.ids[0]);
+  const movement = useFrameMove({
+    inset: TEXT_OUTLINE_GAP,
+    lines: objects,
+    frame,
+    skip: block.lineIds,
+    ...(firstLine ? { origin: penOffset(screenBoxOf(firstLine, frame), outline) } : {}),
+  });
   const pixels = frame.zoom * CSS_PIXELS_PER_POINT;
   const touch = useMediaQuery(TOUCH_POINTER_QUERY);
   const inflate = focusZoomFactor(defaults.fontSize * pixels, touch);
