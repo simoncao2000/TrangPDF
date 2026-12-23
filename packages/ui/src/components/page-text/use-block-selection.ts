@@ -18,11 +18,13 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEditorServices } from "../../editor/hooks";
 import { setParagraphControls, useParagraphControls } from "../../state/paragraph-store";
+import { groupText } from "../../state/text-group-store";
 import { useToast } from "../../state/toast-store";
 import { registerEditFonts } from "../text-format/register-edit-fonts";
 import type { RunStyle } from "../text-format/text-runs";
 import { clearStyleDraft, setStyleDraft } from "../text-format/use-text-style";
 import { runChangeOf, sharedBlockStyle } from "./block-style";
+import type { TextUnit } from "./text-units";
 
 /** Extra spacing differing by less than this many points counts as the value the user set. */
 const EXTRA_TOLERANCE = 0.5;
@@ -30,6 +32,8 @@ const EXTRA_TOLERANCE = 0.5;
 interface BlockSelectionInput {
   readonly pageId: string;
   readonly objects: readonly PageTextObject[];
+  /** The same text as it is framed: paragraphs and single lines. */
+  readonly units: readonly TextUnit[];
   readonly editing: boolean;
   /** Whether the layer is in Edit text mode; leaving it clears the selection. */
   readonly active: boolean;
@@ -43,7 +47,7 @@ export interface BlockSelection {
     readonly members: readonly [PageTextObject, ...PageTextObject[]];
   } | null;
   /** @param ids The selected lines. @param minimum The minimum size for formatting. @returns Nothing. */
-  select(ids: readonly string[], minimum?: 1 | 2): void;
+  select(ids: readonly string[], minimum?: number): void;
 }
 
 const EMPTY_IDS: readonly string[] = [];
@@ -57,14 +61,14 @@ const noFocus = (): void => undefined;
  * @param input The page's text, whether a line is being edited, and whether Edit text is active.
  * @returns The selection and how to change it.
  */
-export function useBlockSelection({ pageId, objects, editing, active }: BlockSelectionInput): BlockSelection {
+export function useBlockSelection({ pageId, objects, units, editing, active }: BlockSelectionInput): BlockSelection {
   const { session } = useEditorServices();
-  const [selection, setSelection] = useState<{ ids: readonly string[]; minimum: 1 | 2 }>({
+  const [selection, setSelection] = useState<{ ids: readonly string[]; minimum: number }>({
     ids: EMPTY_IDS,
     minimum: 2,
   });
   /** @param ids The selected lines. @param minimum The minimum size for formatting. @returns Nothing. */
-  const select = useCallback((ids: readonly string[], minimum: 1 | 2 = 2) => setSelection({ ids, minimum }), []);
+  const select = useCallback((ids: readonly string[], minimum = 2) => setSelection({ ids, minimum }), []);
   const byId = useMemo(() => new Map(objects.map((object) => [object.id, object])), [objects]);
   const surviving = selection.ids.filter((id) => byId.has(id));
   if (!active && selection.ids.length) select(EMPTY_IDS);
@@ -181,7 +185,11 @@ export function useBlockSelection({ pageId, objects, editing, active }: BlockSel
     const remembered =
       kept?.id === paragraph.id &&
       Math.abs(kept.before + kept.after - detected.before - detected.after) < EXTRA_TOLERANCE;
+    const selectedIds = members.map(({ id }) => id);
+    const touched = units.filter((unit) => unit.members.some(({ id }) => selectedIds.includes(id)));
     setParagraphControls({
+      ...(touched.length > 1 && { merge: () => groupText(pageId, selectedIds, true) }),
+      ...(touched.some(({ block }) => block) && { split: () => groupText(pageId, selectedIds, false) }),
       owner: pageId,
       alignment: detectAlignment(lines),
       spacing: remembered ? { ...detected, before: kept.before, after: kept.after } : detected,
@@ -192,7 +200,7 @@ export function useBlockSelection({ pageId, objects, editing, active }: BlockSel
       clearStyleDraft(applyStyle);
       if (useParagraphControls.getState().selected?.owner === pageId) setParagraphControls(null);
     };
-  }, [align, applyStyle, lines, markerIds, members, pageId, paragraph, space]);
+  }, [align, applyStyle, lines, markerIds, members, pageId, paragraph, space, units]);
 
   const owner = useParagraphControls((state) => state.selected?.owner);
   const [seenOwner, setSeenOwner] = useState(owner);

@@ -17,7 +17,10 @@ interface ScreenLine {
 }
 
 /** @param objects Page text. @param frame Page geometry. @returns Lines in on-screen reading order. */
-export function readingOrder(objects: readonly PageTextObject[], frame: PageFrame): readonly ScreenLine[] {
+export function readingOrder(
+  objects: readonly Pick<PageTextObject, "id" | "bounds">[],
+  frame: PageFrame,
+): readonly ScreenLine[] {
   return objects
     .map(({ id, bounds }) => {
       const { left: x, top: y, width, height } = pdfRectToScreen(bounds, frame);

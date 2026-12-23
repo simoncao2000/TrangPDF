@@ -2,6 +2,7 @@
  * The worker's side of the protocol: queues calls, honours cancellation and talks to the engine.
  * Kept free of `self`/`postMessage` so it can be tested in Node; `engine.worker.ts` wires it up.
  */
+import { mapBlockRuns, type EditableBlock } from "../page-text/block-layout";
 import { legacyTextRuns, textRunFont, type TextRun, type TextRunLineLayout } from "../page-text/page-text";
 import { prepareFont } from "./font-subset";
 import type { EngineParams } from "./protocol";
@@ -41,6 +42,7 @@ type EngineApi = Pick<
   | "togglePageTextEdit"
   | "dropPageTextEdit"
   | "addPageText"
+  | "rewritePageBlock"
   | "registerTextFont"
   | "releaseFont"
   | "checkPageTextFont"
@@ -201,6 +203,34 @@ function checkedTextBlock(input: EngineParams<"addPageText">) {
   )
     throw invalidTextRuns();
   return { runs, placement: { origin, angle: input.angle, fontSize: clampTextSize(input.fontSize) } };
+}
+
+/** The most runs and characters one block may carry. */
+const MAX_BLOCK_RUNS = 4096;
+const MAX_BLOCK_CHARACTERS = 262_144;
+
+/**
+ * Validates a block before it reaches PDFium.
+ * @param block The edited block.
+ * @returns The block with every run it may write validated.
+ */
+function checkedBlock(block: EditableBlock): EditableBlock {
+  if (!Array.isArray(block?.items) || ![block.right, block.baseline].every(Number.isFinite)) throw invalidTextRuns();
+  let count = 0;
+  let characters = 0;
+  for (const item of block.items) {
+    const numbers = [item?.firstLeft, item?.restLeft, item?.pitch, item?.spacing, item?.marker?.x ?? 0];
+    const lists = [item?.runs, item?.source].every(Array.isArray);
+    if (!numbers.every(Number.isFinite) || item.pitch <= 0 || !lists) throw invalidTextRuns();
+  }
+  return mapBlockRuns(block, (run) => {
+    const checked = checkedTextRun(run);
+    count += 1;
+    characters += checked.text.length;
+    const tooLong = count > MAX_BLOCK_RUNS || characters > MAX_BLOCK_CHARACTERS;
+    if (tooLong || checked.fontSize <= 0 || /[\0\r\n]/.test(checked.text)) throw invalidTextRuns();
+    return checked;
+  });
 }
 
 /**
@@ -392,6 +422,10 @@ export function createEngineHost(deps: EngineHostDeps): { receive(request: Engin
       const { runs, placement } = checkedTextBlock(input);
       const { docId, pageIndex, ids } = input;
       return [unwrap(await requireEngine().addPageText({ docId, pageIndex }, runs, placement, ids))];
+    },
+    async rewritePageBlock({ block, idBase, ...at }) {
+      if (typeof idBase !== "string" || !idBase || idBase.length > 64) throw invalidTextRuns();
+      return [unwrap(await requireEngine().rewritePageBlock(at, checkedBlock(block), idBase))];
     },
     async movePageText({ id, dx, dy, ...at }) {
       return [unwrap(requireEngine().movePageText(at, id, dx, dy))];

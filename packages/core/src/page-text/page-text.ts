@@ -28,6 +28,15 @@ export interface PageTextObject {
   readonly style: FontStyle;
   /** Styles of the individual objects that make up this line. */
   readonly runs?: readonly TextRun[];
+  readonly walls?: TextWalls;
+}
+
+/** Drawn edges close to a line that its paragraph cannot reach across, in PDF space. */
+export interface TextWalls {
+  /** The height of the nearest rule or picture edge below the line. */
+  readonly below?: number;
+  /** The position of the nearest vertical edge right of the line. */
+  readonly right?: number;
 }
 
 /** One new line of page text. */

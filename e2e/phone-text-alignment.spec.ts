@@ -1,10 +1,11 @@
 import { devices, expect, test, type Locator, type Page } from "playwright/test";
 import { bounds, caretInsideWord, corpus, expectTouchControls, openPdf, palette, rendered } from "./helpers";
 
+/** `embedded` counts the document faces the line is set in. */
 const fixtures = [
-  { name: "fonts-truetype-subset", line: /^Edit text: Harbour/, baseline: 152, embedded: true },
-  { name: "fonts-standard14", line: /^Edit text: Courier$/, baseline: 62, embedded: false },
-  { name: "fonts-cid-unicode", line: /^Edit text: Tiếng/, baseline: 152, embedded: true },
+  { name: "fonts-truetype-subset", line: /^Edit text: Harbour/, baseline: 152, embedded: 6 },
+  { name: "fonts-standard14", line: /^Edit text: Courier$/, baseline: 62, embedded: 0 },
+  { name: "fonts-cid-unicode", line: /^Edit text: Tiếng/, baseline: 152, embedded: 1 },
 ] as const;
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
@@ -44,7 +45,7 @@ for (const { name, line, baseline, embedded } of fixtures) {
       await palette(page, ">Edit text");
       const target = page.getByRole("button", { name: line }).first();
       const canvas = await rendered(page, 1);
-      const pdf = await pdfInk(target, name === "fonts-truetype-subset");
+      const pdf = await pdfInk(target);
       expect(pdf.right).toBeGreaterThan(pdf.left);
       const frame = (await target.boundingBox())!;
       const beforeFrame = await pageFrameBox(target);
@@ -75,7 +76,7 @@ for (const { name, line, baseline, embedded } of fixtures) {
         await caretInsideWord(root, "Courier", 1);
       }
       const draft = await draftInk(root);
-      if (embedded && browserName === "webkit") expect(draft.faces).toHaveLength(1);
+      if (embedded && browserName === "webkit") expect(draft.faces).toHaveLength(embedded);
       const deltas = offset(draft);
       console.log(name, zoom, "ready", deltas, draft.size, draft.family);
       expect(draft.size).toBeGreaterThanOrEqual(16);
@@ -348,11 +349,10 @@ async function holdDrag(page: Page, first: Locator, last: Locator) {
 
 /**
  * @param target The edit target enclosing the PDF line.
- * @param firstFragment Whether to isolate the first colour in the multi-font fixture's first line frame.
  * @returns Horizontal canvas ink edges relative to the page.
  */
-function pdfInk(target: Locator, firstFragment: boolean) {
-  return target.evaluate((node, isolate) => {
+function pdfInk(target: Locator) {
+  return target.evaluate((node) => {
     const rect = node.getBoundingClientRect();
     const surface = node.closest("[data-page]")!.querySelector("canvas")!;
     const pageRect = surface.getBoundingClientRect();
@@ -366,13 +366,12 @@ function pdfInk(target: Locator, firstFragment: boolean) {
     let right = -1;
     for (let i = 0; i < pixels.length; i += 4) {
       if (pixels[i + 3]! < 128 || Math.min(pixels[i]!, pixels[i + 1]!, pixels[i + 2]!) > 180) continue;
-      if (isolate && pixels[i + 1]! - pixels[i]! < 14) continue;
       const col = (i / 4) % width;
       left = Math.min(col, left);
       right = Math.max(col, right);
     }
     return { left: (x + left) / density, right: (x + right + 1) / density };
-  }, firstFragment);
+  });
 }
 
 /**
@@ -382,19 +381,41 @@ function pdfInk(target: Locator, firstFragment: boolean) {
 function draftInk(root: Locator) {
   return root.evaluate((node) => {
     const surface = node.closest("[data-page]")!.querySelector("canvas")!.getBoundingClientRect();
-    const context = document.createElement("canvas").getContext("2d")!;
+    const context = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+    /**
+     * Draws a piece, since WebKit reports no ink outside a text's advance box.
+     * @param text The piece's text. @param font Its CSS font.
+     * @returns Its ink edges from its origin.
+     */
+    const drawnInk = (text: string, font: string) => {
+      const [zoom, room] = [4, 200];
+      context.font = font;
+      const { width } = context.measureText(text);
+      context.canvas.width = width * zoom + 2 * room;
+      context.canvas.height = 400;
+      context.font = font;
+      context.setTransform(zoom, 0, 0, zoom, room, 250);
+      context.fillText(text, 0, 0);
+      const pixels = context.getImageData(0, 0, context.canvas.width, 400);
+      const columns = Array.from(pixels.data.keys())
+        .filter((at) => at % 4 === 3 && pixels.data[at]! >= 128)
+        .map((at) => ((at - 3) / 4) % pixels.width);
+      const left = columns.reduce((least, column) => Math.min(least, column), Infinity);
+      const right = columns.reduce((most, column) => Math.max(most, column), -Infinity);
+      return { left: (left - room) / zoom, right: (right + 1 - room) / zoom, width };
+    };
     const pieces = Array.from(node.querySelectorAll<HTMLElement>("[data-lexical-text]"));
     const ink = pieces.map((piece) => {
       const css = getComputedStyle(piece);
-      context.font = `${css.fontStyle} ${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
+      const font = `${css.fontStyle} ${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
       const range = document.createRange();
       range.selectNodeContents(piece);
       const rect = range.getBoundingClientRect();
-      const metrics = context.measureText(piece.textContent!);
-      const scale = rect.width / metrics.width;
+      const drawn = drawnInk(piece.textContent!, font);
+      const scale = rect.width / drawn.width;
       return {
-        left: rect.left - surface.left - metrics.actualBoundingBoxLeft * scale,
-        right: rect.left - surface.left + metrics.actualBoundingBoxRight * scale,
+        left: rect.left - surface.left + drawn.left * scale,
+        right: rect.left - surface.left + drawn.right * scale,
         family: css.fontFamily,
       };
     });
@@ -417,3 +438,72 @@ function draftInk(root: Locator) {
     };
   });
 }
+
+test("editor startup preserves glyph widths for embedded TJ gaps", async ({ page }) => {
+  await page.goto("/app");
+  await openPdf(page, corpus("fonts-embedded-tj.pdf"));
+  await zoomTo(page, 1);
+  await palette(page, ">Edit text");
+  const target = page.getByRole("button", { name: "Edit text: Tide tables today", exact: true });
+  await target.scrollIntoViewIfNeeded();
+  const [, , frameWidth] = await pageFrameBox(target);
+
+  const editor = page.getByRole("textbox", { name: "Page text" });
+  await target.tap({ position: { x: 12, y: (await bounds(target)).height / 2 } });
+  await expect(editor).toBeFocused();
+  await expect.poll(async () => (await draftInk(editor)).opacity).toBe("1");
+  const run = editor.locator("[data-lexical-text]");
+  await expect(run).toHaveCount(1);
+  const original = await run.evaluate((piece) => {
+    const css = getComputedStyle(piece);
+    const scale = new DOMMatrix(css.transform).a;
+    const box = piece.getBoundingClientRect();
+    const node = piece.firstChild!;
+    const range = document.createRange();
+    const starts = Array.from(node.textContent!.matchAll(/\S+/gu), ({ index }) => {
+      range.setStart(node, index);
+      range.setEnd(node, index + 1);
+      return range.getBoundingClientRect().left - box.left;
+    });
+    const paper = piece.closest("[data-page]")!.querySelector("canvas")!.getBoundingClientRect();
+    return { scale, starts: starts.map((x) => x + box.left - paper.left), spacing: parseFloat(css.wordSpacing) };
+  });
+  expect(original.scale).toBe(1);
+  const ink = await draftInk(editor);
+  expect(Math.abs(ink.right - ink.left - (frameWidth! - 4))).toBeLessThanOrEqual(0.5);
+  // The fixture uses /W advances of 2061 and 2762 for the first two words, with a TJ gap of 800.
+  const pdfStarts = [0, 2861, 6423].map((units) => ((48 + (units * 11) / 1000) * 4) / 3);
+  const drift = original.starts.map((x, index) => x - pdfStarts[index]!);
+  console.log("Word start drift in CSS px", drift, "largest", Math.max(...drift.map(Math.abs)));
+  expect(original.spacing).toBeGreaterThan(0);
+
+  await run.evaluate((piece) => window.getSelection()!.collapse(piece.firstChild!, piece.textContent!.length));
+  await page.keyboard.insertText("\u00a0Tide");
+  await expect(editor).toHaveText("Tide tables today Tide");
+  await expect(run).toHaveCSS("word-spacing", `${original.spacing}px`);
+  const applied = await run.evaluate((piece) => {
+    // WebKit rounds the rects of text ranges to whole pixels, but not those of elements.
+    const spaced = piece.getBoundingClientRect().width;
+    const spacing = piece.style.wordSpacing;
+    piece.style.wordSpacing = "0px";
+    const natural = piece.getBoundingClientRect().width;
+    piece.style.wordSpacing = spacing;
+    const inflation = parseFloat(getComputedStyle(piece).fontSize) / ((11 * 4) / 3);
+    return (spaced - natural) * inflation;
+  });
+  expect(applied).toBeCloseTo(original.spacing * 3, 1);
+
+  await run.evaluate((piece) => {
+    const node = piece.firstChild!;
+    window.getSelection()!.setBaseAndExtent(node, 0, node, "Tide tables ".length);
+  });
+  const toolbar = page.getByRole("toolbar", { name: "Text formatting" });
+  await toolbar.getByRole("button", { name: /^Font:/ }).tap();
+  await page.getByRole("option", { name: "JetBrains Mono", exact: true }).tap();
+  await expect(run).toHaveCount(2);
+  const replacement = run.first();
+  await expect(replacement).toHaveCSS("font-family", /jet-brains-mono/);
+  await expect(replacement).toHaveCSS("word-spacing", "0px");
+  await expect(replacement).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
+  await expect(run.last()).toHaveCSS("word-spacing", `${original.spacing}px`);
+});

@@ -1,14 +1,18 @@
 import {
   addPageText,
+  editPageBlock,
   editPageText,
+  moveBlock,
   movePageText,
   type DocumentSession,
+  type EditableBlock,
   type PageTextObject,
   type TextRun,
   type TextRunLines,
   type TextRunPlacement,
 } from "@pdf-editor/core";
 import type { PdfPoint } from "@pdf-editor/shared";
+import { groupText, regroupText } from "../../state/text-group-store";
 
 /**
  * Records added text only when the draft contains a run with content.
@@ -48,4 +52,28 @@ export function commitPageDraft(
     session.dispatch((content) => movePageText(content, pageId, object, { dx: delta.x, dy: delta.y }));
   }
   if (runs) session.dispatch((content) => editPageText(content, pageId, object, runs));
+}
+
+/**
+ * Records an edited block, at its new place when it was dragged too, as one undo step. A block that is still one
+ * paragraph stays one box, however the detector would read its new lines.
+ * @param session The active session.
+ * @param pageId The edited page.
+ * @param ids The block's fragments before the edit.
+ * @param draft The edited block and its displacement in PDF units.
+ * @returns Nothing.
+ */
+export function commitBlockDraft(
+  session: DocumentSession,
+  pageId: string,
+  ids: readonly string[],
+  { block, delta }: { block: EditableBlock; delta: PdfPoint },
+) {
+  const placed = delta.x || delta.y ? moveBlock(block, delta) : block;
+  session.dispatch((content) =>
+    editPageBlock(content, pageId, placed, (added) => {
+      if (placed.items.length === 1) groupText(pageId, [...ids, ...added], true);
+      else regroupText(pageId, ids);
+    }),
+  );
 }

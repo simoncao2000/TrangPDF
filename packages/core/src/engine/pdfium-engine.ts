@@ -2,6 +2,9 @@
  * PDFium, wrapped. The only file that calls the PDFium C API. It runs anywhere WebAssembly does
  * (the worker in the app, Node in tests) and returns plain pixels, never DOM objects.
  */
+import type { EditableBlock } from "../page-text/block-layout";
+import { blockWords } from "../page-text/wrap-text";
+import { BlockFaces } from "./block-faces";
 import type { WrappedPdfiumModule } from "@embedpdf/pdfium";
 import { loadPdfium } from "./pdfium-loader";
 import { stripForm } from "./strip-form";
@@ -77,6 +80,8 @@ interface OpenDoc {
    * loaded page, so it must not be closed until the document is. Page index → page handle.
    */
   readonly held: Map<number, number>;
+  /** Indices of held pages whose objects were changed; the others keep their original content when saved. */
+  readonly edited: Set<number>;
   /** Ids of the text objects on held pages. */
   readonly textIds: TextObjectIds;
   readonly textEdits: Map<string, { pageIndex: number; edit: HeldLineEdit; applied: boolean }>;
@@ -198,6 +203,7 @@ export class PdfiumEngine {
       bufferPtr,
       password: password ?? "",
       held: new Map(),
+      edited: new Set(),
       textIds: new TextObjectIds(),
       textEdits: new Map(),
     });
@@ -439,8 +445,10 @@ export class PdfiumEngine {
     newId: string,
     text: string,
   ): Result<null, "unknown-document" | "text-edit-failed"> {
-    return this.withHeldPage(at, (page) =>
-      this.textObjects.replace(page, id, newId, text) ? ok(null) : err("text-edit-failed"),
+    return this.withHeldPage(
+      at,
+      (page) => (this.textObjects.replace(page, id, newId, text) ? ok(null) : err("text-edit-failed")),
+      true,
     );
   }
 
@@ -512,6 +520,7 @@ export class PdfiumEngine {
     const destination = { ...page, subsets, borrowed: fonts.borrowed, fallbackSlots };
     const edit = this.textObjects.commitEdit(destination, plan, resolved);
     if (!edit) return err("text-edit-failed");
+    doc.edited.add(at.pageIndex);
     doc.textEdits.set(editId, { pageIndex: at.pageIndex, edit, applied: true });
     return ok(missingCharacter ? { missingCharacter } : {});
   }
@@ -579,11 +588,15 @@ export class PdfiumEngine {
     const record = this.docs.get(at.docId)?.textEdits.get(editId);
     if (!record || record.pageIndex !== at.pageIndex) return err("text-edit-failed");
     if (record.applied === applied) return ok(null);
-    return this.withHeldPage(at, (page) => {
-      if (!this.textObjects.toggleEdit(page, record.edit, applied)) return err("text-edit-failed");
-      record.applied = applied;
-      return ok(null);
-    });
+    return this.withHeldPage(
+      at,
+      (page) => {
+        if (!this.textObjects.toggleEdit(page, record.edit, applied)) return err("text-edit-failed");
+        record.applied = applied;
+        return ok(null);
+      },
+      true,
+    );
   }
 
   /**
@@ -598,6 +611,72 @@ export class PdfiumEngine {
     if (!doc || !record || record.pageIndex !== at.pageIndex) return;
     doc.textEdits.delete(editId);
     this.textObjects.dropEdit(doc.textIds, record.edit, record.applied);
+  }
+
+  /**
+   * Chooses the face of every word a block may write, so a letter the document face lacks changes only its own word.
+   * Words are checked without their blanks: a face that draws no space can still be used.
+   * @param at An open document's page.
+   * @param block The edited block.
+   * @returns The chosen faces and the font resources they need.
+   */
+  private async prepareBlock(at: PageAddress, block: EditableBlock) {
+    const held = this.withHeldPage(at, (page) => ok(page));
+    if (!held.ok) return held;
+    const page = held.value;
+    const fonts: EditFonts = { borrowed: new Map(), sources: new Map() };
+    const faces = new BlockFaces();
+    const runs = block.items.flatMap(({ runs: own, source, marker }) => [
+      ...own,
+      ...source.flatMap((line) => line.runs),
+      ...(marker ? [marker.run] : []),
+    ]);
+    for (const run of runs) {
+      for (const text of blockWords(run.text)) {
+        const word = { ...run, text };
+        if (faces.has(word)) continue;
+        const choice = this.prepareEditRun({ at, page, fonts }, word);
+        if (!choice) continue;
+        const spaced = !this.textObjects.checkDocumentFont(page, { ...choice.run, text: " " }).missingCharacter;
+        faces.add(word, choice.run, { spaced, fallback: choice.missingCharacter !== undefined });
+      }
+    }
+    const subsets = new Map<string, ArrayBuffer>();
+    try {
+      for (const [key, { bytes, text, weight }] of fonts.sources) {
+        subsets.set(key, await subsetFont(bytes, `${text} `, weight, true));
+      }
+    } catch {
+      return err("text-edit-failed" as const);
+    }
+    return ok({ faces, subsets, borrowed: fonts.borrowed });
+  }
+
+  /**
+   * Shows an edited block: writes the lines that changed and switches their originals off. Nothing changes when any
+   * part fails.
+   * @param at An open document's page.
+   * @param block The edited block.
+   * @param idBase The prefix of the new lines' ids.
+   * @returns The new lines' ids and the switched-off fragments' ids.
+   */
+  async rewritePageBlock(
+    at: PageAddress,
+    block: EditableBlock,
+    idBase: string,
+  ): Promise<Result<{ added: string[]; hidden: readonly string[] }, "unknown-document" | "text-edit-failed">> {
+    const prepared = await this.prepareBlock(at, block);
+    if (!prepared.ok) return prepared;
+    const { subsets, borrowed, faces } = prepared.value;
+    return this.withHeldPage(
+      at,
+      (page) => {
+        const target = { ...page, subsets, borrowed };
+        const changed = this.textObjects.rewriteBlock(target, block, { idBase, faces });
+        return changed ? ok(changed) : err("text-edit-failed");
+      },
+      true,
+    );
   }
 
   /**
@@ -652,8 +731,11 @@ export class PdfiumEngine {
     } catch {
       return err("text-edit-failed");
     }
-    return this.withHeldPage(at, (page) =>
-      this.textObjects.add({ ...page, subsets, borrowed }, lines, style, ids) ? ok(null) : err("text-edit-failed"),
+    return this.withHeldPage(
+      at,
+      (page) =>
+        this.textObjects.add({ ...page, subsets, borrowed }, lines, style, ids) ? ok(null) : err("text-edit-failed"),
+      true,
     );
   }
 
@@ -671,8 +753,10 @@ export class PdfiumEngine {
     dx: number,
     dy: number,
   ): Result<null, "unknown-document" | "text-edit-failed"> {
-    return this.withHeldPage(at, (page) =>
-      this.textObjects.move(page, id, dx, dy) ? ok(null) : err("text-edit-failed"),
+    return this.withHeldPage(
+      at,
+      (page) => (this.textObjects.move(page, id, dx, dy) ? ok(null) : err("text-edit-failed")),
+      true,
     );
   }
 
@@ -706,8 +790,10 @@ export class PdfiumEngine {
     show: readonly string[],
     hide: readonly string[],
   ): Result<null, "unknown-document" | "text-edit-failed"> {
-    return this.withHeldPage(at, (page) =>
-      this.textObjects.show(page, show, hide) ? ok(null) : err("text-edit-failed"),
+    return this.withHeldPage(
+      at,
+      (page) => (this.textObjects.show(page, show, hide) ? ok(null) : err("text-edit-failed")),
+      true,
     );
   }
 
@@ -715,15 +801,18 @@ export class PdfiumEngine {
    * Holds a page (it stays loaded until the document closes) and runs `work` on it.
    * @param at An open document's page.
    * @param work What to do with the page, its document and the document's text ids.
+   * @param edits Whether the work changes what the page draws.
    * @returns `work`'s result, or `unknown-document`.
    */
   private withHeldPage<T, E>(
     at: PageAddress,
     work: (page: PageContext) => Result<T, E>,
+    edits = false,
   ): Result<T, E | "unknown-document"> {
     const doc = this.docs.get(at.docId);
     const page = this.holdPage(at);
     if (!doc || !page) return err("unknown-document");
+    if (edits) doc.edited.add(at.pageIndex);
     return work({ doc: doc.handle, page, ids: doc.textIds });
   }
 
@@ -768,13 +857,14 @@ export class PdfiumEngine {
   }
 
   /**
-   * Writes the objects of held pages into their content streams, so copies and imports of the
+   * Writes the objects of edited pages into their content streams, so copies and imports of the
    * document see the edited text. Switched-off objects stay in memory for undo but are not written.
    * @param docIds The documents to write.
    */
   private writeHeldPages(docIds: Iterable<DocId>): void {
     for (const docId of docIds) {
-      for (const page of this.docs.get(docId)?.held.values() ?? []) this.pdfium.FPDFPage_GenerateContent(page);
+      const doc = this.docs.get(docId);
+      for (const index of doc?.edited ?? []) this.pdfium.FPDFPage_GenerateContent(doc!.held.get(index)!);
     }
   }
 

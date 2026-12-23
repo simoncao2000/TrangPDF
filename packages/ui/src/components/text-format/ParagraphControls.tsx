@@ -91,7 +91,7 @@ function stepRatio(value: number | null, direction: -1 | 1): number {
  * @returns The fields.
  */
 function Fields({ value, compact = false }: { readonly value: ParagraphControlState; readonly compact?: boolean }) {
-  const { alignment, spacing, align, space } = value;
+  const { alignment, spacing, align, space, merge, split } = value;
   const button = compact ? `${BUTTON} min-h-11` : BUTTON;
   /** @param patch The changed spacing values. @returns Nothing. */
   const change = (patch: Partial<SpacingState>) => space({ ...spacing, ...patch });
@@ -168,6 +168,20 @@ function Fields({ value, compact = false }: { readonly value: ParagraphControlSt
           }
         />
       </div>
+      {(merge || split) && (
+        <div role="group" aria-label="Lines" className="col-span-full grid auto-cols-fr grid-flow-col gap-1">
+          {merge && (
+            <button type="button" className={`${BUTTON} border border-line px-3 text-sm`} onClick={merge}>
+              Merge lines
+            </button>
+          )}
+          {split && (
+            <button type="button" className={`${BUTTON} border border-line px-3 text-sm`} onClick={split}>
+              Split lines
+            </button>
+          )}
+        </div>
+      )}
     </>
   );
 }

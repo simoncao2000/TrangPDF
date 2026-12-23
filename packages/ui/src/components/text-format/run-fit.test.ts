@@ -14,19 +14,57 @@ it("fits each source run to its own original width", () => {
     font: "",
     measureText: () => {
       const width = [6, 24][next++]!;
-      return { width, actualBoundingBoxLeft: 0, actualBoundingBoxRight: width } as TextMetrics;
+      return { width, actualBoundingBoxLeft: 1, actualBoundingBoxRight: width - 1 } as TextMetrics;
     },
   } as unknown as CanvasRenderingContext2D;
   const source = measureSource(ctx, [
-    { text: "ab", font: "12px serif", originalWidth: 12 },
-    { text: "cd", font: "12px sans-serif", originalWidth: 24 },
+    { text: "ab", font: "12px serif", originalWidth: 14 },
+    { text: "cd", font: "12px sans-serif", originalWidth: 46 },
   ]);
 
-  expect(source.map(({ ratio }) => ratio)).toEqual([2, 1]);
+  expect(source.map(({ ratio }) => ratio)).toEqual([2, 2]);
 });
 
 it("keeps an edited run's original ratio when its text length changes", () => {
   const ratio = runFitRatio(36, 18);
   expect(18 * ratio).toBe(36);
   expect(45 * ratio).toBe(90);
+});
+
+it("adds positive or negative word spacing only in the loaded source face", () => {
+  const ctx = {
+    font: "",
+    measureText: () => ({ width: 42, actualBoundingBoxLeft: -1, actualBoundingBoxRight: 41 }),
+  } as unknown as CanvasRenderingContext2D;
+  const run = { text: "a b\u00a0c", font: "12px fixture", loadedFace: "fixture" };
+
+  expect(measureSource(ctx, [{ ...run, originalWidth: 60 }])).toEqual([
+    { ratio: 1, spacing: { face: "fixture", pixels: 10 } },
+  ]);
+  expect(measureSource(ctx, [{ ...run, originalWidth: 30 }])[0]?.spacing?.pixels).toBe(-5);
+  expect(measureSource(ctx, [{ ...run, loadedFace: undefined, originalWidth: 60 }])[0]?.ratio).toBe(1.5);
+  expect(measureSource(ctx, [{ ...run, text: "abc", originalWidth: 60 }])[0]?.ratio).toBe(1.5);
+});
+
+it("fits edge spaces between runs and preserves the line's outer bearings", () => {
+  const ctx = {
+    font: "",
+    measureText: () => ({ width: 40, actualBoundingBoxLeft: -2, actualBoundingBoxRight: 35 }),
+  } as unknown as CanvasRenderingContext2D;
+  const run = { text: " ab ", font: "12px fixture", loadedFace: "fixture", originalWidth: 48 };
+  const source = measureSource(ctx, [run, run]);
+
+  expect(source.map((fit) => fit.spacing?.pixels)).toEqual([10, 13]);
+});
+
+it("counts the gap the page leaves before the next run", () => {
+  const ctx = {
+    font: "",
+    measureText: () => ({ width: 40, actualBoundingBoxLeft: -2, actualBoundingBoxRight: 35 }),
+  } as unknown as CanvasRenderingContext2D;
+  const run = { text: "ab ", font: "12px fixture", originalWidth: 30 };
+  const [first, second] = measureSource(ctx, [{ ...run, advance: 42 }, run], 2);
+
+  expect(first!.ratio).toBe((42 * 2) / 40);
+  expect(second!.ratio).toBe(60 / 35);
 });

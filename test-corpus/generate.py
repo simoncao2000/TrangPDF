@@ -11,6 +11,8 @@ from unittest.mock import patch
 
 from pathlib import Path
 
+import text_blocks
+
 HERE = Path(__file__).parent
 
 
@@ -242,25 +244,47 @@ def unicode_map(chars, digits):
 endbfchar endcmap CMapName currentdict /CMap defineresource pop end end""")
 
 
-def cid_font():
-    """Embed a Lora subset with Identity-H CIDs and an explicit Unicode map."""
+def cid_font(label="Tiếng Việt ở Huế · café déjà vu", gap=None):
+    """Embed a Lora subset. When gap is set, omit space and encode gaps as TJ offsets."""
     from reportlab.pdfbase.ttfonts import TTFont
 
-    label = "Tiếng Việt ở Huế · café déjà vu"
-    chars = list(dict.fromkeys(label))
+    chars = list(dict.fromkeys(label if gap is None else label.replace(" ", "")))
     face = TTFont("CID", str(FONTS / "lora.ttf")).face
-    subset = face.makeSubset(list(map(ord, chars)))
+    gid_map = "/Identity"
+    extra = []
+    if gap is None:
+        subset = face.makeSubset(list(map(ord, chars)))
+    else:
+        from fontTools import subset as font_subset
+
+        font = font_subset.load_font(FONTS / "lora.ttf", font_subset.Options())
+        subsetter = font_subset.Subsetter()
+        subsetter.populate(text="".join(chars))
+        subsetter.subset(font)
+        cmap = font.getBestCmap()
+        gids = [0] + [font.getGlyphID(cmap[ord(ch)]) for ch in chars]
+        extra.append(stream(struct.pack(f">{len(gids)}H", *gids)))
+        gid_map = "10 0 R"
+        buffer = BytesIO()
+        font.save(buffer)
+        subset = buffer.getvalue()
     widths = " ".join(str(round(face.charWidths[ord(ch)])) for ch in chars)
-    encoded = "".join(f"{chars.index(ch) + 1:04X}" for ch in label)
+
+    def encode(word):
+        """Encode text as a PDF hex string using the subset's CIDs."""
+        return "<" + "".join(f"{chars.index(ch) + 1:04X}" for ch in word) + ">"
+
+    show = f"{encode(label)} Tj" if gap is None else "[" + f" -{gap} ".join(map(encode, label.split())) + "] TJ"
     name = "/ABCDEF+Lora"
-    return page(f"BT /F 24 Tf 48 640 Td <{encoded}> Tj ET", "/Font << /F 5 0 R >>", [
+    size = 24 if gap is None else 11
+    return page(f"BT /F {size} Tf 48 640 Td {show} ET", "/Font << /F 5 0 R >>", [
         f"<< /Type /Font /Subtype /Type0 /BaseFont {name} /Encoding /Identity-H "
         "/DescendantFonts [6 0 R] /ToUnicode 9 0 R >>",
-        f"<< /Type /Font /Subtype /CIDFontType2 /BaseFont {name} /CIDToGIDMap /Identity "
+        f"<< /Type /Font /Subtype /CIDFontType2 /BaseFont {name} /CIDToGIDMap {gid_map} "
         f"/FontDescriptor 7 0 R /W [1 [{widths}]] /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> >>",
         f"<< /Type /FontDescriptor /FontName {name} /Flags 34 /FontBBox [{' '.join(map(str, face.bbox))}] "
         f"/Ascent {face.ascent} /Descent {face.descent} /CapHeight {face.capHeight} /ItalicAngle 0 /StemV 80 /FontFile2 8 0 R >>",
-        stream(subset, f"/Length1 {len(subset)}"), unicode_map(chars, 4),
+        stream(subset, f"/Length1 {len(subset)}"), unicode_map(chars, 4), *extra,
     ])
 
 
@@ -517,9 +541,11 @@ def main():
         "text": plain_text, "latex-spaces": latex_spaces, "damaged": lambda: three_pages()[:180],
         "not-a-pdf": lambda: bytes.fromhex("89504e470d0a1a0a0000000d49484452") + bytes(64),
         "fonts-standard14": partial(canvas_pdf, standard_fonts), "fonts-truetype-subset": partial(canvas_pdf, subset_fonts),
+        "fonts-embedded-tj": partial(cid_font, "Tide tables today", 800),
         "fonts-cid-unicode": cid_font, "fonts-subset-edit": subset_edit,
         "fonts-type3": type3, "text-in-form-xobject": form_xobject,
         "text-rotated-and-scaled": transforms, "text-rtl-arabic": arabic,
+        "text-blocks": partial(canvas_pdf, text_blocks.draw),
         "text-tight-kerning": partial(text_pdf, b"BT /F1 32 Tf 48 650 Td 5 Tw [(A) 110 (V A) 85 (T tide)] TJ ET", HELV),
         "pages-mixed-sizes": partial(page_boxes, "sizes"), "pages-rotated": partial(page_boxes, "rotate"),
         "pages-cropbox": partial(page_boxes, "crop"), "pages-labels-outline": partial(canvas_pdf, partial(numbered, count=5)),

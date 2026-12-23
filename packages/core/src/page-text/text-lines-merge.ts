@@ -20,9 +20,9 @@ const DEFAULT_LINE_MERGE_OPTIONS: LineMergeOptions = { baselineTolerance: 0.2, m
 /** Share of the font size between a baseline and the bottom of the bounds, when the baseline is unknown. */
 const DESCENT_RATIO = 0.2;
 /** A marker glyph, or a dash, star or number followed by a space, starts a list item. */
-const MARKER = /^\s*(?:[•◦▪‣∙·]|(?:[*–—-]|\d{1,3}[.)])(?=\s))/;
+export const MARKER = /^\s*(?:[•◦▪‣∙·●○■□➢➤✓]|(?:[*–—-]|\d{1,3}[.)])(?=\s))/;
 /** A fragment that is nothing but a marker. */
-const LONE_MARKER = /^\s*(?:[•◦▪‣∙·*–—-]|\d{1,3}[.)])\s*$/;
+const LONE_MARKER = /^\s*(?:[•◦▪‣∙·●○■□➢➤✓*–—-]|\d{1,3}[.)])[\s\u200b]*$/;
 
 interface VisualLine {
   readonly lineIds: readonly string[];
@@ -34,7 +34,7 @@ interface VisualLine {
  * @param object The fragment.
  * @returns The baseline height in PDF space.
  */
-function baselineOf(object: PageTextObject): number {
+export function baselineOf(object: PageTextObject): number {
   return object.runs?.[0]?.baseline?.y ?? object.bounds.y + DESCENT_RATIO * object.fontSize;
 }
 
@@ -52,7 +52,9 @@ function chainRow(row: readonly PageTextObject[], options: LineMergeOptions): Pa
     const em = Math.max(fragment.fontSize, current?.at(-1)?.fontSize ?? 0);
     const loneMarker = current?.length === 1 && LONE_MARKER.test(current[0]!.text);
     const reach = (loneMarker ? options.markerGap : options.mergeGap) * em;
-    if (current && fragment.bounds.x - right <= reach) {
+    const wall = current?.at(-1)?.walls?.right;
+    const walled = wall !== undefined && wall <= fragment.bounds.x;
+    if (current && !walled && fragment.bounds.x - right <= reach) {
       current.push(fragment);
       right = Math.max(right, fragment.bounds.x + fragment.bounds.width);
     } else {
@@ -83,19 +85,31 @@ function rowsOf(fragments: readonly PageTextObject[], options: LineMergeOptions)
 }
 
 /**
+ * Merges fragments into visual lines.
+ * @param objects The page's text fragments.
+ * @returns The fragments of each line, left to right; lines come highest first.
+ */
+export function mergeFragments(objects: readonly PageTextObject[]): PageTextObject[][] {
+  return rowsOf(objects, DEFAULT_LINE_MERGE_OPTIONS).flatMap((row) => chainRow(row, DEFAULT_LINE_MERGE_OPTIONS));
+}
+
+/**
+ * @param fragments One line's fragments, left to right.
+ * @returns The id of the fragment holding its list marker, if it starts a list item.
+ */
+export function markerIdOf(fragments: readonly PageTextObject[]): string | undefined {
+  const first = fragments[0];
+  return first && MARKER.test(first.text) ? first.id : undefined;
+}
+
+/**
  * Builds layout rows from the selected text fragments.
  * @param objects The selected fragments.
  * @returns Rows in baseline order, each with its selected fragments and optional list marker.
  */
 export function buildVisualLines(objects: readonly PageTextObject[]): VisualLine[] {
-  const options = DEFAULT_LINE_MERGE_OPTIONS;
-  return rowsOf(objects, options).flatMap((row) =>
-    chainRow(row, options).map((fragments) => {
-      const first = fragments[0];
-      return {
-        lineIds: fragments.map(({ id }) => id),
-        marker: first && MARKER.test(first.text) ? { lineId: first.id } : undefined,
-      };
-    }),
-  );
+  return mergeFragments(objects).map((fragments) => {
+    const marker = markerIdOf(fragments);
+    return { lineIds: fragments.map(({ id }) => id), marker: marker === undefined ? undefined : { lineId: marker } };
+  });
 }

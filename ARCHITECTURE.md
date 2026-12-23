@@ -108,13 +108,37 @@ packages/ui/src/
 Documents themselves live in the session, not in a React store. URL state holds only what should survive a
 reload or the back button: mode, page, zoom and open panel.
 
-## Text editing, briefly
+## Editing PDF text
 
-Editing a PDF's own text is the most involved part. The editor uses Lexical only as a typing surface. When you
-finish, the engine (`core/engine/pdfium-page-text.ts`) writes the changed runs back as real PDF text objects
-with subset-embedded fonts. Runs you didn't change stay the original PDF objects, and undo swaps the originals
-back exactly. If the PDF's font lacks the letters you typed, it falls back to the closest standard or bundled
-font, never compressed below 90% of its natural width.
+The PDFium worker provides editable regions in PDF points. It keeps source object handles in the worker and
+sends region IDs, bounds, text, and styled runs to the editor. `DocumentSession` caches region reads by page
+revision, so zoom changes can reuse the result. Lexical holds the draft while you type.
+
+For imported text, the worker reads source Unicode and character geometry in one pass. The region detector
+sorts fragments by their baselines and writing direction, then separates text at wide gaps and eligible table
+dividers. Text reconstruction restores spaces inside the region. An object that draws several cells or columns
+at once is split at those gaps first.
+
+`detectTextBlocks` (`core/page-text/text-blocks.ts`) then groups regions into blocks: a wrapped paragraph, a list
+item with its marker, or a line on its own. It scores each line against the line above it by spacing, edges,
+face, size, and whether the upper line was full. Lines join only when the score is clear, because a wrong join
+can damage the layout and a missed one only leaves two boxes. Table cells and lines with superscripts stay
+single. The groups found first are kept for the session (`ui/state/text-group-store.ts`), so moving one block
+never regroups another. Merge lines and Split lines in the paragraph controls overrule them.
+
+A block opens in `BlockEditor`, a single line in `PageTextEditor`. Both leave the page's own ink on screen until
+something changes. An edit rewraps its paragraph from the edited line down: `layoutBlock` keeps the lines above it
+as they are, and measures words in the PDF's own face where that face has the letters. Longer text extends the
+block downwards. Nothing else moves; the editor warns when the text now covers something.
+
+The worker stages changed runs as PDF text objects before it applies the edit. It retains source objects for
+unchanged runs and keeps detached originals for undo. Edited lines store their reading order in PDF marks,
+so the worker can keep original paint slots when the source objects were shuffled. If the original font lacks
+a glyph, the existing font resolution path can choose a standard or bundled font. It limits compression to
+90% of the natural width. The worker rejects a missing-glyph fallback that would expand across a recognized
+table divider, before it changes the page.
+Each region owns whole source objects. Splitting one source object requires exact access to glyph codes,
+positioning, and graphics state for the untouched text.
 
 ## Performance rules
 
@@ -145,7 +169,7 @@ Every change keeps `bun run typecheck`, `lint`, `format:check`, `test`, `build` 
 
 ## Adding a feature: a checklist
 
-1. **Design** it in `design-final/` first (mock-ups and notes).
+1. **Design** it with a Storybook story for each state.
 2. **Model:** if it changes the document, add a command in `packages/core` and an engine method if PDFium has to
    do the work. Test it in Bun.
 3. **UI:** add the component under the matching `components/` folder, with a story.

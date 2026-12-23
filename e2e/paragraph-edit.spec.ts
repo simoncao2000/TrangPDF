@@ -1,0 +1,178 @@
+import { execFileSync } from "node:child_process";
+import { mkdir } from "node:fs/promises";
+import { expect, test, type Locator, type Page, type TestInfo } from "playwright/test";
+import { bounds, corpus, download, openPdf, palette, rendered } from "./helpers";
+
+/** The letter page of the text block sample. */
+const LETTER = 4;
+const VOLUNTEERS = /^Edit text: Volunteers kept/;
+const CAPTION = /^Edit text: Figure 1\. The lower shelf/;
+
+/**
+ * @param info The test's artifact directory.
+ * @returns A one-page PDF: a letter with paragraphs, a caption and single lines.
+ */
+async function letter(info: TestInfo): Promise<string> {
+  await mkdir(info.outputDir, { recursive: true });
+  const path = info.outputPath("letter.pdf");
+  const script = [
+    "import sys",
+    "from pypdf import PdfReader, PdfWriter",
+    "pdf = PdfWriter()",
+    "pdf.add_page(PdfReader(sys.argv[1]).pages[int(sys.argv[3])])",
+    "pdf.write(sys.argv[2])",
+  ].join("\n");
+  execFileSync("python3", ["-c", script, corpus("text-blocks.pdf"), path, String(LETTER)]);
+  return path;
+}
+
+/** @param page Browser tab. @param path PDF to open. @returns When its text can be edited. */
+async function openForEditing(page: Page, path: string) {
+  await page.addInitScript(() => Object.defineProperty(window, "showSaveFilePicker", { value: undefined }));
+  await page.goto("/app");
+  await openPdf(page, path);
+  await rendered(page);
+  await palette(page, ">Edit text");
+}
+
+/** @param page Browser tab. @param name The frame's name. @returns The first text frame with it. */
+const frameOf = (page: Page, name: RegExp) => page.getByRole("button", { name }).first();
+
+/** @param page Browser tab. @returns The open paragraph's text. */
+const editorOf = (page: Page) => page.getByRole("textbox", { name: "Paragraph text" });
+
+/**
+ * Opens a text frame with the caret near the start of its first line.
+ * @param page Browser tab.
+ * @param frame The text frame.
+ * @returns The open editor.
+ */
+async function openFrame(page: Page, frame: Locator) {
+  await frame.scrollIntoViewIfNeeded();
+  const box = await bounds(frame);
+  const at = { x: box.x + 24, y: box.y + 9 };
+  if (await page.evaluate(() => matchMedia("(pointer: coarse)").matches)) await page.touchscreen.tap(at.x, at.y);
+  else await page.mouse.click(at.x, at.y);
+  await expect(editorOf(page)).toBeFocused();
+  return editorOf(page);
+}
+
+/** @param editor The open editor. @param offset A place in its first text. @returns After the caret moved. */
+function caretAt(editor: Locator, offset: number) {
+  return editor.evaluate((root, at) => {
+    const text = root.querySelector("[data-lexical-text]")!.firstChild!;
+    window.getSelection()!.collapse(text, at);
+  }, offset);
+}
+
+/** @param page Browser tab. @returns When the draft is on the page. */
+async function commit(page: Page) {
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(editorOf(page)).toHaveCount(0);
+}
+
+/**
+ * @param page Browser tab, used to decode the images.
+ * @param before A screenshot.
+ * @param after Another of the same size.
+ * @returns The largest difference of any colour channel of any pixel.
+ */
+function largestDifference(page: Page, before: Buffer, after: Buffer): Promise<number> {
+  return page.evaluate(
+    async (images) => {
+      const [a, b] = await Promise.all(
+        images.map(async (image) => {
+          const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${image}`)).blob());
+          const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d")!;
+          context.drawImage(bitmap, 0, 0);
+          return context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+        }),
+      );
+      return a!.reduce((most, value, index) => Math.max(most, Math.abs(value - b![index]!)), 0);
+    },
+    [before.toString("base64"), after.toString("base64")],
+  );
+}
+
+// The project settings run the "phone gestures" half on the phones and the rest on the desktop.
+for (const where of ["desktop", "phone gestures"]) {
+  test(`${where}: opening a paragraph changes none of its pixels`, async ({ page }, info) => {
+    await openForEditing(page, await letter(info));
+    const frame = frameOf(page, VOLUNTEERS);
+    await frame.scrollIntoViewIfNeeded();
+    const box = await bounds(frame);
+    const inset = 4;
+    const clip = {
+      x: Math.ceil(box.x + inset),
+      y: Math.ceil(box.y + inset),
+      width: Math.floor(Math.min(box.width, 300) - 2 * inset),
+      height: Math.floor(box.height - 2 * inset),
+    };
+    await page.mouse.move(2, 2);
+    const before = await page.screenshot({ clip });
+    await openFrame(page, frame);
+    await expect(page.getByRole("toolbar", { name: "Text formatting" })).toBeVisible();
+    // The controls above cast a faint shadow, which is all that may differ.
+    await expect.poll(async () => largestDifference(page, before, await page.screenshot({ clip }))).toBeLessThan(16);
+  });
+
+  test(`${where}: a paragraph rewraps as one, undoes in one step and stays one after saving`, async ({
+    page,
+  }, info) => {
+    await openForEditing(page, await letter(info));
+    const frame = frameOf(page, VOLUNTEERS);
+    const original = await frame.getAttribute("aria-label");
+    const top = (await bounds(frame)).y;
+    await caretAt(await openFrame(page, frame), 0);
+    await page.keyboard.type("Many of the ");
+    await commit(page);
+    const edited = frameOf(page, /^Edit text: Many of the Volunteers kept the work/);
+    await expect(edited).toBeVisible();
+    expect(Math.abs((await bounds(edited)).y - top)).toBeLessThan(2);
+
+    const saved = info.outputPath("saved.pdf");
+    await download(page, saved);
+    await palette(page, ">Undo");
+    await expect(frameOf(page, VOLUNTEERS)).toHaveAttribute("aria-label", original!);
+
+    await openForEditing(page, saved);
+    await expect(await openFrame(page, edited)).toHaveText(/^Many of the Volunteers kept .* have of the weeks/);
+  });
+
+  test(`${where}: Enter starts a paragraph and Backspace joins it again`, async ({ page }, info) => {
+    await openForEditing(page, await letter(info));
+    const editor = await openFrame(page, frameOf(page, VOLUNTEERS));
+    const text = await editor.textContent();
+    await caretAt(editor, "Volunteers".length);
+    await page.keyboard.press("Enter");
+    await expect(editor.locator("p")).toHaveCount(2);
+    await expect(editor.locator("p").first()).toHaveText("Volunteers");
+    await page.keyboard.press("Backspace");
+    await expect(editor.locator("p")).toHaveCount(1);
+    expect(await editor.textContent()).toBe(text);
+  });
+
+  test(`${where}: a longer paragraph that covers other text says so`, async ({ page }, info) => {
+    await openForEditing(page, await letter(info));
+    await openFrame(page, frameOf(page, CAPTION));
+    await page.keyboard.type("a much longer caption than the page has room for ".repeat(6));
+    await commit(page);
+    await expect(page.getByText("The longer text now covers what is below it")).toBeVisible();
+  });
+}
+
+test.describe("with a mouse", () => {
+  // Touch puts the format strip over the foot of the Properties panel.
+  test.use({ hasTouch: false });
+
+  test("lines can be split and merged by hand", async ({ page }, info) => {
+    await openForEditing(page, await letter(info));
+    const frame = frameOf(page, CAPTION);
+    await frame.focus();
+    await page.keyboard.press("Shift+Space");
+    await page.getByRole("button", { name: "Split lines" }).click();
+    await expect(page.getByRole("button", { name: "Edit text: from the road.", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Merge lines" }).click();
+    await expect(page.getByRole("button", { name: "Edit text: from the road.", exact: true })).toHaveCount(0);
+  });
+});

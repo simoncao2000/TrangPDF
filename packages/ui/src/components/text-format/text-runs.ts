@@ -20,7 +20,9 @@ import {
   $splitTextPointCaretSlice,
   getStyleObjectFromCSS,
   type EditorState,
+  type ElementNode,
   type RangeSelection,
+  type TextNode,
 } from "lexical";
 
 import { bundledFontBytes, chosenFont, embeddedRunFont } from "./font-model";
@@ -99,6 +101,41 @@ export function readRunStyle(css: string, formats: Pick<RangeSelection, "hasForm
 }
 
 /**
+ * Resolves the browser faces that show a page run.
+ * @param run The run.
+ * @param faceId Resolves a PDF font id to its browser preview family id.
+ * @returns The CSS font family list.
+ */
+export function runFamily(run: TextRun, faceId: (id: string) => string): string {
+  const font = textRunFont(run);
+  const family = FAMILIES[font.kind === "standard" ? font.family : (run.fontFamily ?? "Helvetica")].css;
+  const preview = font.kind === "embedded" && font.documentFontId ? `pdf-face-${faceId(font.documentFontId)}, ` : "";
+  return preview + family;
+}
+
+/**
+ * Makes the editor node of one page run.
+ * @param run The run.
+ * @param index Its place among the source runs.
+ * @param faceId Resolves a PDF font id to its browser preview family id.
+ * @returns The styled node.
+ */
+export function $createRunNode(run: TextRun, index: number, faceId: (id: string) => string): TextNode {
+  const css = [
+    `font-family: ${runFamily(run, faceId)};`,
+    `font-size: calc(var(--pdf-text-scale) * ${run.fontSize});`,
+    `color: ${colorHex(run.color)};`,
+    `${SOURCE_RUN}: ${index};`,
+    `${FIT_RUN}: ${index};`,
+  ].join(" ");
+  const node = $createTextNode(run.text).setStyle(css);
+  if (run.bold) node.toggleFormat("bold");
+  if (run.italic) node.toggleFormat("italic");
+  if (run.underline) node.toggleFormat("underline");
+  return node;
+}
+
+/**
  * Seeds a page line with its original run boundaries and named browser faces.
  * @param runs The source line.
  * @param faceId Resolves a PDF font id to its browser preview family id.
@@ -107,23 +144,7 @@ export function readRunStyle(css: string, formats: Pick<RangeSelection, "hasForm
 export function $loadPageTextRuns(runs: readonly TextRun[], faceId: (id: string) => string): void {
   const paragraph = $createParagraphNode();
   $getRoot().append(paragraph);
-  for (const [index, run] of runs.entries()) {
-    const font = textRunFont(run);
-    const family = FAMILIES[font.kind === "standard" ? font.family : (run.fontFamily ?? "Helvetica")].css;
-    const preview = font.kind === "embedded" && font.documentFontId ? `pdf-face-${faceId(font.documentFontId)}, ` : "";
-    const css = [
-      `font-family: ${preview}${family};`,
-      `font-size: calc(var(--pdf-text-scale) * ${run.fontSize});`,
-      `color: ${colorHex(run.color)};`,
-      `${SOURCE_RUN}: ${index};`,
-      `${FIT_RUN}: ${index};`,
-    ].join(" ");
-    const node = $createTextNode(run.text).setStyle(css);
-    if (run.bold) node.toggleFormat("bold");
-    if (run.italic) node.toggleFormat("italic");
-    if (run.underline) node.toggleFormat("underline");
-    paragraph.append(node);
-  }
+  paragraph.append(...runs.map((run, index) => $createRunNode(run, index, faceId)));
   const last = paragraph.getLastChild();
   if ($isTextNode(last)) {
     const selection = last.selectEnd();
@@ -140,20 +161,27 @@ export function $loadPageTextRuns(runs: readonly TextRun[], faceId: (id: string)
  * @returns A single line of edit runs.
  */
 export function editedPageTextRuns(state: EditorState, source: readonly TextRun[], defaults: RunStyle): TextRun[] {
-  return state.read(() =>
-    $getRoot()
-      .getAllTextNodes()
-      .flatMap((node) => {
-        const text = node.getTextContent();
-        if (!text) return [];
-        const css = node.getStyle();
-        const style = readRunStyle(css, node, defaults);
-        const original = source[Number(getStyleObjectFromCSS(css)[SOURCE_RUN])];
-        if (!original) return runsForText(style, text);
-        const { bold, italic, underline, fontSize, color } = style;
-        return [{ ...original, bold, italic, underline, fontSize, color, text }];
-      }),
-  );
+  return state.read(() => $readPageTextRuns($getRoot(), source, defaults));
+}
+
+/**
+ * Reads the text inside a node, keeping the font identity of the original runs.
+ * @param parent The root or one paragraph.
+ * @param source The runs used to initialise the editor.
+ * @param defaults The style for text without declarations.
+ * @returns The node's runs.
+ */
+export function $readPageTextRuns(parent: ElementNode, source: readonly TextRun[], defaults: RunStyle): TextRun[] {
+  return parent.getAllTextNodes().flatMap((node) => {
+    const text = node.getTextContent();
+    if (!text) return [];
+    const css = node.getStyle();
+    const style = readRunStyle(css, node, defaults);
+    const original = source[Number(getStyleObjectFromCSS(css)[SOURCE_RUN])];
+    if (!original) return runsForText(style, text);
+    const { bold, italic, underline, fontSize, color } = style;
+    return [{ ...original, bold, italic, underline, fontSize, color, text }];
+  });
 }
 
 /**

@@ -13,6 +13,10 @@ export interface ParagraphControlState {
   align(alignment: ParagraphAlign): void;
   /** Applies a new line spacing and space before and after. */
   space(spacing: SpacingState): void;
+  /** Makes the selected lines one paragraph; missing when they already are. */
+  merge?(): void;
+  /** Makes every selected line stand alone; missing when they do. */
+  split?(): void;
 }
 
 interface ParagraphStore {
