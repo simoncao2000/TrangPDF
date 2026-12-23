@@ -14,6 +14,8 @@ export function runFitRatio(original: number, measured: number): number {
 interface SourceMetrics {
   readonly ratio: number;
   readonly spacing?: { readonly face: string; readonly pixels: number };
+  /** Whether the line starts with a blank run, so its frame starts at that run's origin and not at the first ink. */
+  readonly blankStart?: boolean;
 }
 
 /** The ink of a text measured from its origin, as canvas text metrics give it. */
@@ -131,11 +133,13 @@ export function measureSource(
     const measured = advance === undefined ? inkWidth(metrics, first, last) : metrics.width;
     const original = advance ?? originalWidth;
     const width = original === undefined ? measured : original * targetScale;
-    const spaces = fittedSpaces(text, first, last);
+    const blankStart = first && advance !== undefined && !text.trim();
+    const spaces = fittedSpaces(text, first && !blankStart, last);
     if (loadedFace && countSpaces(text) > 0) {
-      return { ratio: 1, spacing: { face: loadedFace, pixels: spaces > 0 ? (width - measured) / spaces : 0 } };
+      const pixels = spaces > 0 ? (width - measured) / spaces : 0;
+      return { ratio: 1, spacing: { face: loadedFace, pixels }, ...(blankStart && { blankStart }) };
     }
-    return { ratio: runFitRatio(width, measured) };
+    return { ratio: runFitRatio(width, measured), ...(blankStart && { blankStart }) };
   });
 }
 
@@ -180,10 +184,11 @@ export function fitEditorRuns(
     const fit = source[id] ?? source[nearest];
     const ratio = fit?.ratio ?? runFitRatio(width, measured);
     const spacing = fit?.spacing?.face === family ? (fit?.spacing?.pixels ?? 0) : 0;
-    const leading = first ? countSpaces(text.match(/^[ \u00a0]+/u)?.[0] ?? "") : 0;
-    const left = first ? metrics.actualBoundingBoxLeft * ratio - leading * spacing : 0;
+    const fromInk = first && !source[0]?.blankStart;
+    const leading = fromInk ? countSpaces(text.match(/^[ \u00a0]+/u)?.[0] ?? "") : 0;
+    const left = fromInk ? metrics.actualBoundingBoxLeft * ratio - leading * spacing : 0;
     const extent = (last ? metrics.actualBoundingBoxRight : metrics.width) * ratio;
-    const outsideSpaces = countSpaces(text) - fittedSpaces(text, first, last) - leading;
+    const outsideSpaces = countSpaces(text) - fittedSpaces(text, fromInk, last) - leading;
     // A transform changes painting and selection rectangles, but the next run needs the fitted advance too.
     element.style.display = "inline-block";
     element.style.transformOrigin = "left center";
