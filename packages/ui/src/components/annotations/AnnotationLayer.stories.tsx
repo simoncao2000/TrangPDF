@@ -18,3 +18,15 @@ export const Default: Story = {
     </EditorFixture>
   ),
 };
+
+export const SelectedSignature: Story = {
+  /** @returns The component on a sample PDF page. */
+  render: () => (
+    <EditorFixture sample="signed">
+      <PageFixture>
+        {/** @param page The sample page geometry. @returns The component on the page. */}
+        {({ page, zoom, width, height }) => <AnnotationLayer page={page} zoom={zoom} width={width} height={height} />}
+      </PageFixture>
+    </EditorFixture>
+  ),
+};

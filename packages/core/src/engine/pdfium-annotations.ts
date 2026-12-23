@@ -9,6 +9,7 @@
 import type { WrappedPdfiumModule } from "@embedpdf/pdfium";
 import { err, ok, type PdfPoint, type PdfRect, type Result } from "@pdf-editor/shared";
 import {
+  isSignature,
   isTextMarkup,
   type Annotation,
   type AnnotationKind,
@@ -78,6 +79,8 @@ const FONT_HELVETICA = 4;
 const MAX_CHANNEL = 255;
 /** Private key that marks a stamp as an image the editor placed (other stamps stay "other"). */
 const IMAGE_KEY = "TrangPDFImage";
+/** Private key that marks image and ink annotations placed with the Sign tool. */
+const SIGNATURE_KEY = "TrangPDFSignature";
 /** Private key that marks an annotation removed in the editor. */
 const REMOVED_KEY = "TrangPDFRemoved";
 const NAME_KEY = "NM";
@@ -349,6 +352,7 @@ export class PageAnnotations {
    * @param doc The document handle.
    * @param annot The annotation handle.
    * @param annotation The record.
+   * @returns Nothing.
    */
   private write(doc: number, annot: number, annotation: EditableAnnotation): void {
     const { pdfium, heap } = this;
@@ -358,6 +362,9 @@ export class PageAnnotations {
     });
     pdfium.EPDFAnnot_SetOpacity(annot, Math.round(annotation.opacity * MAX_CHANNEL));
     const { r, g, b } = annotation.color;
+    if (isSignature(annotation)) {
+      this.strings.set(annot, SIGNATURE_KEY, "1");
+    }
     switch (annotation.kind) {
       case "highlight":
       case "underline":
@@ -448,9 +455,19 @@ export class PageAnnotations {
     };
     const markup = MARKUP_OF[subtype];
     if (markup) return { ...base, kind: markup, lines: this.readLines(annot) };
+    const signature =
+      (subtype === SUBTYPE.ink || subtype === SUBTYPE.stamp) && this.strings.get(annot, SIGNATURE_KEY) === "1"
+        ? { signature: true as const }
+        : {};
     switch (subtype) {
       case SUBTYPE.ink:
-        return { ...base, kind: "ink", strokes: this.readStrokes(annot), lineWidth: this.readBorderWidth(annot) };
+        return {
+          ...base,
+          ...signature,
+          kind: "ink",
+          strokes: this.readStrokes(annot),
+          lineWidth: this.readBorderWidth(annot),
+        };
       case SUBTYPE.square:
         return { ...base, kind: "square", lineWidth: this.readBorderWidth(annot) };
       case SUBTYPE.circle:
@@ -461,7 +478,7 @@ export class PageAnnotations {
         return { ...base, kind: "note" };
       case SUBTYPE.stamp:
         return this.strings.get(annot, IMAGE_KEY) === "1"
-          ? { ...base, kind: "image" }
+          ? { ...base, ...signature, kind: "image" }
           : { ...base, kind: "other", subtype };
       case SUBTYPE.freeText:
         return {

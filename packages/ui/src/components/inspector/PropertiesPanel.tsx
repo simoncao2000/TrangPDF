@@ -10,7 +10,7 @@ import {
   type SelectedAnnotation,
   type ToolStyle,
 } from "../../state/annotation-store";
-import { ANNOTATION_NAMES } from "../annotations/annotation-display";
+import { annotationName } from "../annotations/annotation-display";
 import { usePageAnnotations } from "../annotations/use-page-annotations";
 import { ColorSwatches } from "../primitives/ColorSwatches";
 import { PaperBoat } from "../primitives/PaperBoat";
@@ -175,7 +175,7 @@ export function SelectedProperties({
 
   const title = !hideHeading && (
     <h3 id="selected-properties-title" className="font-hand text-xl">
-      {ANNOTATION_NAMES[annotation.kind]}
+      {annotationName(annotation)}
     </h3>
   );
   if (!isEditable(annotation)) {

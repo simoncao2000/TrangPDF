@@ -4,8 +4,8 @@ import { createDocumentSession, type DocumentSession } from "../document/documen
 import { pageAddressOf } from "../document/document-state";
 import type { EngineClient } from "../engine/engine-client";
 import { corpusFile, createTestEngine } from "../testing/fixtures";
-import type { SquareAnnotation } from "./annotation";
-import { addAnnotation, deleteAnnotations } from "./annotation-commands";
+import { moveAnnotation, resizeAnnotation, type SquareAnnotation } from "./annotation";
+import { addAnnotation, deleteAnnotations, editAnnotation } from "./annotation-commands";
 
 let engine: EngineClient;
 
@@ -87,6 +87,81 @@ describe("annotations in a session", () => {
     const reopened = await engine.call("open", { source: { bytes: written! } }).promise;
     const saved = await engine.call("getAnnotations", { docId: reopened.docId, pageIndex: 0 }).promise;
     expect(saved).toMatchObject([{ kind: "square", id: "sq", color: { r: 0, g: 0, b: 255 } }]);
+  });
+
+  it("preserves image and ink signature markers through edits, history and reopening", async () => {
+    const { session, firstPage } = await openSession("three-pages.pdf");
+    const at = pageAddressOf(session.store.getState(), firstPage)!;
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAEklEQVR4nGO4IyLyHx9mGBkKAFrGgMFixwLpAAAAAElFTkSuQmCC";
+    const bytes = Uint8Array.from(atob(png), (character) => character.charCodeAt(0)).buffer;
+    const picture = {
+      kind: "image",
+      id: "picture",
+      rect: square.rect,
+      color: square.color,
+      opacity: 1,
+      image: { bytes, format: "png" },
+    } as const;
+    const typed = { ...picture, id: "typed", signature: true } as const;
+    const drawn = {
+      kind: "ink",
+      id: "drawn",
+      rect: square.rect,
+      color: square.color,
+      opacity: 1,
+      lineWidth: 2,
+      strokes: [
+        [
+          { x: 105, y: 105 },
+          { x: 140, y: 140 },
+        ],
+      ],
+      signature: true,
+    } as const;
+    const markers = [{ id: "picture" }, { id: "typed", signature: true }, { id: "drawn", signature: true }];
+
+    for (const annotation of [picture, typed, drawn]) {
+      session.dispatch((content) => addAnnotation(content, firstPage, annotation));
+    }
+    expect(session.store.getState().undoLabel).toBe("Add signature");
+    const original = await engine.call("getAnnotations", at).promise;
+    expect(original).toMatchObject(markers);
+    expect(original[0]).not.toHaveProperty("signature");
+
+    for (const before of original) {
+      if (before.kind !== "image" && before.kind !== "ink") throw new Error("Expected image or ink");
+      const after =
+        before.kind === "image"
+          ? resizeAnnotation(moveAnnotation(before, 50, 0), { ...before.rect, x: 150, width: 70 })
+          : { ...before, color: { r: 100, g: 0, b: 0 }, lineWidth: 4 };
+      session.dispatch((content) => editAnnotation(content, firstPage, before, after));
+    }
+    expect(session.store.getState().undoLabel).toBe("Edit signature");
+    session.undo();
+    expect(await engine.call("getAnnotations", at).promise).toMatchObject(markers);
+    session.redo();
+    const edited = await engine.call("getAnnotations", at).promise;
+    expect(edited).toMatchObject(markers);
+    expect(edited[1]).toMatchObject({ rect: { x: 150, width: 70 } });
+    expect(edited[2]).toMatchObject({ lineWidth: 4, color: { r: 100, g: 0, b: 0 } });
+
+    session.dispatch((content) => deleteAnnotations(content, firstPage, edited.slice(1, 2)));
+    expect(session.store.getState().undoLabel).toBe("Delete signature");
+    session.dispatch((content) => deleteAnnotations(content, firstPage, edited.slice(2)));
+    expect(await idsOn(session, firstPage)).toEqual(["picture"]);
+    session.undo();
+    session.undo();
+    expect(await engine.call("getAnnotations", at).promise).toEqual(edited);
+
+    let written: ArrayBuffer | null = null;
+    await session.save(async (saved) => {
+      written = saved;
+      return { name: "Signed.pdf" };
+    });
+    const reopened = await engine.call("open", { source: { bytes: written! } }).promise;
+    const saved = await engine.call("getAnnotations", { docId: reopened.docId, pageIndex: 0 }).promise;
+    expect(saved).toMatchObject(markers);
+    expect(saved[0]).not.toHaveProperty("signature");
   });
 
   it("reports an edit the engine could not do", async () => {

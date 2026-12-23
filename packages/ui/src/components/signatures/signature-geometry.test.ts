@@ -32,6 +32,7 @@ describe("signatures", () => {
       { x: 100, y: 500 },
       { color: { r: 0, g: 0, b: 0 }, lineWidth: 2, width: 150 },
     );
+    expect(ink.signature).toBe(true);
     expect(ink.strokes).toEqual([
       [
         { x: 100, y: 500 },

@@ -53,6 +53,7 @@ export function placeSignature(signature: DrawnSignature, at: PdfPoint, look: Si
   const margin = look.lineWidth / 2;
   return {
     kind: "ink",
+    signature: true,
     id: "",
     strokes,
     lineWidth: look.lineWidth,

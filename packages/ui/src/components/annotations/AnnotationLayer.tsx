@@ -27,7 +27,7 @@ import {
 import { useEditorServices } from "../../editor/hooks";
 import { isDrawingTool, useAnnotationUi } from "../../state/annotation-store";
 import type { PageDrawInfo } from "../viewer/use-page-geometry";
-import { ANNOTATION_NAMES } from "./annotation-display";
+import { annotationName } from "./annotation-display";
 import { AnnotationShape } from "./AnnotationShape";
 import { DrawingSurface } from "./DrawingSurface";
 import { TextBoxEditor } from "./TextBoxEditor";
@@ -171,7 +171,7 @@ export function AnnotationLayer({ page, zoom, width, height }: AnnotationLayerPr
                 data-annotation=""
                 role="button"
                 tabIndex={0}
-                aria-label={ANNOTATION_NAMES[annotation.kind]}
+                aria-label={annotationName(annotation)}
                 aria-pressed={isSelected}
                 x={box.left - HIT_SLOP}
                 y={box.top - HIT_SLOP}
