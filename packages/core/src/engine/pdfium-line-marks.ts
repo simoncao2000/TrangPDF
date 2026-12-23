@@ -12,6 +12,7 @@ export const LINE_MARK = "TrangPDFLine";
 const ID_KEY = "id";
 /** The gap between words, in text space units (points before the text matrix). */
 const GAP_KEY = "gap";
+const ORDER_KEY = "order";
 const UTF16_BYTES = 2;
 
 /** What a line mark records. */
@@ -20,7 +21,11 @@ export interface LineMark {
   readonly id: string;
   /** The space between two words, in text space units. */
   readonly gap: number;
+  /** The one-based reading position, when present. */
+  readonly order?: number;
 }
+
+type AttachedLineMark = LineMark & { readonly handle: number };
 
 export class LineMarks {
   private readonly pdfium: WrappedPdfiumModule;
@@ -57,7 +62,8 @@ export class LineMarks {
     if (!mark) return 0;
     if (
       this.pdfium.FPDFPageObjMark_SetStringParam(doc, object, mark, ID_KEY, line.id) &&
-      this.pdfium.FPDFPageObjMark_SetFloatParam(doc, object, mark, GAP_KEY, line.gap)
+      this.pdfium.FPDFPageObjMark_SetFloatParam(doc, object, mark, GAP_KEY, line.gap) &&
+      (line.order === undefined || this.pdfium.FPDFPageObjMark_SetIntParam(doc, object, mark, ORDER_KEY, line.order))
     )
       return mark;
     this.pdfium.FPDFPageObj_RemoveMark(object, mark);
@@ -69,7 +75,7 @@ export class LineMarks {
    * @param object A page object.
    * @returns Its line mark, or `null` if it has none.
    */
-  lineOf(object: number): LineMark | null {
+  lineOf(object: number): AttachedLineMark | null {
     if (!object) return null;
     const count = this.pdfium.FPDFPageObj_CountMarks(object);
     for (let index = 0; index < count; index++) {
@@ -86,7 +92,10 @@ export class LineMarks {
       const gap = this.heap.withBuffer(FLOAT_BYTES, (ptr) =>
         this.pdfium.FPDFPageObjMark_GetParamFloatValue(mark, GAP_KEY, ptr) ? this.heap.float(ptr) : 0,
       );
-      return { id, gap };
+      const order = this.heap.withBuffer(INT_BYTES, (ptr) =>
+        this.pdfium.FPDFPageObjMark_GetParamIntValue(mark, ORDER_KEY, ptr) ? this.heap.int(ptr) : undefined,
+      );
+      return { id, gap, order, handle: mark };
     }
     return null;
   }

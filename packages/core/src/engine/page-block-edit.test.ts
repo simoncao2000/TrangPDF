@@ -1,0 +1,150 @@
+import { beforeAll, describe, expect, it } from "bun:test";
+import { editableBlock } from "../page-text/block-items";
+import { moveBlock, type BlockItem, type EditableBlock } from "../page-text/block-layout";
+import type { PageTextObject } from "../page-text/page-text";
+import { detectTextBlocks } from "../page-text/text-blocks";
+import { textOf } from "../page-text/wrap-text";
+import { corpusFile, pdfiumWasm } from "../testing/fixtures";
+import { PdfiumEngine } from "./pdfium-engine";
+
+type Address = { docId: string; pageIndex: number };
+
+const PAGES = ["paper", "tables", "invoice", "slide", "letter"];
+let engine: PdfiumEngine;
+
+beforeAll(async () => {
+  engine = await PdfiumEngine.create(pdfiumWasm());
+});
+
+/**
+ * @param pageIndex The page to use.
+ * @returns A fresh copy of the block corpus.
+ */
+function open(pageIndex: number): Address {
+  const opened = engine.open(corpusFile("text-blocks.pdf"));
+  if (!opened.ok) throw new Error(opened.error);
+  return { docId: opened.value.docId, pageIndex };
+}
+
+/**
+ * @param at The page.
+ * @returns Its text.
+ */
+function objectsOf(at: Address): PageTextObject[] {
+  const listed = engine.getTextObjects(at);
+  if (!listed.ok) throw new Error(listed.error);
+  return listed.value;
+}
+
+/**
+ * @param at The page.
+ * @returns Its blocks of two lines or more, ready to edit.
+ */
+function paragraphs(at: Address): EditableBlock[] {
+  const objects = objectsOf(at);
+  return detectTextBlocks(objects)
+    .filter(({ lines }) => lines.length > 1)
+    .map((block) => editableBlock(block, objects));
+}
+
+/**
+ * @param at The page.
+ * @param block The edited block.
+ * @param idBase The prefix of the new ids.
+ * @returns What changed.
+ */
+async function rewrite(at: Address, block: EditableBlock, idBase = "new") {
+  const done = await engine.rewritePageBlock(at, block, idBase);
+  if (!done.ok) throw new Error(done.error);
+  return done.value;
+}
+
+/**
+ * @param at The page.
+ * @returns Its pixels at full size.
+ */
+function pixels(at: Address): Uint8ClampedArray {
+  const page = engine.renderPage(at, { width: 1190, height: 1684 });
+  if (!page.ok) throw new Error(page.error);
+  return page.value.pixels;
+}
+
+/**
+ * @param a A page's pixels.
+ * @param b The page's pixels at another time.
+ * @returns The number of channels that clearly differ.
+ */
+function differences(a: Uint8ClampedArray, b: Uint8ClampedArray): number {
+  return a.reduce((sum, value, index) => sum + (Math.abs(value - b[index]!) > 64 ? 1 : 0), 0);
+}
+
+/**
+ * @param item An item.
+ * @param text What to put in.
+ * @param at The character offset.
+ * @returns The item with the text typed into it, in the style found there.
+ */
+function type(item: BlockItem, text: string, at: number): BlockItem {
+  let start = 0;
+  const runs = item.runs.map((run) => {
+    const cut = at - start;
+    start += run.text.length;
+    const inside = cut >= 0 && cut < run.text.length;
+    return inside ? { ...run, text: run.text.slice(0, cut) + text + run.text.slice(cut) } : run;
+  });
+  return { ...item, runs };
+}
+
+/**
+ * @param objects The page's text.
+ * @returns Every letter on it, sorted, so a lost or doubled word shows whatever the order.
+ */
+function letters(objects: readonly PageTextObject[]): string {
+  const text = objects.map((object) => object.text).join("");
+  return [...text.replace(/[\s\u200b]+/g, "")].sort().join("");
+}
+
+describe.each(PAGES.map((name, index) => [name, index] as const))("blocks of the %s", (_name, pageIndex) => {
+  it("changes nothing when nothing was edited", async () => {
+    const at = open(pageIndex);
+    for (const block of paragraphs(at)) expect(await rewrite(at, block)).toEqual({ added: [], hidden: [] });
+  });
+
+  it("rewraps from the edited line down and undoes exactly", async () => {
+    const at = open(pageIndex);
+    const before = pixels(at);
+    const original = letters(objectsOf(at));
+    for (const [number, block] of paragraphs(at).entries()) {
+      const row = block.items.findIndex(({ source }) => source.length > 1);
+      if (row < 0) continue;
+      const item = block.items[row]!;
+      const start = textOf(item.source[0]!.runs).trimEnd().length + 2;
+      const edited = type(item, " more words here ", Math.max(start, textOf(item.runs).indexOf(" ", start)));
+      const items = block.items.map((other) => (other === item ? edited : other));
+      const { added, hidden } = await rewrite(at, { ...block, items }, `edit${number}`);
+      expect(added.length).toBeGreaterThan(0);
+      for (const id of item.source[0]!.ids) expect(hidden).not.toContain(id);
+      const objects = objectsOf(at);
+      const right = Math.max(
+        ...objects.filter(({ id }) => added.includes(id)).map(({ bounds }) => bounds.x + bounds.width),
+      );
+      expect(right).toBeLessThan(block.right + 2);
+      expect(letters(objects)).toBe([...original, ..."morewordshere"].sort().join(""));
+      const shown = engine.showPageText(at, hidden, added);
+      expect(shown.ok).toBe(true);
+      expect(differences(before, pixels(at))).toBe(0);
+    }
+  });
+
+  it("looks the same after a move away and back", async () => {
+    const at = open(pageIndex);
+    const before = pixels(at);
+    let ink = 0;
+    for (const [number, block] of paragraphs(at).entries()) {
+      await rewrite(at, moveBlock(moveBlock(block, { x: 40, y: 9 }), { x: -40, y: -9 }), `move${number}`);
+      ink += 1;
+    }
+    const share = differences(before, pixels(at)) / before.filter((value) => value < 128).length;
+    if (ink) expect(share).toBeLessThan(0.02);
+  });
+});

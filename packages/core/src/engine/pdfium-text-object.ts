@@ -148,20 +148,20 @@ export class TextObjectAccess {
 
   /**
    * Describes a text object for the editor.
-   * @param textPage The page's loaded text page.
-   * @param object The text object.
+   * @param object The page object.
    * @param id Its id.
-   * @param bounds Its bounds.
+   * @param bounds The editable region's bounds.
+   * @param text Its extracted Unicode text.
    * @returns The record.
    */
-  describe(textPage: number, object: number, id: string, bounds: PdfRect): PageTextObject {
+  describe(object: number, id: string, bounds: PdfRect, text: string): PageTextObject {
     const font = this.pdfium.FPDFTextObj_GetFont(object);
     // The text matrix may scale the font (LaTeX writes "1 Tf" and scales the matrix).
     const [, , c = 0, d = 1] = this.measure.matrixOf(object);
     const scale = Math.hypot(c, d) || 1;
     return {
       id,
-      text: this.readText(textPage, object),
+      text,
       bounds,
       fontSize: this.fontSizeOf(object) * scale,
       color: this.fillColorOf(object),

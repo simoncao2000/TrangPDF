@@ -15,6 +15,7 @@ import { createMemoryHistory, EditorProvider, EditorRouter, type EditorServices 
 import { useEffect, useState, type ReactNode } from "react";
 import threePages from "../../../test-corpus/three-pages.pdf?url";
 import textPdf from "../../../test-corpus/text.pdf?url";
+import paragraphsPdf from "../../../test-corpus/text-blocks.pdf?url";
 import formPdf from "../../../test-corpus/form.pdf?url";
 import encryptedPdf from "../../../test-corpus/encrypted-harbour.pdf?url";
 import { useAnnotationUi } from "../src/state/annotation-store";
@@ -24,10 +25,11 @@ import { mark, rect, signatureMark, textObject } from "./sample-data";
 import { useEditorServices } from "../src/editor/hooks";
 import { usePageDrawInfo } from "../src/components/viewer/use-page-geometry";
 
-export type Sample = "threePages" | "text" | "form" | "encrypted" | "highlighted" | "signed" | "empty";
+export type Sample = "threePages" | "text" | "paragraphs" | "form" | "encrypted" | "highlighted" | "signed" | "empty";
 const samples = {
   threePages,
   text: textPdf,
+  paragraphs: paragraphsPdf,
   highlighted: textPdf,
   signed: textPdf,
   form: formPdf,
@@ -169,23 +171,23 @@ export function PageFixture({
   );
 }
 
-/** @param props The PDF page ID and renderer. @returns A preview of a real text object. */
+/** @param props The PDF page ID and renderer. @returns A preview of the page's first text object, given them all. */
 export function TextObjectFixture({
   pageId,
   children,
 }: {
   readonly pageId: string;
-  readonly children: (object: PageTextObject) => ReactNode;
+  readonly children: (object: PageTextObject, objects: readonly PageTextObject[]) => ReactNode;
 }) {
   const { session } = useEditorServices();
-  const [object, setObject] = useState<PageTextObject>();
+  const [objects, setObjects] = useState<readonly PageTextObject[]>([]);
   const [error, setError] = useState(false);
   useEffect(() => {
     let active = true;
     void session.readTextObjects(pageId).then(
-      ([first]) => {
+      (found) => {
         if (!active) return;
-        if (first) setObject(first);
+        if (found.length) setObjects(found);
         else setError(true);
       },
       () => {
@@ -197,5 +199,6 @@ export function TextObjectFixture({
     };
   }, [pageId, session]);
   if (error) return <p role="alert">Could not read text from the sample PDF.</p>;
-  return object ? children(object) : <p role="status">Reading sample text…</p>;
+  const [first] = objects;
+  return first ? children(first, objects) : <p role="status">Reading sample text…</p>;
 }

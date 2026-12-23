@@ -26,11 +26,29 @@ const COVER_BLEED = 1;
  * The text being dragged: each line's original spot covered, and PDFium's own picture of the text
  * (the real glyphs, whatever the font) following the pointer.
  * @param props The page, the text lines, the drag offset and the frame.
- * @returns A cover and a moving picture per line.
+ * @returns The covers, then the moving pictures.
  */
 export function DraggedText({ pageId, objects, offset, frame }: DraggedTextProps) {
   return (
     <>
+      {/* Every cover lies below every picture: a line may be dragged over where the next one was. */}
+      {objects.map(({ bounds, id }) => {
+        const box = pdfRectToScreen(bounds, frame);
+        return (
+          <div
+            key={id}
+            aria-hidden="true"
+            className="pointer-events-none absolute"
+            style={{
+              left: box.left - COVER_BLEED,
+              top: box.top - COVER_BLEED,
+              width: box.width + 2 * COVER_BLEED,
+              height: box.height + 2 * COVER_BLEED,
+              backgroundColor: PAGE_WHITE,
+            }}
+          />
+        );
+      })}
       {objects.map((object) => (
         <DraggedLine key={object.id} pageId={pageId} object={object} offset={offset} frame={frame} />
       ))}
@@ -46,9 +64,9 @@ interface DraggedLineProps {
 }
 
 /**
- * One dragged line: its original spot covered and its picture following the pointer.
+ * One dragged line: its picture following the pointer.
  * @param props The page, the line, the drag offset and the frame.
- * @returns The cover and the moving picture.
+ * @returns The moving picture.
  */
 function DraggedLine({ pageId, object, offset, frame }: DraggedLineProps) {
   const { session } = useEditorServices();
@@ -78,30 +96,17 @@ function DraggedLine({ pageId, object, offset, frame }: DraggedLineProps) {
   }, [session, pageId, object.id, scale]);
 
   return (
-    <>
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute"
-        style={{
-          left: box.left - COVER_BLEED,
-          top: box.top - COVER_BLEED,
-          width: box.width + 2 * COVER_BLEED,
-          height: box.height + 2 * COVER_BLEED,
-          backgroundColor: PAGE_WHITE,
-        }}
-      />
-      <canvas
-        ref={canvasRef}
-        aria-hidden="true"
-        className="pointer-events-none absolute drop-shadow-sm"
-        style={{
-          left: box.left + offset.x + (box.width - width) / 2,
-          top: box.top + offset.y + (box.height - height) / 2,
-          width,
-          height,
-          transform: frame.rotation ? `rotate(${frame.rotation}deg)` : undefined,
-        }}
-      />
-    </>
+    <canvas
+      ref={canvasRef}
+      aria-hidden="true"
+      className="pointer-events-none absolute drop-shadow-sm"
+      style={{
+        left: box.left + offset.x + (box.width - width) / 2,
+        top: box.top + offset.y + (box.height - height) / 2,
+        width,
+        height,
+        transform: frame.rotation ? `rotate(${frame.rotation}deg)` : undefined,
+      }}
+    />
   );
 }

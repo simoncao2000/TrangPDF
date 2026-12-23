@@ -1,4 +1,5 @@
 /** Commands for editing, adding and moving the page's own text. */
+import { hasText, type EditableBlock } from "./block-layout";
 import type { Command, CommandEngine } from "../document/commands";
 import type { DocumentContent } from "../document/document-state";
 import { pageEditCommand } from "../document/page-edit-command";
@@ -135,4 +136,38 @@ export function movePageText(
     apply: (engine, at) => engine("movePageText", { ...at, id: object.id, dx, dy }),
     undo: (engine, at) => engine("movePageText", { ...at, id: object.id, dx: -dx, dy: -dy }),
   });
+}
+
+/**
+ * Replaces a block's changed lines in a single history step. Undo switches the original fragments back on.
+ * @param content The current content.
+ * @param pageId The page.
+ * @param block The edited block; without any text it deletes the block.
+ * @param onAdded Receives the new lines' ids once they are on the page, before it is read again.
+ * @returns The command.
+ */
+export function editPageBlock(
+  content: DocumentContent,
+  pageId: string,
+  block: EditableBlock,
+  onAdded?: (ids: readonly string[]) => void,
+): Command {
+  let changed: Promise<{ added: readonly string[]; hidden: readonly string[] }> | undefined;
+  const label = block.items.some(hasText) ? "Edit text" : "Delete text";
+  const command = pageEditCommand(content, pageId, label, {
+    apply: async (engine, at) => {
+      if (!changed) {
+        changed = engine("rewritePageBlock", { ...at, block, idBase: crypto.randomUUID() });
+        onAdded?.((await changed).added);
+        return;
+      }
+      const { added, hidden } = await changed;
+      return engine("showPageText", { ...at, show: added, hide: hidden });
+    },
+    undo: async (engine, at) => {
+      const done = await changed?.catch(() => undefined);
+      return done && engine("showPageText", { ...at, show: done.hidden, hide: done.added });
+    },
+  });
+  return { ...command, discardOnApplyFailure: true };
 }

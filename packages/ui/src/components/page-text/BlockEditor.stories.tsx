@@ -1,0 +1,69 @@
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, fn, within } from "storybook/test";
+import { EditorFixture, PageFixture, TextObjectFixture } from "../../../stories/fixtures";
+import { PageCanvas } from "../viewer/PageCanvas";
+import { BlockEditor } from "./BlockEditor";
+import { textUnits } from "./text-units";
+
+const meta = { title: "Page Text/BlockEditor" } satisfies Meta;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+const DETECTED = { apart: new Set<string>(), joined: [] };
+
+export const Default: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          "The first paragraph of a paper, open for editing. Nothing moves until you type; then the paragraph rewraps " +
+          "from the edited line down.",
+      },
+    },
+  },
+  /** @returns An open paragraph over the page's own ink. */
+  render: () => (
+    <EditorFixture sample="paragraphs">
+      <PageFixture>
+        {/** @param sample The sample page geometry. @returns The page with its first paragraph open. */}
+        {({ page, frame, width, height }) => (
+          <>
+            <PageCanvas
+              docId={page.docId}
+              pageIndex={page.sourceIndex}
+              rotation={page.rotation}
+              revision={page.revision}
+              width={width}
+              height={height}
+              priority={0}
+            />
+            <TextObjectFixture pageId={page.id}>
+              {(_, objects) => {
+                const block = textUnits(objects, DETECTED).find((unit) => unit.block)?.block;
+                if (!block) return <p role="alert">The sample has no paragraph.</p>;
+                const at = { pageId: page.id, revision: page.revision, frame };
+                return <BlockEditor {...at} block={block} objects={objects} onDone={fn()} />;
+              }}
+            </TextObjectFixture>
+          </>
+        )}
+      </PageFixture>
+    </EditorFixture>
+  ),
+};
+
+export const Typed: Story = {
+  ...Default,
+  /** @param context The story interactions. @returns After typing into the paragraph. */
+  play: async ({ canvasElement, userEvent }) => {
+    const editor = await within(canvasElement).findByRole("textbox", { name: "Paragraph text" });
+    await userEvent.type(editor, "Before dawn, ");
+    await expect(editor).toHaveTextContent("Before dawn,");
+  },
+};
+
+export const PhoneDark: Story = {
+  ...Default,
+  globals: { theme: "dark", viewport: { value: "phone" } },
+};

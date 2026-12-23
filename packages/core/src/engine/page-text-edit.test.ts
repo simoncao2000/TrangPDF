@@ -14,6 +14,50 @@ function pageHandles(engine: PdfiumEngine, page: number): number[] {
   return Array.from({ length: pdfium.FPDFPage_CountObjects(page) }, (_, i) => pdfium.FPDFPage_GetObject(page, i));
 }
 
+it("rejects missing subset glyph overflow across a table divider without changing the page", async () => {
+  const engine = await PdfiumEngine.create(pdfiumWasm());
+  const opened = engine.open(corpusFile("fonts-subset-edit.pdf"));
+  if (!opened.ok) throw new Error(opened.error);
+  const { docId } = opened.value;
+  const at = { docId, pageIndex: 0 };
+  try {
+    expect(engine.getTextObjects(at).ok).toBe(true);
+    const pdfium = engine["pdfium"];
+    const page = engine["docs"].get(docId)!.held.get(0)!;
+    const next = pdfium.FPDFPage_GetObject(page, 1);
+    pdfium.FPDFPageObj_Transform(next, 1, 0, 0, 1, 1, 0);
+    const dividerX = 69.8;
+    const divider = pdfium.FPDFPageObj_CreateNewPath(dividerX, 630);
+    expect(pdfium.FPDFPath_LineTo(divider, dividerX, 670)).toBe(true);
+    expect(pdfium.FPDFPageObj_SetStrokeWidth(divider, 0.5)).toBe(true);
+    expect(pdfium.FPDFPath_SetDrawMode(divider, 0, true)).toBe(true);
+    pdfium.FPDFPage_InsertObject(page, divider);
+
+    const before = engine.getTextObjects(at);
+    if (!before.ok) throw new Error(before.error);
+    const [cell, neighbor, reference] = before.value;
+    const run = cell?.runs?.[0];
+    if (!cell || !neighbor || !reference || !run) throw new Error("Expected two cells and reference text");
+    expect(cell.bounds.x + cell.bounds.width).toBeLessThan(dividerX);
+    expect(neighbor.bounds.x).toBeGreaterThan(dividerX);
+    const originalOrder = pageHandles(engine, page);
+    const size = { width: 612, height: 792 };
+    const rendered = engine.renderPage(at, size);
+    if (!rendered.ok) throw new Error(rendered.error);
+    const pixels = rendered.value.pixels.slice();
+
+    const result = await engine.editPageText(at, cell.id, "overflow", [{ ...run, text: reference.text }]);
+    expect(result).toEqual({ ok: false, error: "text-edit-failed" });
+    expect(engine.getTextObjects(at)).toEqual(before);
+    expect(pageHandles(engine, page)).toEqual(originalOrder);
+    const after = engine.renderPage(at, size);
+    if (!after.ok) throw new Error(after.error);
+    expect(after.value.pixels).toEqual(pixels);
+  } finally {
+    engine.close(docId);
+  }
+});
+
 it("keeps unchanged run handles and owns only detached objects across history transitions", async () => {
   const engine = await PdfiumEngine.create(pdfiumWasm());
   const opened = engine.open(corpusFile("text.pdf"));

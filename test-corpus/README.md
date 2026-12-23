@@ -12,6 +12,7 @@
 | encrypted-harbour.pdf        | Original RC4-128 sample                                                                                                                          | Encryption and password retry                    | harbour (owner: harbour-owner)             |
 | encrypted-owner-only.pdf     | Opens freely with printing and copying restricted                                                                                                | Encryption permissions and export                | Empty user password (owner: harbour-owner) |
 | fonts-cid-unicode.pdf        | Embedded Type0/CID Lora with Vietnamese and accented Latin                                                                                       | Text selection, text edit and Unicode extraction | —                                          |
+| fonts-embedded-tj.pdf        | Embedded Lora subset without a space glyph, with TJ offsets between words                                                                        | In-place text edit width and word spacing        | —                                          |
 | fonts-standard14.pdf         | Fourteen standard fonts including bold and italic families                                                                                       | Viewer and rich text fonts                       | —                                          |
 | fonts-truetype-subset.pdf    | Embedded TrueType subsets with size, font and colour changes on one baseline                                                                     | Rich text fonts and text edit                    | —                                          |
 | fonts-subset-edit.pdf        | Times subset holding only the original glyphs, drawn at 80% horizontal scale, for edits that need a fallback font                                | Text edit width fit (no squashed text)           | —                                          |
@@ -33,6 +34,7 @@
 | pages-rotated.pdf            | Four explicit rotations plus one inherited from the page tree                                                                                    | Viewer and organise rotation                     | —                                          |
 | scan-image-only.pdf          | Full-page JPEG scan with no text layer                                                                                                           | Viewer and empty text selection                  | —                                          |
 | text.pdf                     | Original two-line Helvetica sample                                                                                                               | Text selection and highlights                    | —                                          |
+| text-blocks.pdf              | Paper, tables, invoice, slide and letter with labelled blocks (text-blocks.json)                                                                 | Text block detection                             | —                                          |
 | text-in-form-xobject.pdf     | Text inside a Form XObject                                                                                                                       | Text edit and selection                          | —                                          |
 | text-rotated-and-scaled.pdf  | Rotated, skewed and scaled text matrices                                                                                                         | Text edit geometry                               | —                                          |
 | text-rtl-arabic.pdf          | Right-to-left Arabic word using local Playpen Sans Arabic glyphs                                                                                 | Viewer and bidirectional text selection          | —                                          |
@@ -43,8 +45,8 @@
 ## Regenerate
 
 Run `python3 test-corpus/generate.py` with pypdf 5.4.0, cryptography (AES support), ReportLab 4.1.0 and Pillow
-12.1.1. Use the repository's UI font assets and installed Fontsource packages. The generator skips the Arabic
-fixture if its local font is missing. The founder-supplied performance fixture is maintained separately.
+12.1.1. The embedded TJ fixture also needs FontTools. Use the repository's UI font assets and installed Fontsource
+packages. The generator skips the Arabic fixture if its local font is missing. The founder-supplied performance fixture is maintained separately.
 
 Use `python3 test-corpus/generate.py --only pages-50.pdf` to replace one fixture.
 For the size-limit message, `python3 test-corpus/generate.py --huge` writes a sparse

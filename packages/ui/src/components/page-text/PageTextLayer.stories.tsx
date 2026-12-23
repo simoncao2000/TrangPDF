@@ -33,6 +33,41 @@ export const Default: Story = {
   ),
 };
 
+export const Paragraphs: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          "Lines that clearly belong together share one frame and open as one paragraph. Tables, menus and other " +
+          "unclear lines keep a frame each.",
+      },
+    },
+  },
+  /** @returns Frames over a two-column paper. */
+  render: () => (
+    <EditorFixture sample="paragraphs">
+      <PageFixture scenario="editText">
+        {/** @param sample The sample page and dimensions. @returns Its ink and text frames. */}
+        {({ page, zoom, width, height }) => (
+          <>
+            <PageCanvas
+              docId={page.docId}
+              pageIndex={page.sourceIndex}
+              rotation={page.rotation}
+              revision={page.revision}
+              hideEditable
+              width={width}
+              height={height}
+              priority={0}
+            />
+            <PageTextLayer page={page} zoom={zoom} width={width} height={height} />
+          </>
+        )}
+      </PageFixture>
+    </EditorFixture>
+  ),
+};
+
 export const ClickToEditDragToSelect: Story = {
   parameters: {
     docs: { description: { story: "Click a line to edit it, or drag from its edge or center to select text." } },
