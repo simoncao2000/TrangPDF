@@ -1,5 +1,9 @@
 import { beforeAll, expect, it } from "bun:test";
-import { pdfiumWasm } from "../testing/fixtures";
+import { editableBlock } from "../page-text/block-items";
+import type { EditableBlock } from "../page-text/block-layout";
+import type { PageTextObject } from "../page-text/page-text";
+import { detectTextBlocks } from "../page-text/text-blocks";
+import { corpusFile, pdfiumWasm } from "../testing/fixtures";
 import { PdfiumEngine } from "./pdfium-engine";
 
 const cases = ["character", "word", "line", "shuffled", "missing spaces"] as const;
@@ -319,4 +323,162 @@ it("reads rotated fragments and keeps the retained word’s font, color and base
   expect(retained?.baseline?.y).toBeCloseTo(second!.baseline!.y, 3);
   engine.close(reopened);
   engine.close(docId);
+});
+
+/**
+ * @param x The line's start.
+ * @param y Its baseline.
+ * @param text An ASCII line.
+ * @returns The content stream that draws it in Courier 12.
+ */
+const tj = (x: number, y: number, text: string) => `BT /F1 12 Tf 1 0 0 1 ${x} ${y} Tm (${text}) Tj ET\n`;
+
+/**
+ * @param stream A page's content.
+ * @returns The opened 320 by 240 page.
+ */
+function openPage(stream: string) {
+  return { docId: value(engine.open(textPage(stream, 240))).docId, pageIndex: 0 };
+}
+
+/**
+ * @param objects The page's text.
+ * @param text The exact line.
+ * @returns That line.
+ */
+function found(objects: readonly PageTextObject[], text: string): PageTextObject {
+  const line = objects.find((object) => object.text === text);
+  if (!line) throw new Error(`no line "${text}" in ${objects.map((object) => object.text).join(" | ")}`);
+  return line;
+}
+
+/**
+ * @param objects The page's text.
+ * @param text The lone line to edit.
+ * @returns The block the editor would open for it.
+ */
+function loneBlock(objects: readonly PageTextObject[], text: string): EditableBlock {
+  const { id, bounds } = found(objects, text);
+  const lines = [{ lineIds: [id], bounds, hardBreakAfter: true }];
+  const block = { id, lineIds: [id], bounds, lines, right: bounds.x + bounds.width };
+  return editableBlock(block, objects, { x: 0, y: 0, width: 320, height: 240 });
+}
+
+/**
+ * @param block A block of one paragraph.
+ * @param from Text in it.
+ * @param to Its replacement.
+ * @returns The block with the replacement typed.
+ */
+function retype(block: EditableBlock, from: string, to: string): EditableBlock {
+  const [item] = block.items;
+  const runs = item!.runs.map((run) => ({ ...run, text: run.text.replace(from, to) }));
+  return { ...block, items: [{ ...item!, runs }] };
+}
+
+/**
+ * @param at The page.
+ * @param block The edited block.
+ * @param idBase The prefix of the new ids.
+ * @returns What changed.
+ */
+async function write(at: { docId: string; pageIndex: number }, block: EditableBlock, idBase = "new") {
+  return value(await engine.rewritePageBlock(at, block, idBase));
+}
+
+/**
+ * @param at The page.
+ * @returns The saved file's text in content order.
+ */
+function savedText(at: { docId: string; pageIndex: number }): string {
+  const saved = value(engine.assemble([{ ...at, rotation: 0 }]));
+  const docId = value(engine.open(saved)).docId;
+  return value(engine.getTextObjects({ docId, pageIndex: 0 }))
+    .map((object) => object.text.trim())
+    .join(" ");
+}
+
+it("keeps a line on one line after a same-width letter swap next to a rule at its ink end", async () => {
+  const text = "Hello there wonderful world";
+  const probe = found(value(engine.getTextObjects(openPage(tj(40, 100, text)))), text).bounds;
+  const end = probe.x + probe.width;
+  const at = openPage(`${tj(40, 100, text)}0.5 w ${end} 80 m ${end} 130 l S\n`);
+  const block = loneBlock(value(engine.getTextObjects(at)), text);
+  expect((await write(at, retype(block, "wonderful", "wonderfui"))).added).toHaveLength(1);
+});
+
+it("keeps a heading that ends at the column edge on one line after a same-width letter swap", async () => {
+  const text = "A long heading that reaches the edge";
+  const at = openPage(tj(40, 100, text));
+  const block = loneBlock(value(engine.getTextObjects(at)), text);
+  expect((await write(at, retype(block, "edge", "edga"))).added).toHaveLength(1);
+});
+
+it("adds no line when the same swap is made in a reopened wrapped line", async () => {
+  const at = openPage(`${tj(40, 160, "Diploma")}${tj(150, 160, "Vancouver")}`);
+  const block = loneBlock(value(engine.getTextObjects(at)), "Diploma");
+  await write(at, retype(block, "Diploma", "Diploma in applied science"));
+  const objects = value(engine.getTextObjects(at));
+  const wrapped = detectTextBlocks(objects).find(({ lines }) => lines.length > 1)!;
+  const reopened = editableBlock(wrapped, objects, { x: 0, y: 0, width: 320, height: 240 });
+  // The widest line is the one that sets the column's edge.
+  const [widest] = [...reopened.items[0]!.source].sort((a, b) => b.right - a.right);
+  const text = widest!.runs
+    .map((run) => run.text)
+    .join("")
+    .trim();
+  await write(at, retype(reopened, text, `${text.slice(0, -1)}z`), "again");
+  expect(value(engine.getTextObjects(at))).toHaveLength(objects.length);
+});
+
+it("moves every cell of the rows below a lengthened left cell", async () => {
+  const rows = [
+    ["Diploma", "Vancouver, BC", 200],
+    ["Degree", "Toronto, ON", 184],
+    ["Certificate", "Calgary, AB", 168],
+  ] as const;
+  const at = openPage(rows.map(([left, right, y]) => tj(40, y, left) + tj(150, y, right)).join(""));
+  const before = value(engine.getTextObjects(at));
+  const block = loneBlock(before, "Diploma");
+  const { push } = await write(at, retype(block, "Diploma", "Diploma in applied science"));
+  const after = value(engine.getTextObjects(at));
+  expect(push.distance).toBeGreaterThan(5);
+  for (const text of ["Degree", "Toronto, ON", "Certificate", "Calgary, AB"]) {
+    expect(found(after, text).bounds.y).toBeCloseTo(found(before, text).bounds.y - push.distance, 1);
+  }
+});
+
+it("keeps the reading order through a first wrap and a second edit", async () => {
+  const at = openPage(`${tj(40, 200, "Diploma")}${tj(150, 200, "Vancouver")}${tj(40, 100, "Last row")}`);
+  const block = loneBlock(value(engine.getTextObjects(at)), "Diploma");
+  await write(at, retype(block, "Diploma", "Diploma in applied science"));
+  expect(savedText(at)).toMatch(/^Diploma in applied science Vancouver Last row$/);
+  const objects = value(engine.getTextObjects(at));
+  const wrapped = detectTextBlocks(objects).find(({ lines }) => lines.length > 1)!;
+  const reopened = editableBlock(wrapped, objects, { x: 0, y: 0, width: 320, height: 240 });
+  await write(at, retype(reopened, "Diploma", "A Diploma"), "again");
+  expect(savedText(at)).toMatch(/^A Diploma in applied science Vancouver Last row$/);
+});
+
+it("keeps the reading order when a paragraph grows", async () => {
+  const lines = ["The first line of this paragraph is", "long enough to make it wrap and then", "it stops."];
+  const at = openPage(`${lines.map((line, row) => tj(40, 200 - row * 15, line)).join("")}${tj(40, 60, "Footer")}`);
+  const objects = value(engine.getTextObjects(at));
+  const paragraph = detectTextBlocks(objects).find(({ lines }) => lines.length === 3)!;
+  const block = editableBlock(paragraph, objects);
+  await write(at, retype(block, "stops.", "stops only after quite a few more words are typed at its end."));
+  expect(savedText(at)).toStartWith("The first line");
+  expect(savedText(at)).toEndWith("at its end. Footer");
+});
+
+it("sends a horizontally scaled line to the line writer", () => {
+  const at = openPage("BT /F1 12 Tf 60 Tz 1 0 0 1 40 100 Tm (Condensed line) Tj ET\n");
+  expect(value(engine.getTextObjects(at))[0]!.lineWriterOnly).toBe(true);
+});
+
+it("sends a right-to-left line to the line writer", () => {
+  const at = { docId: value(engine.open(corpusFile("text-rtl-arabic.pdf"))).docId, pageIndex: 0 };
+  const lines = value(engine.getTextObjects(at)).filter(({ text }) => /\p{Script=Arabic}/u.test(text));
+  expect(lines.length).toBeGreaterThan(0);
+  expect(lines.every(({ lineWriterOnly }) => lineWriterOnly)).toBe(true);
 });

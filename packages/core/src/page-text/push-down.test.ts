@@ -33,7 +33,9 @@ test("widens the column only from the first overlapping wider item down", () => 
     item("wide", 30, 350, 370),
     item("after-wide", 275, 300),
   ];
-  expect(planPushDown({ old, next, growth: 50 }, items, page).keys).toEqual(["own-column", "wide", "after-wide"]);
+  const paragraph = { x: 275, y: 395, width: 100, height: 65 };
+  const { keys } = planPushDown({ old, next, growth: 50 }, items, page, [paragraph]);
+  expect(keys).toEqual(["own-column", "wide", "after-wide"]);
 });
 
 test("leaves the frame and footer and stops the rest above the footer", () => {
@@ -74,4 +76,47 @@ test("checks covering at the destination of a drag without pushing", () => {
     distance: 0,
     covered: true,
   });
+});
+
+/**
+ * @param key The item's key.
+ * @param bounds Its left, bottom, width and height.
+ * @returns A picture, box or rule.
+ */
+function solid(key: string, [x, y, width, height]: readonly [number, number, number, number]): PushItem {
+  return { key, kind: "object", solid: true, bounds: { x, y, width, height } };
+}
+
+const column = { x: 25, y: 430, width: 180, height: 50 };
+const grown = { old: column, next: { ...column, y: 380, height: 100 }, growth: 50 };
+
+test("keeps rows together when nothing beside the block reaches across its bottom", () => {
+  const cells = [400, 385, 370].flatMap((y, row) => [item(`left${row}`, 25, y, 60), item(`right${row}`, 300, y)]);
+  expect(planPushDown(grown, cells, page).keys.toSorted()).toEqual(cells.map(({ key }) => key).sort());
+});
+
+test("moves only its own column beside a paragraph, until a wider section", () => {
+  const items = [item("own", 25, 400), item("other", 300, 400), item("wide", 25, 300, 400), item("after", 300, 200)];
+  const paragraph = { x: 300, y: 395, width: 150, height: 90 };
+  expect(planPushDown(grown, items, page, [paragraph]).keys).toEqual(["own", "wide", "after"]);
+});
+
+test("moves only its own column beside a tall picture", () => {
+  const items = [item("own", 25, 400), item("other", 300, 300), solid("picture", [300, 350, 150, 140])];
+  expect(planPushDown(grown, items, page).keys).toEqual(["own"]);
+});
+
+test("never moves a ruled table's rows out of its grid", () => {
+  const items = [
+    solid("left rule", [20, 300, 0.5, 190]),
+    solid("middle rule", [280, 300, 0.5, 190]),
+    solid("row rule", [20, 420, 450, 0.5]),
+    item("own", 25, 400),
+  ];
+  expect(planPushDown(grown, items, page)).toEqual({ keys: [], distance: 0, covered: true });
+});
+
+test("does not count what already overlapped the block as newly covered", () => {
+  const highlight = { key: "h", kind: "annotation" as const, bounds: { x: 25, y: 428, width: 100, height: 14 } };
+  expect(planPushDown(grown, [highlight], page)).toEqual({ keys: [], distance: 0, covered: false });
 });

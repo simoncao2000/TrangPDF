@@ -20,13 +20,19 @@ const UNDERLINE_EM = 0.35;
 /** A page with more edges than this is a drawing; its edges say nothing about text. */
 const MAX_WALLS = 4000;
 
+/** The obstacles of a page: those that split paragraphs, and those that bound a row. */
+export interface PageWalls {
+  readonly grouping: readonly PdfRect[];
+  readonly row: readonly PdfRect[];
+}
+
 /**
  * Lists the page's walls: thin rules, the edges of boxes, and pictures.
  * @param pdfium The initialised PDFium module.
  * @param page The loaded page.
  * @returns The walls in PDF space, or none when the page is mostly drawing.
  */
-export function readTextWalls(pdfium: WrappedPdfiumModule, page: number): { grouping: PdfRect[]; row: PdfRect[] } {
+export function readTextWalls(pdfium: WrappedPdfiumModule, page: number): PageWalls {
   const heap = new PdfiumHeap(pdfium);
   const objects = new TextObjectAccess(pdfium);
   const grouping: PdfRect[] = [];
@@ -93,11 +99,7 @@ function edgesOf(bounds: PdfRect): PdfRect[] {
  * @param walls The page's walls.
  * @returns The nearby grouping walls and the nearest row obstacles on both sides.
  */
-export function wallsAround(
-  bounds: PdfRect,
-  em: number,
-  walls: ReturnType<typeof readTextWalls>,
-): TextWalls | undefined {
+export function wallsAround(bounds: PdfRect, em: number, walls: PageWalls): TextWalls | undefined {
   const right = bounds.x + bounds.width;
   const middle = bounds.y + bounds.height / 2;
   let below: number | undefined;

@@ -10,6 +10,7 @@
  */
 import { layoutBlock, type EditableBlock, type PlacedLine } from "../page-text/block-layout";
 import { planPushDown, type PagePush, type PushItem } from "../page-text/push-down";
+import { detectTextBlocks } from "../page-text/text-blocks";
 import type { PageAnnotations } from "./pdfium-annotations";
 import type { TextMetrics } from "../page-text/wrap-text";
 import { BlockFaces, faceKey } from "./block-faces";
@@ -37,7 +38,7 @@ import { FontOutlines, TYPED_CHARACTERS } from "./pdfium-font-outlines";
 import { MATRIX_BYTES, MIN_SPACE_EM, TextMeasure } from "./pdfium-text-measure";
 import { TextObjectAccess, type TextPixels, type TextPlacement } from "./pdfium-text-object";
 import { readTextSeparators } from "./pdfium-text-separators";
-import { readTextWalls, wallsAround } from "./pdfium-text-walls";
+import { readTextWalls, wallsAround, type PageWalls } from "./pdfium-text-walls";
 import { WideTextSplitter } from "./pdfium-text-split";
 import { WordWriter } from "./pdfium-text-words";
 import { detectTextRegions, needsTextSpace, type TextFragment } from "./text-regions";
@@ -46,7 +47,11 @@ import { detectTextRegions, needsTextSpace, type TextFragment } from "./text-reg
 const HIT_TOLERANCE = 2;
 const DOUBLE_BYTES = 8;
 const OPAQUE = 255;
+const TEXT_OBJECT = 1;
 const PATH_OBJECT = 2;
+/** A line stretched or squeezed by more than this share of its height keeps its own writer. */
+const SCALE_TOLERANCE = 0.02;
+const RIGHT_TO_LEFT = /[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u;
 const WINDING_FILL = 2;
 const MIN_FIT_SCALE = 0.9;
 const BASELINE_TOLERANCE = 0.5;
@@ -1333,22 +1338,8 @@ export class PageTextObjects {
         written: lines.flatMap(({ texts }) => texts),
         annotations: options.annotations,
       });
-      // Keep replacements for a lone line in its original reading and drawing slot.
-      const replace = block.items.length === 1 && block.items[0]?.source.length === 1;
-      let index = replace
-        ? Math.min(
-            ...changes.hide.flatMap((id) =>
-              page.ids.handlesOf(id).map((handle) => this.objects.indexOf(page.page, handle)),
-            ),
-          )
-        : this.pdfium.FPDFPage_CountObjects(page.page);
-      if (!Number.isFinite(index)) index = this.pdfium.FPDFPage_CountObjects(page.page);
-      for (const { all } of lines) {
-        for (const handle of all) {
-          if (!this.pdfium.FPDFPage_InsertObjectAtIndex(page.page, handle, index++)) return null;
-          attached.add(handle);
-        }
-      }
+      const baselines = changes.write.map(({ baseline }) => baseline);
+      if (!this.insertInPlace(page, block, { hidden: changes.hide, lines, baselines, attached })) return null;
       if (!this.translatePage(page, push, -1, options.annotations)) return null;
       this.show(page, [], changes.hide);
       for (const { id, texts } of lines) {
@@ -1368,6 +1359,44 @@ export class PageTextObjects {
       }
       for (const font of fonts.values()) this.pdfium.FPDFFont_Close(font);
     }
+  }
+
+  /**
+   * Puts staged lines where the text they replace was, after any line above them that stays, so that the page still
+   * reads in order.
+   * @param page The destination page.
+   * @param block The edited block.
+   * @param staged The hidden ids, each new line's objects and baseline, and the set that records what was attached.
+   * @returns Whether every object was inserted.
+   */
+  private insertInPlace(
+    page: PageContext,
+    block: EditableBlock,
+    staged: {
+      hidden: readonly string[];
+      lines: readonly { all: readonly number[] }[];
+      baselines: readonly number[];
+      attached: Set<number>;
+    },
+  ): boolean {
+    /** @param id A line's id. @returns The drawing slots of its objects. */
+    const slots = (id: string) => this.drawnBy(page, id).map((handle) => this.objects.indexOf(page.page, handle));
+    const hidden = new Set(staged.hidden);
+    let index = Math.min(...staged.hidden.flatMap(slots));
+    const source = block.items.flatMap(({ source }) => source);
+    // Text that was only added follows the block it was added to.
+    if (!Number.isFinite(index)) index = Math.max(-1, ...source.flatMap(({ ids }) => ids.flatMap(slots))) + 1;
+    for (const [line, { all }] of staged.lines.entries()) {
+      const above = source.filter(
+        ({ ids, baseline }) => baseline > staged.baselines[line]! + 1 && !ids.some((id) => hidden.has(id)),
+      );
+      index = Math.max(index, ...above.flatMap(({ ids }) => ids.flatMap(slots)).map((slot) => slot + 1));
+      for (const handle of all) {
+        if (!this.pdfium.FPDFPage_InsertObjectAtIndex(page.page, handle, index++)) return false;
+        staged.attached.add(handle);
+      }
+    }
+    return true;
   }
 
   /**
@@ -1393,6 +1422,15 @@ export class PageTextObjects {
       ...(source.length && marker?.id ? [marker.id] : []),
     ]);
     if (!source.length || source.some((id) => !this.onPage(page, id))) return none;
+    const oldBaseline = block.items.findLast(({ source }) => source.length)?.source.at(-1)?.baseline;
+    const growth =
+      oldBaseline === undefined || changes.lastBaseline === undefined ? 0 : oldBaseline - changes.lastBaseline;
+    if (!block.moved && growth <= 0) return none;
+    const paragraphs = block.moved
+      ? []
+      : detectTextBlocks(this.list(page))
+          .filter(({ lines }) => lines.length > 1)
+          .map(({ bounds }) => bounds);
     const text = source.flatMap((id) => page.ids.handlesOf(id));
     const own = new Set(source.flatMap((id) => this.drawnBy(page, id)));
     const old = unionOf(text.map((obj) => this.objects.boundsOf(obj)));
@@ -1400,10 +1438,6 @@ export class PageTextObjects {
     const next = unionOf(
       [...changes.written, ...text.filter((obj) => !hidden.has(obj))].map((obj) => this.objects.boundsOf(obj)),
     );
-    const oldBaseline = block.items.findLast(({ source }) => source.length)?.source.at(-1)?.baseline;
-    const growth =
-      oldBaseline === undefined || changes.lastBaseline === undefined ? 0 : oldBaseline - changes.lastBaseline;
-    if (!block.moved && growth <= 0) return none;
     const box = this.heap.withBuffer(RECT_BYTES, (ptr) =>
       this.pdfium.FPDF_GetPageBoundingBox(page.page, ptr) ? this.heap.readRect(ptr) : null,
     );
@@ -1415,10 +1449,12 @@ export class PageTextObjects {
         if (own.has(handle)) continue;
         if (this.pdfium.FPDFPageObj_GetIsActive(handle, ptr) && !this.heap.int(ptr)) continue;
         const bounds = this.objects.boundsOf(handle);
-        if (bounds.width || bounds.height) items.push({ key: `object:${handle}`, kind: "object", bounds });
+        const solid = this.pdfium.FPDFPageObj_GetType(handle) !== TEXT_OBJECT;
+        if (bounds.width || bounds.height)
+          items.push({ key: `object:${handle}`, kind: "object", bounds, ...(solid && { solid }) });
       }
     });
-    return planPushDown({ old, next, growth, moved: block.moved }, items, box);
+    return planPushDown({ old, next, growth, moved: block.moved }, items, box, paragraphs);
   }
 
   /**
@@ -1840,10 +1876,13 @@ export class PageTextObjects {
       }
       return this.describeRun(member, object, text, context);
     });
-    const lineWriterOnly = handles.some((handle) => {
-      const [a = 1, b = 0, , d = 1] = this.measure.matrixOf(handle);
-      return a <= 0 || d <= 0 || Math.abs(b) > 0.001 * a;
-    });
+    // The block writer places words left to right at one scale, so it cannot redraw these.
+    const lineWriterOnly =
+      runs.some(({ text }) => RIGHT_TO_LEFT.test(text)) ||
+      handles.some((handle) => {
+        const [a = 1, b = 0, , d = 1] = this.measure.matrixOf(handle);
+        return a <= 0 || d <= 0 || Math.abs(b) > 0.001 * a || Math.abs(a - d) > SCALE_TOLERANCE * d;
+      });
     const { flow, continuesWord } = this.marks.lineOf(handles[0]!) ?? {};
     return {
       ...objects[0]!,
@@ -1954,7 +1993,7 @@ function matchRuns(original: readonly TextRun[], requested: readonly TextRun[]):
  * @param walls The page's walls.
  * @returns The line with the walls next to it.
  */
-function withWalls(line: PageTextObject, walls: ReturnType<typeof readTextWalls>): PageTextObject {
+function withWalls(line: PageTextObject, walls: PageWalls): PageTextObject {
   const around = wallsAround(line.bounds, line.fontSize, walls);
   return around ? { ...line, walls: around } : line;
 }

@@ -63,3 +63,8 @@ test("a right-aligned date grows left up to its neighbour", () => {
   expect(clearance(date, body, line("label", 40, 120))).toEqual({ left: 162, right: 280, align: "right" });
   expect(clearance(date, body, line("another date", 240, 40, 30)).align).toBe("left");
 });
+
+test("an indented left-aligned line that is the widest on the page grows to the right", () => {
+  const indented = line("indented", 70, 210);
+  expect(clearance(indented, line("short", 40, 100, 130), line("other", 40, 80, 60)).align).toBe("left");
+});

@@ -171,3 +171,13 @@ it("fits a long word inside a bounded line without inserting spaces between its 
   expect(result?.write.map(({ continuesWord }) => continuesWord)).toEqual([true, undefined]);
   expect(result?.lastBaseline).toBe(88.5);
 });
+
+it("wraps a line between characters without splitting a surrogate pair", () => {
+  const block = blockOf([["ab", 0, 100]], 4);
+  const glyphs = "\u{20000}\u{1F600}\u{20000}\u{1F600}";
+  const typed = retyped(block, () => glyphs);
+  const items = typed.items.map((item) => ({ ...item, fitWidth: true as const }));
+  const lines = written(layoutBlock({ ...typed, items }, METRICS));
+  expect(lines!.length).toBeGreaterThan(1);
+  expect(JSON.stringify(lines)).not.toMatch(/\\ud[89a-f]/i);
+});

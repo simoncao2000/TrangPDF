@@ -177,6 +177,29 @@ test.describe("with a mouse", () => {
   });
 });
 
+test("editing selected lines and undoing leaves the same lines selected", async ({ page }, info) => {
+  await openForEditing(page, await loneLines(info));
+  const picked = [/^Edit text: Diploma$/, /^Edit text: Next row$/].map((name) => frameOf(page, name));
+  for (const frame of picked) {
+    await frame.focus();
+    await page.keyboard.press("Shift+Space");
+  }
+  const selected = page.locator("[data-selected]");
+  /** @returns The names of the selected frames. */
+  const names = () => selected.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label")));
+  await expect(selected).toHaveCount(2);
+  const before = await names();
+  const canvas = await rendered(page);
+  /** @returns The page as drawn. */
+  const pixels = () => canvas.evaluate((node) => (node as HTMLCanvasElement).toDataURL());
+  const original = await pixels();
+  await page.getByRole("button", { name: "Bold", exact: true }).first().click();
+  await expect.poll(pixels).not.toBe(original);
+  await palette(page, ">Undo");
+  await expect.poll(pixels).toBe(original);
+  await expect.poll(names).toEqual(before);
+});
+
 test("desktop: growing a paragraph pushes the next text down and one undo restores both", async ({ page }) => {
   await openForEditing(page, corpus("paragraph-push.pdf"));
   const paragraph = frameOf(page, /^Edit text: Paragraph starts/);

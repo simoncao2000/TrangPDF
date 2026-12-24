@@ -54,7 +54,11 @@ export function lineClearance(
   if (block.lines[0]?.marker || others.some(({ bounds }) => Math.abs(bounds.x - start) <= ALIGNED)) {
     return { left: start, right, align: "left" };
   }
-  if (others.length && Math.abs(end - rightMargin) <= ALIGNED) {
+  // Alone on its right edge, the widest line of a page may just as well be indented.
+  const shared = others.some(
+    ({ bounds }) => Math.abs(endOf(bounds) - end) <= ALIGNED && Math.abs(bounds.x - start) > ALIGNED,
+  );
+  if (shared && Math.abs(end - rightMargin) <= ALIGNED) {
     return { left, right: end, align: "right" };
   }
   const center = others.length ? (leftMargin + rightMargin) / 2 : (page.x + pageEnd) / 2;

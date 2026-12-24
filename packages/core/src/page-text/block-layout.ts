@@ -218,7 +218,8 @@ function wrapItem(item: BlockItem, right: number, metrics: TextMetrics): Wrapped
   if (!words) return null;
   // A line that was set a little tighter than its face must still fit once it is measured by it.
   const tighter = item.source.map((line) => advanceOf(line, metrics) - (line.right - line.left));
-  const edge = item.fitWidth ? right : right + Math.max(WRAP_SLACK_EM * (item.runs[0]?.fontSize ?? 0), ...tighter);
+  const slack = item.fitWidth ? 0 : WRAP_SLACK_EM * (item.runs[0]?.fontSize ?? 0);
+  const edge = right + Math.max(slack, ...tighter);
   const width = edge - item.restLeft;
   const fitted = item.fitWidth ? fitLongWords(words, Math.min(width, edge - item.firstLeft), metrics) : words;
   if (!fitted) return null;

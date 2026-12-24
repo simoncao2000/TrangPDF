@@ -4,6 +4,8 @@ export interface PushItem {
   readonly key: string;
   readonly kind: "object" | "annotation" | "fixed";
   readonly bounds: PdfRect;
+  /** A picture, box or rule, as opposed to text or markup. */
+  readonly solid?: true;
 }
 
 export interface PagePush {
@@ -14,6 +16,7 @@ export interface PagePush {
 const TOUCH = 1;
 const FOOTER_GAP = 24;
 const BOTTOM_MARGIN = 12;
+const RULE_THICKNESS = 2;
 
 /** @param box A PDF rectangle. @returns Its upper edge. */
 const top = (box: PdfRect) => box.y + box.height;
@@ -60,16 +63,36 @@ function footerTop(items: readonly PushItem[], page: PdfRect): number | undefine
 }
 
 /**
+ * @param a One rectangle.
+ * @param b Another rectangle.
+ * @returns Whether the two meet or nearly do.
+ */
+function touches(a: PdfRect, b: PdfRect): boolean {
+  return a.x <= right(b) + TOUCH && b.x <= right(a) + TOUCH && a.y <= top(b) + TOUCH && b.y <= top(a) + TOUCH;
+}
+
+/**
+ * @param box Content on the page.
+ * @param block The original block bounds.
+ * @returns Whether it stands apart from the block and reaches from above its bottom to below it.
+ */
+function straddles(box: PdfRect, block: PdfRect): boolean {
+  return !across(box, block) && box.y < block.y - TOUCH && top(box) > block.y + TOUCH;
+}
+
+/**
  * Finds the content to translate along the page's text flow (negative PDF y).
  * @param block The old bounds and the new ink bounds, the baseline growth, and whether it was dragged.
  * @param items Other page objects and annotations.
  * @param page The visible PDF page box.
+ * @param paragraphs The bounds of the page's text blocks of two lines or more.
  * @returns The keys and common distance, and whether the new block still covers content.
  */
 export function planPushDown(
   block: { readonly old: PdfRect; readonly next: PdfRect; readonly growth: number; readonly moved?: boolean },
   items: readonly PushItem[],
   page: PdfRect,
+  paragraphs: readonly PdfRect[] = [],
 ): PagePush & { readonly covered: boolean } {
   const { growth } = block;
   if (growth <= 0 && !block.moved) return { keys: [], distance: 0, covered: false };
@@ -78,9 +101,10 @@ export function planPushDown(
     ({ bounds }) =>
       !surrounds(bounds, block.old) && across(bounds, page) && top(bounds) >= page.y && bounds.y <= top(page),
   );
-  const beside = visible.some(
-    ({ bounds }) => !across(bounds, block.old) && bounds.y < top(block.old) && top(bounds) > block.old.y + TOUCH,
+  const solids = visible.filter(
+    ({ solid, bounds }) => solid && bounds.height > RULE_THICKNESS && straddles(bounds, block.old),
   );
+  const column = solids.length > 0 || paragraphs.some((bounds) => straddles(bounds, block.old));
   const footer = footerTop([...visible, { key: "", kind: "fixed", bounds: block.old }], page);
   const floor = Math.max(page.y + BOTTOM_MARGIN, footer ?? -Infinity);
   const candidates = visible
@@ -98,7 +122,7 @@ export function planPushDown(
   let lowest = Infinity;
   if (!block.moved) {
     for (const { bounds, key } of candidates) {
-      if (beside && !across(bounds, span)) continue;
+      if (column && !across(bounds, span)) continue;
       moving.add(key);
       lowest = Math.min(lowest, bounds.y);
       const x = Math.min(span.x, bounds.x);
@@ -106,12 +130,23 @@ export function planPushDown(
     }
   }
 
+  const grid = solids.filter(({ bounds }) => bounds.width <= RULE_THICKNESS);
+  const torn = visible.some(
+    ({ bounds, key, solid }) =>
+      solid && moving.has(key) && bounds.height <= RULE_THICKNESS && grid.some((rule) => touches(bounds, rule.bounds)),
+  );
+  // A table's text must not leave its grid, so nothing moves.
+  if (torn) moving.clear();
+
   const distance = moving.size ? Math.max(0, Math.min(growth, lowest - floor)) : 0;
   const ceiling = block.moved ? top(block.next) : block.old.y;
   const covered =
     block.next.y < page.y ||
     visible.some(({ bounds, key }) => {
       const dy = moving.has(key) ? distance : 0;
+      // Markup or an underline already on the block before the edit is not newly covered.
+      const middle = bounds.y + bounds.height / 2;
+      if (!block.moved && across(block.old, bounds) && middle > block.old.y && middle < top(block.old)) return false;
       return across(block.next, bounds) && top(bounds) - dy > block.next.y && bounds.y - dy < ceiling;
     });
   return { keys: distance ? [...moving] : [], distance, covered };
