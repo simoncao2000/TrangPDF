@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { pageFrame, type SquareAnnotation } from "@pdf-editor/core";
-import { keepInside, landOn } from "./annotation-pages";
+import { canChangePage, keepInside, landOn } from "./annotation-pages";
 
 const cropBox = { x: 0, y: 0, width: 600, height: 800 };
 const mark: SquareAnnotation = {
@@ -29,6 +29,14 @@ describe("dropping an annotation on another page", () => {
     const { rect } = landOn(mark, from, to);
     // The middle is (130, 120) from the turned page's top-left corner.
     expect([rect.x + rect.width / 2, rect.y + rect.height / 2]).toEqual([120, 130]);
+  });
+
+  it("lets only signatures and placed images change page", () => {
+    expect(canChangePage(mark)).toBe(false);
+    expect(canChangePage({ ...mark, kind: "image" })).toBe(true);
+    const ink = { ...mark, kind: "ink", strokes: [] } as const;
+    expect(canChangePage(ink)).toBe(false);
+    expect(canChangePage({ ...ink, signature: true })).toBe(true);
   });
 
   it("brings an annotation left off the page back to its edge", () => {

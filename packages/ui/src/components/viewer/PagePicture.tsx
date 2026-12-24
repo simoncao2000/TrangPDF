@@ -32,10 +32,11 @@ export function PagePicture({ draw, bounds, offset = { x: 0, y: 0 }, frame, lift
     let bitmap: ImageBitmap | null = null;
     const drawing = draw().catch(() => null);
     void drawing.then((rendered) => {
+      if (!active) return rendered?.close();
       bitmap = rendered;
       const canvas = canvasRef.current;
       const context = canvas?.getContext("2d");
-      if (!active || !rendered || !canvas || !context) return;
+      if (!rendered || !canvas || !context) return;
       canvas.width = rendered.width;
       canvas.height = rendered.height;
       context.drawImage(rendered, 0, 0);

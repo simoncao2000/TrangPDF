@@ -28,10 +28,14 @@ export function TypeSignature({ active, onCancel, onUse }: TypeSignatureProps) {
   const [save, setSave] = useState(true);
   const group = useId();
   const input = useRef<HTMLInputElement>(null);
+  const opened = useRef(false);
   const text = name.trim();
 
   useEffect(() => {
-    if (!active || !input.current) return;
+    // Arrow keys on the Draw and Type buttons must not lose their place. Opening the dialog always focuses.
+    const arrowed = opened.current && document.activeElement?.matches("[type=radio]:focus-visible");
+    opened.current = true;
+    if (!active || arrowed || !input.current) return;
     input.current.focus();
     input.current.setSelectionRange(input.current.value.length, input.current.value.length);
   }, [active]);
@@ -63,7 +67,7 @@ export function TypeSignature({ active, onCancel, onUse }: TypeSignatureProps) {
 
   return (
     <div className="grid gap-3" onKeyDown={typeAnywhere}>
-      <label className="[container-type:inline-size] relative grid h-42 min-w-0 cursor-text place-items-center rounded-lg bg-paper-field ring-1 ring-paper-rule">
+      <label className="[container-type:inline-size] relative grid h-42 min-w-0 cursor-text place-items-center rounded-lg bg-paper-field ring-1 ring-paper-rule focus-within:ring-2 focus-within:ring-focus">
         <span
           aria-hidden="true"
           className="absolute bottom-10.5 left-7 font-serif text-lg leading-none text-paper-muted"

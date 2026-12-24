@@ -187,3 +187,49 @@ test("a typed signature is written straight into the big box", async ({ page }) 
   await page.keyboard.type("Bo");
   await expect(name).toHaveValue("Bo");
 });
+
+test("arrow keys switch between Draw and Type without losing their place", async ({ page }) => {
+  await page.goto("/app");
+  await openPdf(page, corpus("three-pages.pdf"));
+  await palette(page, ">Sign");
+  await page.getByRole("button", { name: "New signature" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add your signature" });
+  const draw = dialog.getByRole("radio", { name: "Draw", exact: true });
+  const type = dialog.getByRole("radio", { name: "Type", exact: true });
+  await draw.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(type).toBeChecked();
+  await expect(type).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(draw).toBeChecked();
+});
+
+test("a rectangle dragged onto the next page stays on its own", async ({ page }) => {
+  await page.goto("/app");
+  await openPdf(page, corpus("three-pages.pdf"));
+  await palette(page, ">Fit page");
+  await palette(page, ">Rectangle");
+  const first = page.getByRole("group", { name: "Page 1" });
+  const sheet = await bounds(first);
+  await page.mouse.move(sheet.x + 150, sheet.y + sheet.height - 260);
+  await page.mouse.down();
+  await page.mouse.move(sheet.x + 230, sheet.y + sheet.height - 210, { steps: 5 });
+  await page.mouse.up();
+  await palette(page, ">Select");
+  const mark = first.locator('[data-annotation][aria-label="Rectangle"]');
+  await expect(mark).toHaveCount(1);
+  await page.getByLabel("Document pages").evaluate((view) => (view.scrollTop += view.clientHeight / 2));
+  await page.waitForTimeout(300);
+  const from = await bounds(mark);
+  const to = await pointOn(page, 2);
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => {
+      const [box, own] = [await bounds(mark), await bounds(first)];
+      return Math.abs(own.y + own.height - box.y - box.height);
+    })
+    .toBeLessThan(8);
+});
