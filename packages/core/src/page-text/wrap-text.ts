@@ -31,12 +31,13 @@ const WORD_CUTS = /(\s+)|(?<=\p{L}[-\u00ad])(?=\p{L})/u;
 /**
  * Drops the geometry a run had on its original line, which no longer describes it once rewrapped.
  * @param run A run.
- * @returns The run without its original width and baseline.
+ * @returns The run without its original width, baseline and text start.
  */
 export function withoutOrigin(run: TextRun): TextRun {
   const copy: { -readonly [K in keyof TextRun]: TextRun[K] } = { ...run };
   delete copy.originalWidth;
   delete copy.baseline;
+  delete copy.textStart;
   return copy;
 }
 

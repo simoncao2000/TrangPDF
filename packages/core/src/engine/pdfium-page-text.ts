@@ -49,6 +49,8 @@ const WINDING_FILL = 2;
 const MIN_FIT_SCALE = 0.9;
 const BASELINE_TOLERANCE = 0.5;
 const EXACT_RUN = -1;
+/** A character that draws nothing: a blank or a zero-width mark. */
+const BLANK = /[\s\u200b\u2060\ufeff]/u;
 const UNDERLINE = -2;
 const RUN_WITH_TRAILING_SPACE = -3;
 const RUN_FAMILIES = { Helvetica: "sans", Times: "serif", Courier: "mono" } as const;
@@ -235,7 +237,10 @@ interface LineMember {
   readonly index: number;
 }
 
-interface ImportedMember extends LineMember, TextFragment {}
+interface ImportedMember extends LineMember, TextFragment {
+  /** Where its first letter starts, when blanks come before it. */
+  readonly textStart?: PdfPoint;
+}
 
 interface TextRegion {
   readonly id: string;
@@ -701,7 +706,7 @@ export class PageTextObjects {
   private readImported(textPage: number, members: readonly LineMember[]): Map<number, ImportedMember> {
     const imported = new Map<number, ImportedMember>();
     if (!members.length) return imported;
-    const characters = new Map(members.map(({ handle }) => [handle, { text: "", first: -1, last: -1 }]));
+    const characters = new Map(members.map(({ handle }) => [handle, { text: "", first: -1, letter: -1, last: -1 }]));
     const count = this.pdfium.FPDFText_CountChars(textPage);
     let previous = 0;
     let pendingSpace = false;
@@ -718,6 +723,7 @@ export class PageTextObjects {
         if (pendingSpace && handle === previous) target.text += " ";
         target.text += String.fromCodePoint(unicode);
         if (target.first < 0) target.first = index;
+        if (target.letter < 0 && !BLANK.test(String.fromCodePoint(unicode))) target.letter = index;
         target.last = index;
       }
       pendingSpace = false;
@@ -735,27 +741,24 @@ export class PageTextObjects {
    * Projects an object's origin and end onto its writing direction.
    * @param textPage The loaded PDFium text page.
    * @param member The source object.
-   * @param source Its text and first and last native character indices.
+   * @param source Its text and the native indices of its first character, first letter and last character.
    * @returns Geometry for the region detector.
    */
   private projectMember(
     textPage: number,
     member: LineMember,
-    source: { text: string; first: number; last: number },
+    source: { text: string; first: number; letter: number; last: number },
   ): ImportedMember {
     const { handle } = member;
     const [a = 1, b = 0, c = 0, d = 1, x = 0, y = 0] = this.measure.matrixOf(handle);
     const scale = Math.hypot(a, b) || 1;
     const u = a / scale;
     const v = b / scale;
-    const origin = this.heap.withBuffer(2 * DOUBLE_BYTES, (ptr) => {
-      if (!this.pdfium.FPDFText_GetCharOrigin(textPage, source.first, ptr, ptr + DOUBLE_BYTES)) return { x, y };
-      return {
-        x: this.pdfium.pdfium.getValue(ptr, "double"),
-        y: this.pdfium.pdfium.getValue(ptr + DOUBLE_BYTES, "double"),
-      };
-    });
+    const origin = this.charOrigin(textPage, source.first) ?? { x, y };
+    const letter = source.letter > source.first ? this.charOrigin(textPage, source.letter) : null;
     const start = u * origin.x + v * origin.y;
+    // Negative word spacing can put the letters before the blank; the box then starts at the letters.
+    const textStart = letter && u * letter.x + v * letter.y > start ? letter : null;
     const verticalScale = Math.hypot(c, d);
     const em = this.objects.fontSizeOf(handle) * verticalScale;
     const end = this.heap.withBuffer(4 * FLOAT_BYTES, (ptr) => {
@@ -777,7 +780,24 @@ export class PageTextObjects {
       stretch: scale / (verticalScale || 1),
       angle: Math.round(Math.atan2(v, u) * 10000),
       baseline: u * origin.y - v * origin.x,
+      ...(textStart && { textStart }),
     };
+  }
+
+  /**
+   * @param textPage The loaded PDFium text page.
+   * @param index A native character index.
+   * @returns Where the character's pen starts in PDF space, or null if PDFium cannot say.
+   */
+  private charOrigin(textPage: number, index: number): PdfPoint | null {
+    return this.heap.withBuffer(2 * DOUBLE_BYTES, (ptr) =>
+      this.pdfium.FPDFText_GetCharOrigin(textPage, index, ptr, ptr + DOUBLE_BYTES)
+        ? {
+            x: this.pdfium.pdfium.getValue(ptr, "double"),
+            y: this.pdfium.pdfium.getValue(ptr + DOUBLE_BYTES, "double"),
+          }
+        : null,
+    );
   }
 
   /**
@@ -1711,7 +1731,7 @@ export class PageTextObjects {
    * @returns A styled run containing no PDFium handles.
    */
   private describeRun(
-    member: LineMember,
+    member: RegionMember,
     object: PageTextObject,
     text: string,
     context: PageContext & { fonts: Map<number, FontStyle> },
@@ -1742,6 +1762,7 @@ export class PageTextObjects {
       underline: Boolean(this.underlineAt(context.page, member.index + 1)),
       originalWidth: this.measure.lengthAlongBaseline(member.handle) * Math.hypot(...matrix.slice(0, 2)),
       baseline: { x: matrix[4] ?? 0, y: matrix[5] ?? 0 },
+      ...(member.imported?.textStart && { textStart: member.imported.textStart }),
     };
   }
 }

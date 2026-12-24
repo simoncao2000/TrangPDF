@@ -90,7 +90,7 @@ function readRow(line: TextBlockLine, byId: ReadonlyMap<string, PageTextObject>)
   return {
     ids: body.map(({ id }) => id),
     runs: mergeRuns(text.map(withoutOrigin)),
-    left: (indented ? undefined : first.baseline?.x) ?? body[0]!.bounds.x,
+    left: (first?.textStart ?? (indented ? undefined : first.baseline))?.x ?? body[0]!.bounds.x,
     right: line.bounds.x + line.bounds.width,
     baseline: baselineOf(body[0]!),
     em,
