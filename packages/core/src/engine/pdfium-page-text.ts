@@ -29,7 +29,7 @@ import {
   type TextRunPlacement,
 } from "../page-text/page-text";
 import { canSubsetFont, fontTable, missingFontCharacter } from "../page-text/sfnt";
-import { FLOAT_BYTES, PdfiumHeap, type BitmapPixels } from "./pdfium-heap";
+import { FLOAT_BYTES, PdfiumHeap, RECT_BYTES, type BitmapPixels } from "./pdfium-heap";
 import { LineMarks, type AttachedLineMark, type LineMark } from "./pdfium-line-marks";
 import { FontOutlines, TYPED_CHARACTERS } from "./pdfium-font-outlines";
 import { MATRIX_BYTES, MIN_SPACE_EM, TextMeasure } from "./pdfium-text-measure";
@@ -1581,12 +1581,13 @@ export class PageTextObjects {
     fonts: Map<string, number>,
     staged: { readonly id: string; readonly texts: number[]; readonly all: number[] },
   ): boolean {
-    for (const [order, { run, x, spaceAfter }] of line.pieces.entries()) {
-      const written = this.writeRun(page, run, fonts);
+    for (const [order, { run, x, spaceAfter, copyOf }] of line.pieces.entries()) {
+      const written: { handle: number; advance: number; matrix?: readonly number[] } | null =
+        copyOf === undefined ? this.writeRun(page, run, fonts) : this.copyRun(page, run, copyOf);
       if (!written) return false;
       staged.texts.push(written.handle);
       staged.all.push(written.handle);
-      const matrix = [1, 0, 0, 1, x, line.baseline];
+      const matrix = [...(written.matrix ?? [1, 0, 0, 1]), x, line.baseline];
       const { flow, continuesWord, wrap } = line;
       const gap = spaceAfter ? RUN_WITH_TRAILING_SPACE : EXACT_RUN;
       const mark = { id: staged.id, order: order + 1, gap, flow, continuesWord, wrap };
@@ -1597,6 +1598,65 @@ export class PageTextObjects {
         return false;
     }
     return true;
+  }
+
+  /**
+   * Draws a run with the font object of text already on the page, such as a bullet from a symbol font. Refused unless
+   * that font gives back the same characters at the same width.
+   * @param page The page.
+   * @param run The characters, with their size and colour.
+   * @param sourceId The fragment holding them now.
+   * @returns The detached object, its advance and the linear part of its matrix, or null on failure.
+   */
+  private copyRun(page: PageContext, run: TextRun, sourceId: string) {
+    const source = this.objects.withTextPage(page.page, (textPage) =>
+      page.ids.handlesOf(sourceId).find((handle) => this.objects.readText(textPage, handle).includes(run.text)),
+    );
+    if (!source) return null;
+    const font = this.pdfium.FPDFTextObj_GetFont(source);
+    const [a = 1, b = 0, c = 0, d = 1] = this.measure.matrixOf(source);
+    const matrix = [a, b, c, d];
+    const size = run.fontSize / (Math.hypot(c, d) || 1);
+    const handle = this.pdfium.FPDFPageObj_CreateTextObj(page.doc, font, size);
+    if (!handle) return null;
+    let advance: number | null = null;
+    try {
+      const written = this.heap.withWideString(run.text, (ptr) => this.pdfium.FPDFText_SetText(handle, ptr));
+      if (!written || !this.fillRun(handle, run) || !this.setMatrix(handle, [...matrix, 0, 0])) return null;
+      this.pdfium.FPDFPage_InsertObject(page.page, handle);
+      try {
+        advance = this.objects.withTextPage(page.page, (textPage) => {
+          if (this.objects.readText(textPage, handle).trim() !== run.text) return null;
+          const copy = this.firstAdvance(textPage, handle);
+          const original = this.firstAdvance(textPage, source);
+          if (copy === null || original === null) return null;
+          const same = original * (size / this.objects.fontSizeOf(source));
+          return Math.abs(copy - same) <= SCALE_TOLERANCE * same ? copy : null;
+        });
+      } finally {
+        this.pdfium.FPDFPage_RemoveObject(page.page, handle);
+      }
+      return advance === null ? null : { handle, advance, matrix };
+    } finally {
+      if (advance === null) this.pdfium.FPDFPageObj_Destroy(handle);
+    }
+  }
+
+  /**
+   * @param textPage The loaded text page.
+   * @param object A text object on it.
+   * @returns How far its first character moves the pen, or null when PDFium cannot tell.
+   */
+  private firstAdvance(textPage: number, object: number): number | null {
+    const count = this.pdfium.FPDFText_CountChars(textPage);
+    for (let index = 0; index < count; index++) {
+      if (this.pdfium.FPDFText_GetTextObject(textPage, index) !== object) continue;
+      return this.heap.withBuffer(RECT_BYTES, (ptr) => {
+        if (!ptr || !this.pdfium.FPDFText_GetLooseCharBox(textPage, index, ptr)) return null;
+        return this.heap.readRect(ptr).width;
+      });
+    }
+    return null;
   }
 
   /**

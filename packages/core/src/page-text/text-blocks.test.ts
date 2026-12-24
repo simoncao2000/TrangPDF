@@ -352,3 +352,69 @@ it("keeps two wrapped items side by side, each with its own bullet", () => {
     [`●\u200b ${left[0]!.text}`, `●\u200b ${right[0]!.text}`].sort(),
   );
 });
+
+/**
+ * @param id The fragment's id and font size defaults aside, what and where it draws.
+ * @param text Its text.
+ * @param box Its left edge, baseline and width.
+ * @param font The face it is set in.
+ * @returns A fragment of an 11 point page.
+ */
+function fragment(
+  id: string,
+  text: string,
+  [x, y, width]: readonly [number, number, number],
+  font: "Helvetica" | "Courier" = "Helvetica",
+): PageTextObject {
+  const color = { r: 0, g: 0, b: 0 };
+  const run = { text, fontFamily: font, fontSize: 11, bold: false, italic: false, underline: false, color };
+  return {
+    id,
+    text,
+    bounds: { x, y: y - 2, width, height: 11 },
+    fontSize: 11,
+    style: { family: "sans", bold: false, italic: false },
+    color,
+    runs: [{ ...run, baseline: { x, y } }],
+  } as PageTextObject;
+}
+
+/**
+ * @param marker What stands left of each item.
+ * @param font The marker's face.
+ * @returns Each block's line ids of a two item list.
+ */
+function listOf(marker: string, font: "Helvetica" | "Courier" = "Helvetica"): string[] {
+  const page = [
+    fragment("m1", marker, [42, 700, 5], font),
+    fragment("a", "Count the young trees along the south wall and then the", [60, 700, 270]),
+    fragment("a2", "two old ones by the gate", [60, 686, 120]),
+    fragment("m2", marker, [42, 672, 5], font),
+    fragment("c", "Water the seedlings", [60, 672, 100]),
+  ];
+  return detectTextBlocks(page).map(({ lineIds }) => lineIds.join("+"));
+}
+
+it("reads Word's symbol bullets as part of their items", () => {
+  for (const marker of ["", "", "", "", "", " "]) {
+    expect(listOf(marker)).toEqual(["m1+a+a2", "m2+c"]);
+  }
+  expect(listOf("o", "Courier")).toEqual(["m1+a+a2", "m2+c"]);
+});
+
+it("reads a symbol bullet that starts a longer fragment as a list marker", () => {
+  const page = [fragment("a", "Count the young trees", [42, 700, 120])];
+  expect(detectTextBlocks(page)[0]!.lines[0]!.marker).toBeDefined();
+});
+
+it("never turns a word drawn letter by letter into a list item", () => {
+  /** @param font The first letter's face. @param gap The space after it. @returns Whether "o" starts a list item. */
+  const marked = (font: "Helvetica" | "Courier", gap: number) => {
+    const page = [fragment("o", "o", [42, 700, 6], font), fragment("n", "ne of them", [48 + gap, 700, 50])];
+    return detectTextBlocks(page)[0]!.lines[0]!.marker !== undefined;
+  };
+  expect(marked("Helvetica", 0)).toBe(false);
+  expect(marked("Courier", 0)).toBe(false);
+  expect(marked("Courier", 3)).toBe(false);
+  expect(marked("Helvetica", 9)).toBe(false);
+});

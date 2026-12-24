@@ -94,6 +94,7 @@ const FILES = [
   "text-tight-kerning.pdf",
   "text-blocks.pdf",
   "text-loose-bullets.pdf",
+  "text-word-list.pdf",
   TAGGED,
 ];
 
@@ -187,7 +188,7 @@ async function checkResize(at: Address, group: TextBlock, mode: Resize): Promise
   const untouched = before.filter(({ id }) => !group.lineIds.includes(id));
   const block = resized(editableBlock(group, before), mode);
   const rewritten = await engine.rewritePageBlock(at, block, mode);
-  if (mode !== "back" && SYMBOL_FACE.test(JSON.stringify(block.items.map(({ runs, marker }) => [runs, marker?.run])))) {
+  if (mode !== "back" && SYMBOL_FACE.test(JSON.stringify(block.items.map(({ runs }) => runs)))) {
     // The block writer cannot encode symbol faces; the page must stay as it was.
     expect(rewritten.ok).toBe(false);
     expect(read(at)).toEqual(before);

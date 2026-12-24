@@ -4,7 +4,7 @@ import { lineClearance } from "./line-clearance";
 import { TEXT_RUN_LINE_HEIGHT, type PageTextObject, type TextRun } from "./page-text";
 import type { BlockItem, EditableBlock, ItemAlign, SourceLine } from "./block-layout";
 import type { TextBlock, TextBlockLine } from "./text-blocks";
-import { baselineOf, MARKER } from "./text-lines-merge";
+import { baselineOf, BULLET, markerGlyphOf } from "./text-lines-merge";
 import { cutRuns, joinLines, mergeRuns, withoutOrigin } from "./wrap-text";
 
 /** Zero-width characters: they draw nothing, and few faces can write them again. */
@@ -50,12 +50,16 @@ function splitMarker(fragments: readonly PageTextObject[]): {
   const [first, ...after] = head ? runsOf(head) : [];
   const text = after.findIndex((run) => run.text.trim());
   const others = text < 0 ? [] : after.slice(text);
-  const glyph = first && MARKER.exec(first.text)?.[0];
+  const glyph = first && markerGlyphOf(fragments);
   const start = others[0]?.baseline?.x;
   const apart = others.length ? start !== undefined : body.length > 0;
-  if (!head || !glyph || !apart || first.text.slice(glyph.length).replace(/[\s\u200b]+/gu, ""))
-    return { body: fragments };
-  const marker = { run: { ...withoutOrigin(first), text: glyph.trim() }, x: first.baseline?.x ?? head.bounds.x };
+  if (!head || !glyph || !apart || first.text.replace(/[\s\u200b]+/gu, "") !== glyph) return { body: fragments };
+  const marker = {
+    run: { ...withoutOrigin(first), text: glyph },
+    x: first.baseline?.x ?? head.bounds.x,
+    // A bullet is only ever drawn again with the font object the file drew it with.
+    ...(BULLET.test(glyph) && { copyOf: head.id }),
+  };
   if (start === undefined) return { marker: { ...marker, id: head.id }, body };
   const { x, width } = head.bounds;
   const bounds = { ...head.bounds, x: start, width: x + width - start };
@@ -201,7 +205,8 @@ function sizedColumn(
 ): { readonly left: number; readonly right: number; readonly align: ItemAlign } | undefined {
   const rows = paragraphs.flat();
   for (const [index, line] of block.lines.entries()) {
-    const wrap = byId.get(line.lineIds[0]!)?.wrap;
+    // A bullet that stayed its own object carries none of the box's marks; the text beside it does.
+    const wrap = line.lineIds.map((id) => byId.get(id)?.wrap).find(Boolean);
     if (!wrap) continue;
     const left = rows[index]!.start - wrap.inset;
     return { left, right: left + wrap.width, align: wrap.align ?? "left" };
@@ -249,9 +254,10 @@ export function itemLines(item: BlockItem): TextRun[][] {
  * @param marker A list marker.
  * @returns The marker of the next item: the next number, or the same bullet.
  */
-function nextMarker({ run, x }: NonNullable<BlockItem["marker"]>): NonNullable<BlockItem["marker"]> {
+function nextMarker({ run, x, copyOf }: NonNullable<BlockItem["marker"]>): NonNullable<BlockItem["marker"]> {
   // shortcut: items below an inserted one keep their numbers; renumber them once markers are editable.
-  return { run: { ...run, text: run.text.replace(/\d+(?=\D*$)/, (number) => String(Number(number) + 1)) }, x };
+  const text = run.text.replace(/\d+(?=\D*$)/, (number) => String(Number(number) + 1));
+  return { run: { ...run, text }, x, ...(copyOf !== undefined && { copyOf }) };
 }
 
 /**

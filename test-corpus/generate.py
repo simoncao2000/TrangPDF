@@ -601,6 +601,75 @@ def loose_bullets():
     return page("\n".join(ops), fonts, (HELV, bullet_font, unicode_map("\u25cf\u25cb\u200b", 2)))
 
 
+def symbol_bullet_font():
+    """Subset one Lora bullet into a symbol TrueType font, encoded as Word's Symbol bullet (cmap 3,0, U+F0B7)."""
+    from fontTools import subset as font_subset
+    from fontTools.ttLib.tables._c_m_a_p import cmap_format_4
+
+    options = font_subset.Options()
+    options.drop_tables += ["fvar", "gvar", "avar", "HVAR", "MVAR", "STAT", "GSUB", "GPOS", "GDEF"]
+    font = font_subset.load_font(FONTS / "lora.ttf", options)
+    font.recalcTimestamp = False
+    subsetter = font_subset.Subsetter(options)
+    subsetter.populate(unicodes=[0x2022])
+    subsetter.subset(font)
+    glyph = font.getBestCmap()[0x2022]
+    table = cmap_format_4(4)
+    table.platformID, table.platEncID, table.language, table.cmap = 3, 0, 0, {0xF0B7: glyph}
+    font["cmap"].tables = [table]
+    buffer = BytesIO()
+    font.save(buffer)
+    units = font["head"].unitsPerEm
+    return buffer.getvalue(), round(font["hmtx"][glyph][0] * 1000 / units)
+
+
+def word_list():
+    """A two-level list as Word writes it, between paragraphs, plus words drawn one letter at a time."""
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+
+    ops = []
+
+    def write(font, x, y, text):
+        ops.append(f"BT /{font} 11 Tf {x} {y} Td {text} Tj ET")
+
+    write("F1", 54, 730, "(Field notes for the orchard, kept by whoever walks it first.)")
+    items = [
+        (1, ["Count the young trees along the south wall"]),
+        (1, ["Note which branches lost their blossom in the frost and", "mark each of them with a short length of red twine"]),
+        (2, ["Start beside the old pump"]),
+        (2, ["Finish at the far stile before the light goes, then carry", "the ladder back over the footbridge"]),
+        (1, ["Water the seedlings in the long bed"]),
+        (1, ["Close the gate on the way out"]),
+    ]
+    y = 704
+    for level, lines in items:
+        left = 36 + 36 * (level - 1) + 18
+        write("F2" if level == 1 else "F3", left, y, "<B7>" if level == 1 else "(o)")
+        for line in lines:
+            write("F1", left + 18, y, f"({line})")
+            y -= 14
+    write("F1", 54, y - 20, "(The ladder stays in the shed until the pruning is done.)")
+    x = 54
+    for char in "only old oaks or orchard owls":
+        if char != " ":
+            write("F1", round(x, 3), y - 56, f"({char})")
+        x += stringWidth(char, "Helvetica", 11)
+    program, width = symbol_bullet_font()
+    name = "/ABCDEF+SymbolBullet"
+    return page("\n".join(ops), "/Font << /F1 5 0 R /F2 6 0 R /F3 10 0 R >>", (
+        HELV,
+        f"<< /Type /Font /Subtype /TrueType /BaseFont {name} /FirstChar 183 /LastChar 183 /Widths [{width}] "
+        "/FontDescriptor 7 0 R /ToUnicode 9 0 R >>",
+        f"<< /Type /FontDescriptor /FontName {name} /Flags 4 /FontBBox [0 -200 1000 900] /Ascent 900 "
+        "/Descent -200 /CapHeight 700 /ItalicAngle 0 /StemV 80 /FontFile2 8 0 R >>",
+        stream(program, f"/Length1 {len(program)}"),
+        stream("/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n/CMapName /Fixture def /CMapType 2 def\n"
+               "1 begincodespacerange <00> <FF> endcodespacerange\n1 beginbfchar\n<B7> <F0B7>\nendbfchar\n"
+               "endcmap CMapName currentdict /CMap defineresource pop end end"),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>",
+    ))
+
+
 def main():
     """Select builders without touching other fixtures or the founder's performance sample."""
     builders = {
@@ -614,6 +683,7 @@ def main():
         "text-rotated-and-scaled": transforms, "text-rtl-arabic": arabic,
         "text-tagged-letters": tagged_letters,
         "text-loose-bullets": loose_bullets,
+        "text-word-list": word_list,
         "text-blocks": partial(canvas_pdf, text_blocks.draw),
         "text-tight-kerning": partial(text_pdf, b"BT /F1 32 Tf 48 650 Td 5 Tw [(A) 110 (V A) 85 (T tide)] TJ ET", HELV),
         "pages-mixed-sizes": partial(page_boxes, "sizes"), "pages-rotated": partial(page_boxes, "rotate"),

@@ -48,7 +48,13 @@ export interface BlockItem {
   /** The distance from the previous item's last baseline to this item's first (unused for the first item). */
   readonly spacing: number;
   /** The list marker. Without an `id` it shares a fragment with the text, so rewriting that line rewrites it too. */
-  readonly marker?: { readonly run: TextRun; readonly x: number; readonly id?: string };
+  readonly marker?: {
+    readonly run: TextRun;
+    readonly x: number;
+    readonly id?: string;
+    /** The fragment whose font object draws this bullet; without it the marker is written like any text. */
+    readonly copyOf?: string;
+  };
   /** The lines this item was read from; an item the user added has none. */
   readonly source: readonly SourceLine[];
 }
@@ -72,6 +78,8 @@ export interface PlacedPiece {
   readonly x: number;
   /** The next piece is a word away. */
   readonly spaceAfter: boolean;
+  /** Draw the run with this fragment's own font object. */
+  readonly copyOf?: string;
 }
 
 /** One line to write. */
@@ -385,7 +393,9 @@ function placeBlock(block: EditableBlock, metrics: TextMetrics, crowded: boolean
     const wrapped = lines.length > 1 && (crowded || anew || item.source.length < 2);
     const tied = !item.flow && (column.fixed || !!item.fitWidth || wrapped);
     const kept = new Set(still && !whole && !tied ? lines.flatMap(({ same }) => same ?? []) : []);
-    const marked = item.marker && (whole || !still || !item.source.length || !lines.length);
+    // A bullet that stays where it is keeps its own object; its place in the box never changes by itself.
+    const sideways = !!block.resizedFrom && Math.abs(left - block.resizedFrom.left) > SAME_PLACE;
+    const marked = item.marker && (sideways || !still || !item.source.length || !lines.length);
     const rewritten = marked || (item.marker && item.marker.id === undefined && !kept.has(item.source[0]!));
     for (const [row, line] of lines.entries()) {
       if (line.same && kept.has(line.same)) continue;
@@ -393,12 +403,10 @@ function placeBlock(block: EditableBlock, metrics: TextMetrics, crowded: boolean
       if (!words) return null;
       const place = { first: row === 0, last: row === lines.length - 1 };
       const { start, stretch } = alignLine(item, { words, ...place }, column, metrics);
-      const marker =
-        rewritten && row === 0
-          ? [{ run: metrics.face(withoutOrigin(item.marker!.run)), x: item.marker!.x, spaceAfter: true }]
-          : [];
+      const marker = rewritten && row === 0 ? [markerPiece(item.marker!, metrics)] : [];
       const pieces = [...marker, ...placeWords(words, start, stretch, metrics)];
-      const inset = (pieces[0]?.x ?? start) - left;
+      // The first line is measured from its marker, whether that is written again or stays.
+      const inset = ((row === 0 ? item.marker?.x : undefined) ?? pieces[0]?.x ?? start) - left;
       const align = item.align === "left" ? undefined : item.align;
       write.push({
         pieces,
@@ -413,6 +421,16 @@ function placeBlock(block: EditableBlock, metrics: TextMetrics, crowded: boolean
     if (lines.length) last = baselines.at(-1)!;
   }
   return { write, hide };
+}
+
+/**
+ * @param marker An item's list marker.
+ * @param metrics The faces' widths.
+ * @returns The piece that draws it again.
+ */
+function markerPiece({ run, x, copyOf }: NonNullable<BlockItem["marker"]>, metrics: TextMetrics): PlacedPiece {
+  const plain = withoutOrigin(run);
+  return { run: copyOf === undefined ? metrics.face(plain) : plain, x, spaceAfter: true, ...(copyOf && { copyOf }) };
 }
 
 /**

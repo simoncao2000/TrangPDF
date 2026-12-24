@@ -678,7 +678,8 @@ export class PdfiumEngine {
     const runs = block.items.flatMap(({ runs: own, source, marker }) => [
       ...own,
       ...source.flatMap((line) => line.runs),
-      ...(marker ? [marker.run] : []),
+      // A copied bullet keeps its own font object and needs no face.
+      ...(marker && marker.copyOf === undefined ? [marker.run] : []),
     ]);
     for (const run of runs) {
       for (const text of blockWords(run.text)) {

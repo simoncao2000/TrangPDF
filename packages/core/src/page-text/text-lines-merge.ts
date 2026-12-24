@@ -3,7 +3,7 @@
  * a new one at every font switch), so fragments that share a baseline and sit close together are merged here before
  * any paragraph is looked for.
  */
-import type { PageTextObject } from "./page-text";
+import { textRunFont, type PageTextObject } from "./page-text";
 
 /** Tolerances for building lines; distances are in ems (the larger font size of the fragments compared). */
 interface LineMergeOptions {
@@ -19,10 +19,56 @@ const DEFAULT_LINE_MERGE_OPTIONS: LineMergeOptions = { baselineTolerance: 0.2, m
 
 /** Share of the font size between a baseline and the bottom of the bounds, when the baseline is unknown. */
 const DESCENT_RATIO = 0.2;
+/** Bullets written as their own characters. */
+const BULLETS = "•◦▪‣∙·●○■□➢➤✓";
+/** What symbol fonts such as Symbol and Wingdings read back as; Word draws its bullets with them. */
+const SYMBOLS = "\\uF020-\\uF0FF";
 /** A marker glyph, or a dash, star or number followed by a space, starts a list item. */
-export const MARKER = /^\s*(?:[•◦▪‣∙·●○■□➢➤✓]|(?:[*–—-]|\d{1,3}[.)])(?=\s))/;
+export const MARKER = new RegExp(`^\\s*(?:[${BULLETS}]|[${SYMBOLS}](?![${SYMBOLS}])|(?:[*–—-]|\\d{1,3}[.)])(?=\\s))`);
 /** A fragment that is nothing but a marker. */
-const LONE_MARKER = /^\s*(?:[•◦▪‣∙·●○■□➢➤✓*–—-]|\d{1,3}[.)])[\s\u200b]*$/;
+const LONE_MARKER = new RegExp(`^\\s*(?:[${BULLETS}${SYMBOLS}*–—-]|\\d{1,3}[.)])[\\s\\u200b]*$`);
+/** A marker that is a picture of a bullet, not a number or a dash; `o` is Word's second level. */
+export const BULLET = new RegExp(`^[${BULLETS}${SYMBOLS}o]$`);
+/** A lone `o` is a bullet only when more than a word gap, in ems, parts it from the text. */
+const BULLET_GAP_EM = 0.5;
+/** The advance of an `o`, in ems, in the monospace face Word draws it with. */
+const HOLLOW_BULLET_EM = 0.6;
+
+/**
+ * @param first A line's first fragment.
+ * @param next The fragment after it, when the line was drawn in pieces.
+ * @returns Whether an `o` stands there as a bullet: apart from the text, and set in another face.
+ */
+function isHollowBullet(first: PageTextObject, next?: PageTextObject): boolean {
+  const [run, inner] = first.runs ?? [];
+  if (!run || run.text.trim() !== "o") return false;
+  const alone = first.text.trim() === "o";
+  const text = alone ? next?.runs?.[0] : inner;
+  if (!text || JSON.stringify(textRunFont(run)) === JSON.stringify(textRunFont(text))) return false;
+  const gap = BULLET_GAP_EM * text.fontSize;
+  if (alone) return next!.bounds.x - (first.bounds.x + first.bounds.width) > gap;
+  // One line read from the file's marks: only where each run starts is known.
+  return (text.baseline?.x ?? 0) - (run.baseline?.x ?? 0) > HOLLOW_BULLET_EM * run.fontSize + gap;
+}
+
+/**
+ * @param fragment A fragment.
+ * @param next The fragment right of it.
+ * @returns Whether the fragment is nothing but a list marker.
+ */
+function isLoneMarker(fragment: PageTextObject, next?: PageTextObject): boolean {
+  return LONE_MARKER.test(fragment.text) || isHollowBullet(fragment, next);
+}
+
+/**
+ * @param fragments One line's fragments, left to right.
+ * @returns The list marker the line starts with, if it starts a list item.
+ */
+export function markerGlyphOf(fragments: readonly PageTextObject[]): string | undefined {
+  const [first, next] = fragments;
+  if (!first) return undefined;
+  return MARKER.exec(first.text)?.[0].trim() ?? (isHollowBullet(first, next) ? "o" : undefined);
+}
 
 interface VisualLine {
   readonly lineIds: readonly string[];
@@ -74,7 +120,7 @@ function reaches(
   options: LineMergeOptions,
 ): boolean {
   const last = line.at(-1)!;
-  const loneMarker = line.length === 1 && LONE_MARKER.test(last.text);
+  const loneMarker = line.length === 1 && isLoneMarker(last, next);
   const reach = (loneMarker ? options.markerGap : options.mergeGap) * Math.max(next.fontSize, last.fontSize);
   const wall = last.walls?.right;
   return !(wall !== undefined && wall <= next.bounds.x) && next.bounds.x - right <= reach;
@@ -103,9 +149,14 @@ function readRow(row: readonly PageTextObject[], options: LineMergeOptions, begu
   for (const flow of paragraphs.keys()) begun.add(flow!);
   const rest = originals.filter((line) => {
     const [marker] = line;
-    if (line.length > 1 || !LONE_MARKER.test(marker!.text)) return true;
+    if (line.length > 1) return true;
     const owner = starts.find((start) => start[0]!.bounds.x >= marker!.bounds.x);
-    if (!owner || !reaches(line, marker!.bounds.x + marker!.bounds.width, owner[0]!, options)) return true;
+    if (
+      !owner ||
+      !isLoneMarker(marker!, owner[0]) ||
+      !reaches(line, marker!.bounds.x + marker!.bounds.width, owner[0]!, options)
+    )
+      return true;
     owner.unshift(marker!);
     return false;
   });
@@ -146,8 +197,7 @@ export function mergeFragments(objects: readonly PageTextObject[]): PageTextObje
  * @returns The id of the fragment holding its list marker, if it starts a list item.
  */
 export function markerIdOf(fragments: readonly PageTextObject[]): string | undefined {
-  const first = fragments[0];
-  return first && MARKER.test(first.text) ? first.id : undefined;
+  return markerGlyphOf(fragments) === undefined ? undefined : fragments[0]!.id;
 }
 
 /**
