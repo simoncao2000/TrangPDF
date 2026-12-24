@@ -60,14 +60,14 @@ function invoice(mode: (typeof cases)[number], styledRotation = false): ArrayBuf
  * @param bold Whether to include Courier Bold.
  * @returns The serialized PDF.
  */
-function textPage(stream: string, height: number, bold = false): ArrayBuffer {
+function textPage(stream: string, height: number, bold = false, encoding = ""): ArrayBuffer {
   const fonts = bold ? "/F1 4 0 R /F2 6 0 R" : "/F1 4 0 R";
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
     `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 320 ${height}] ` +
       `/Resources << /Font << ${fonts} >> >> /Contents 5 0 R >>`,
-    "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>",
+    `<< /Type /Font /Subtype /Type1 /BaseFont /Courier ${encoding}>>`,
     `<< /Length ${stream.length} >>\nstream\n${stream}endstream`,
   ];
   if (bold) objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold >>");
@@ -720,4 +720,105 @@ it("sends a right-to-left line to the line writer", () => {
   const lines = value(engine.getTextObjects(at)).filter(({ text }) => /\p{Script=Arabic}/u.test(text));
   expect(lines.length).toBeGreaterThan(0);
   expect(lines.every(({ lineWriterOnly }) => lineWriterOnly)).toBe(true);
+});
+
+describe("the frame of a line with blanks at its edges", () => {
+  /**
+   * @param stream The page's text.
+   * @returns The page and a reader of its text.
+   */
+  function open(stream: string) {
+    // Code 1 is a zero-width space.
+    const opened = value(engine.open(textPage(stream, 200, false, "/Encoding << /Differences [1 /uni200B] >> ")));
+    const at = { docId: opened.docId, pageIndex: 0 };
+    /** @returns The page's text now. */
+    const objects = () => value(engine.getTextObjects(at));
+    return { at, objects };
+  }
+
+  /**
+   * @param objects The page's only line.
+   * @returns The block offered for editing it.
+   */
+  const offered = (objects: ReturnType<ReturnType<typeof open>["objects"]>) =>
+    editableBlock(detectTextBlocks(objects)[0]!, objects);
+
+  /** What one upright or turned line looks like with its blanks, and drawn without them. */
+  const cases = [
+    ["a blank in its own object before it", "50 100 Td ( ) Tj (Simon) Tj", "57.2 100 Td (Simon) Tj"],
+    ["a blank inside its string before it", "30 Tw 50 100 Td ( Simon) Tj", "87.2 100 Td (Simon) Tj"],
+    ["a blank inside its string after it", "30 Tw 50 100 Td (Simon ) Tj", "50 100 Td (Simon) Tj"],
+    ["a blank in its own object after it", "50 100 Td (Simon) Tj (  ) Tj", "50 100 Td (Simon) Tj"],
+    ["several blanks inside its string after it", "50 100 Td (Simon    ) Tj", "50 100 Td (Simon) Tj"],
+    ["a blank moved far from it in the same operator", "50 100 Td [(Simon) -2000 ( )] TJ", "50 100 Td (Simon) Tj"],
+    ["a blank far before it in the same operator", "50 100 Td [( ) -2000 (Simon)] TJ", "81.2 100 Td (Simon) Tj"],
+    ["a zero-width space after it", "50 100 Td (Simon\\001) Tj", "50 100 Td (Simon) Tj"],
+    ["a blank before it, turned", "0 1 -1 0 100 50 Tm ( Simon) Tj", "0 1 -1 0 100 57.2 Tm (Simon) Tj"],
+  ] as const;
+
+  it.each(cases)("runs over the letters only, with %s", async (_name, blank, clean) => {
+    const { objects } = open(`BT /F1 12 Tf ${blank} ET\n`);
+    const expected = open(`BT /F1 12 Tf ${clean} ET\n`).objects()[0]!.bounds;
+    expect(objects()).toHaveLength(1);
+    const { bounds } = objects()[0]!;
+    for (const key of ["x", "y", "width", "height"] as const) expect(bounds[key]).toBeCloseTo(expected[key], 2);
+    expect(
+      offered(objects())
+        .items[0]!.runs.map(({ text }) => text)
+        .join(""),
+    ).toBe("Simon");
+  });
+
+  it.each(cases.slice(0, -1))("is rewritten where its letters were, with %s", async (_name, blank) => {
+    const { at, objects } = open(`BT /F1 12 Tf ${blank} ET\n`);
+    const before = objects()[0]!.bounds;
+    const block = offered(objects());
+    const [item] = block.items;
+    const runs = item!.runs.map((run) => ({ ...run, text: `${run.text}s` }));
+    value(await engine.rewritePageBlock(at, { ...block, items: [{ ...item!, runs }] }, "edited"));
+    expect(objects()[0]!.text).toBe("Simons");
+    expect(objects()[0]!.bounds.x).toBeCloseTo(before.x, 2);
+    expect(objects()[0]!.bounds.y).toBeCloseTo(before.y, 2);
+  });
+
+  it.each(cases)("keeps the original objects when nothing changes, with %s", async (_name, blank) => {
+    const { at, objects } = open(`BT /F1 12 Tf ${blank} ET\n`);
+    const result = value(await engine.rewritePageBlock(at, offered(objects()), "same"));
+    expect(result).toEqual({ added: [], hidden: [] });
+  });
+
+  it.each([
+    ["right", 1],
+    ["center", 0.5],
+  ] as const)("reads a %s-aligned paragraph whose lines end in blanks", (align, share) => {
+    const lines = ["Alpha beta gamma delta", "epsilon zeta eta", "theta iota"];
+    const stream = lines
+      .map((line, row) => {
+        const x = 40 + (lines[0]!.length - line.length) * 7.2 * share;
+        return `1 0 0 1 ${x} ${150 - row * 14} Tm (${line}${" ".repeat(row + 1)}) Tj`;
+      })
+      .join(" ");
+    const { objects } = open(`BT /F1 12 Tf ${stream} ET\n`);
+    // The detector leaves ragged left edges apart, so the lines are grouped the way a user groups them.
+    const joined = [objects().map(({ id }) => id)];
+    const blocks = detectTextBlocks(objects(), { apart: new Set(), joined });
+    expect(blocks).toHaveLength(1);
+    const [item] = editableBlock(blocks[0]!, objects()).items;
+    expect(item!.align).toBe(align);
+    expect(item!.runs.map(({ text }) => text).join("")).toBe(lines.join(" "));
+  });
+
+  it("keeps the letters of a turned line in place when the line writer rewrites it", async () => {
+    const { at, objects } = open(`BT /F1 12 Tf ${cases.at(-1)![1]} ET\n`);
+    const [line] = objects();
+    const runs = line!.runs!.map((run) => ({ ...run, text: `${run.text}s` }));
+    value(await engine.editPageText(at, line!.id, "edit", runs));
+    expect(objects()[0]!.text.trim()).toBe("Simons");
+    expect(objects()[0]!.bounds.x).toBeCloseTo(line!.bounds.x, 2);
+    expect(objects()[0]!.bounds.y).toBeCloseTo(line!.bounds.y, 2);
+  });
+
+  it("lists no line made of blanks only", () => {
+    expect(open("BT /F1 12 Tf 50 100 Td (   ) Tj ET\n").objects()).toHaveLength(0);
+  });
 });

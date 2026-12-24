@@ -5,7 +5,7 @@ import { TEXT_RUN_LINE_HEIGHT, type PageTextObject, type TextRun } from "./page-
 import type { BlockItem, EditableBlock, ItemAlign, SourceLine } from "./block-layout";
 import type { TextBlock, TextBlockLine } from "./text-blocks";
 import { baselineOf, BULLET, markerGlyphOf } from "./text-lines-merge";
-import { cutRuns, joinLines, mergeRuns, withoutOrigin } from "./wrap-text";
+import { cutRuns, joinLines, mergeRuns, textOf, withoutOrigin } from "./wrap-text";
 
 /** Zero-width characters: they draw nothing, and few faces can write them again. */
 const INVISIBLE = /[\u200b\u2060\ufeff]/gu;
@@ -109,6 +109,16 @@ function readRow(line: TextBlockLine, byId: ReadonlyMap<string, PageTextObject>)
 }
 
 /**
+ * @param rows A paragraph's lines.
+ * @returns Them, without the blanks after its last letter.
+ */
+function trimEnd(rows: readonly Row[]): Row[] {
+  const last = rows.at(-1)!;
+  const [runs] = cutRuns(last.runs, textOf(last.runs).trimEnd().length);
+  return [...rows.slice(0, -1), { ...last, runs }];
+}
+
+/**
  * Works out how an item's lines line up.
  * @param rows The item's lines.
  * @returns The alignment; left when there is too little to tell.
@@ -146,7 +156,7 @@ export function editableBlock(block: TextBlock, objects: readonly PageTextObject
     groups.at(-1)!.push(readRow(line, byId));
     if (line.hardBreakAfter) groups.push([]);
   }
-  const paragraphs = groups.filter((rows) => rows.length);
+  const paragraphs = groups.filter((rows) => rows.length).map(trimEnd);
   const pitches = paragraphs.map((rows) =>
     median(rows.slice(1).map((row, index) => rows[index]!.baseline - row.baseline)),
   );

@@ -53,6 +53,10 @@ const EXACT_RUN = -1;
 const BLANK = /[\s\u200b\u2060\ufeff]/u;
 /** A text that draws nothing at all. */
 const ONLY_BLANKS = /^[\s\u200b\u2060\ufeff]+$/u;
+/** A text with a blank at its start or end. */
+const EDGE_BLANK = /^[\s\u200b\u2060\ufeff]|[\s\u200b\u2060\ufeff]$/u;
+/** Edges closer than this many points are the same place. */
+const EDGE_SLACK = 0.01;
 const UNDERLINE = -2;
 const RUN_WITH_TRAILING_SPACE = -3;
 /** A line stretched or squeezed by more than this share of its height keeps its own writer. */
@@ -1957,15 +1961,14 @@ export class PageTextObjects {
    */
   private describeLine(
     textPage: number,
-    context: PageContext & { fonts: Map<number, FontStyle> },
+    context: DescribeContext,
     id: string,
     members: readonly RegionMember[],
   ): PageTextObject {
     const handles = members.map(({ handle }) => handle);
-    const bounds = unionOf(handles.map((handle) => this.objects.boundsOf(handle)));
-    const objects = members.map(({ handle, imported }) =>
-      this.objects.describe(handle, id, bounds, imported?.text ?? this.objects.readText(textPage, handle)),
-    );
+    const texts = members.map(({ handle, imported }) => imported?.text ?? this.objects.readText(textPage, handle));
+    const bounds = this.frameOf(textPage, context, members, texts);
+    const objects = handles.map((handle, index) => this.objects.describe(handle, id, bounds, texts[index]!));
     const matrices = members.map(({ handle }) => this.measure.matrixOf(handle));
     const runs = members.map((member, index) => {
       const object = objects[index]!;
@@ -1996,6 +1999,90 @@ export class PageTextObjects {
       ...(continuesWord && { continuesWord }),
       ...(wrap && { wrap }),
     };
+  }
+
+  /**
+   * A line's box, narrowed along its writing direction to the letters when blanks start or end it.
+   * @param textPage The page's loaded text page.
+   * @param context The cache of the text page's letters.
+   * @param members The line's objects in logical order.
+   * @param texts Their texts.
+   * @returns The box; all of it for a line of blanks only.
+   */
+  private frameOf(
+    textPage: number,
+    context: DescribeContext,
+    members: readonly RegionMember[],
+    texts: readonly string[],
+  ): PdfRect {
+    const whole = members.map(({ handle }) => this.objects.boundsOf(handle));
+    const full = unionOf(whole);
+    // PDFium drops some blanks from the text, such as those that end a string, but keeps them in the box.
+    const hidden = members.map(({ imported }, index) => {
+      // shortcut: only upright lines are checked; a turned line shows such a blank only if its text has it.
+      if (imported?.angle !== 0) return false;
+      const { x, width } = whole[index]!;
+      return (
+        (x === full.x && x < imported.start - EDGE_SLACK) ||
+        (x + width === full.x + full.width && x + width > imported.end - EDGE_SLACK)
+      );
+    });
+    if (!hidden.includes(true) && !EDGE_BLANK.test(texts.join(""))) return full;
+    const boxes = members.flatMap(({ handle }, index) => {
+      const text = texts[index]!;
+      if (!text || ONLY_BLANKS.test(text)) return [];
+      if (!hidden[index] && !EDGE_BLANK.test(text)) return [whole[index]!];
+      context.letters ??= this.letterIndices(textPage);
+      // An object PDFium left out of the text page keeps its whole box.
+      return context.letters.get(handle)?.map((at) => this.charBox(textPage, at)) ?? [whole[index]!];
+    });
+    if (!boxes.length) return full;
+    const letters = unionOf(boxes);
+    const [a = 1, b = 0] = this.measure.matrixOf(members[0]!.handle);
+    const level = 0.001 * Math.hypot(a, b);
+    return {
+      ...letters,
+      ...(Math.abs(b) <= level && { y: full.y, height: full.height }),
+      ...(Math.abs(a) <= level && { x: full.x, width: full.width }),
+    };
+  }
+
+  /**
+   * @param textPage The loaded PDFium text page.
+   * @returns The native indices of each object's characters that are not blanks.
+   */
+  private letterIndices(textPage: number): Map<number, number[]> {
+    const letters = new Map<number, number[]>();
+    const count = this.pdfium.FPDFText_CountChars(textPage);
+    for (let index = 0; index < count; index++) {
+      const unicode = this.pdfium.FPDFText_GetUnicode(textPage, index);
+      if (unicode <= 0 || unicode > 0x10ffff || BLANK.test(String.fromCodePoint(unicode))) continue;
+      const handle = this.pdfium.FPDFText_GetTextObject(textPage, index);
+      const indices = letters.get(handle);
+      if (indices) indices.push(index);
+      else letters.set(handle, [index]);
+    }
+    return letters;
+  }
+
+  /**
+   * @param textPage The loaded PDFium text page.
+   * @param index A native character index.
+   * @returns The box of the character's ink in PDF space.
+   */
+  private charBox(textPage: number, index: number): PdfRect {
+    return this.heap.withBuffer(4 * DOUBLE_BYTES, (ptr) => {
+      const slot = (n: number) => ptr + n * DOUBLE_BYTES;
+      this.pdfium.FPDFText_GetCharBox(textPage, index, slot(0), slot(1), slot(2), slot(3));
+      // FPDFText_GetCharBox writes left, right, bottom, top.
+      const [left, right, bottom, top] = [0, 1, 2, 3].map((n) => this.pdfium.pdfium.getValue(slot(n), "double")) as [
+        number,
+        number,
+        number,
+        number,
+      ];
+      return { x: left, y: bottom, width: right - left, height: top - bottom };
+    });
   }
 
   /**
@@ -2041,6 +2128,13 @@ export class PageTextObjects {
       ...(member.imported?.textStart && { textStart: member.imported.textStart }),
     };
   }
+}
+
+/** What describing the lines of one loaded text page shares. */
+interface DescribeContext extends PageContext {
+  readonly fonts: Map<number, FontStyle>;
+  /** Read on the first line that needs it. */
+  letters?: Map<number, number[]>;
 }
 
 interface EditStageContext {
