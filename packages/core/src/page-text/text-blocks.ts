@@ -83,6 +83,8 @@ interface Line {
   /** It carries superscripts or subscripts drawn off its baseline, which rewrapping would leave behind. */
   scripted: boolean;
   readonly rotated: boolean;
+  /** The paragraph the editor wrapped this line from. */
+  readonly flow?: string;
 }
 
 /** A block being built. */
@@ -171,6 +173,7 @@ function toLine(fragments: readonly PageTextObject[]): Line {
     mates: [],
     scripted: false,
     rotated: fragments.some(isRotated),
+    flow: fragments.find(({ flow }) => flow)?.flow,
   };
 }
 
@@ -440,7 +443,10 @@ function columnEdge(lines: readonly Line[], index: number): { readonly right: nu
  * @returns Whether the text ends for good at the line's end rather than wrapping.
  */
 function breaksAfter(line: Line, next: Line | undefined, right: number): boolean {
-  return !next || next.markerId !== undefined || !wasFull(line, next, right);
+  if (!next || next.markerId !== undefined) return true;
+  // Lines the editor wrapped say themselves whether they are one paragraph.
+  if (line.flow || next.flow) return line.flow !== next.flow;
+  return !wasFull(line, next, right);
 }
 
 /**
@@ -490,6 +496,7 @@ export function detectTextBlocks(objects: readonly PageTextObject[], choices?: B
   const joined = new Map<number, Open>();
   const openOf = new Map<Line, Open>();
   const all: Open[] = [];
+  const flows = new Map<string, Open>();
   for (const [index, line] of body.entries()) {
     const edge = columnEdge(body, index);
     const over = nearestAbove(body, index);
@@ -506,11 +513,14 @@ export function detectTextBlocks(objects: readonly PageTextObject[], choices?: B
     const apart = [line, above].some((side) => side?.fragments.some(({ id }) => choices?.apart.has(id)));
     const near = candidate?.lines.at(-1) === above && !apart ? candidate : undefined;
     const target = group === undefined ? near : joined.get(group);
+    // A line of a flow already placed goes with it, however short the lines are.
+    const chosen = group !== undefined || line.fragments.some(({ id }) => choices?.apart.has(id));
+    const flowing = chosen || !line.flow ? undefined : flows.get(line.flow);
     const prose =
       !!target &&
       continuation(target.lines, line, { right: target.right, shared: target.shared, pagePitch }) >= JOIN_SCORE;
     const entry = !!target && !prose && continuesEntry(target, line);
-    const existing = group !== undefined || prose || entry ? target : undefined;
+    const existing = flowing ?? (group !== undefined || prose || entry ? target : undefined);
     const open = existing ?? start();
     if (existing) {
       existing.lines.push(line);
@@ -519,6 +529,7 @@ export function detectTextBlocks(objects: readonly PageTextObject[], choices?: B
         ? Math.max(...existing.lines.map(({ right }) => right))
         : Math.max(existing.right, edge.right);
     }
+    if (line.flow && !chosen) flows.set(line.flow, open);
     if (group === undefined) openOf.set(line, open);
     else joined.set(group, open);
   }

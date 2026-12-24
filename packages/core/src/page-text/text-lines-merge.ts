@@ -54,7 +54,9 @@ function chainRow(row: readonly PageTextObject[], options: LineMergeOptions): Pa
     const reach = (loneMarker ? options.markerGap : options.mergeGap) * em;
     const wall = current?.at(-1)?.walls?.right;
     const walled = wall !== undefined && wall <= fragment.bounds.x;
-    if (current && !walled && fragment.bounds.x - right <= reach) {
+    // A wrapped box that grew over other text stays apart from it, or their letters would read as one line.
+    const covered = right - fragment.bounds.x > em / 2 && current?.at(-1)?.flow !== fragment.flow;
+    if (current && !walled && !covered && fragment.bounds.x - right <= reach) {
       current.push(fragment);
       right = Math.max(right, fragment.bounds.x + fragment.bounds.width);
     } else {

@@ -1,4 +1,6 @@
 /** Reads a detected block back into items: each paragraph or list item with its own indent, spacing and marker. */
+import type { PdfRect } from "@pdf-editor/shared";
+import { lineClearance } from "./line-clearance";
 import { TEXT_RUN_LINE_HEIGHT, type PageTextObject, type TextRun } from "./page-text";
 import type { BlockItem, EditableBlock, ItemAlign, SourceLine } from "./block-layout";
 import type { TextBlock, TextBlockLine } from "./text-blocks";
@@ -16,6 +18,8 @@ const ALIGNED_EM = 0.1;
 interface Row extends SourceLine {
   readonly marker?: BlockItem["marker"];
   readonly em: number;
+  /** The x of the line's first object: its marker's, or its text's. */
+  readonly start: number;
 }
 
 /**
@@ -94,6 +98,8 @@ function readRow(line: TextBlockLine, byId: ReadonlyMap<string, PageTextObject>)
     right: line.bounds.x + line.bounds.width,
     baseline: baselineOf(body[0]!),
     em,
+    start: marker?.x ?? (first?.baseline ?? body[0]!.bounds).x,
+    continuesWord: body.at(-1)?.continuesWord,
     ...(marker && { marker }),
   };
 }
@@ -126,9 +132,10 @@ function median(values: readonly number[]): number | undefined {
  * Reads a block of text as editable items.
  * @param block The detected block.
  * @param objects The page's text fragments.
+ * @param page The visible page box, to let a lone line use the free space beside it.
  * @returns The items, the column's right edge and the first baseline.
  */
-export function editableBlock(block: TextBlock, objects: readonly PageTextObject[]): EditableBlock {
+export function editableBlock(block: TextBlock, objects: readonly PageTextObject[], page?: PdfRect): EditableBlock {
   const byId = new Map(objects.map((object) => [object.id, object]));
   const groups: Row[][] = [[]];
   for (const line of block.lines) {
@@ -140,24 +147,66 @@ export function editableBlock(block: TextBlock, objects: readonly PageTextObject
     median(rows.slice(1).map((row, index) => rows[index]!.baseline - row.baseline)),
   );
   const usual = median(pitches.flatMap((pitch) => pitch ?? []));
+  const column = sizedColumn(block, byId, paragraphs);
   const items = paragraphs.map((rows, index): BlockItem => {
     const [head, second] = rows;
-    const align = alignOf(rows);
+    const align = column?.align ?? alignOf(rows);
     const middle = align === "center" || align === "right";
-    const edge = middle ? Math.min(...rows.map(({ left }) => left)) : undefined;
+    const edge = middle ? (column?.left ?? Math.min(...rows.map(({ left }) => left))) : undefined;
     const firstLeft = edge ?? head!.left;
+    const flow = byId.get(head!.ids[0]!)?.flow;
     return {
-      runs: joinLines(rows.map(({ runs }) => runs)).runs,
+      runs: joinLines(
+        rows.map(({ runs }) => runs),
+        rows.map(({ continuesWord }) => continuesWord),
+      ).runs,
       firstLeft,
-      restLeft: edge ?? second?.left ?? firstLeft,
+      // Without a marker to hang from, the later lines of a sized box start at its left edge.
+      restLeft: edge ?? second?.left ?? (column && !head!.marker ? column.left : firstLeft),
+      ...(flow && { flow, fitWidth: true }),
       align,
       pitch: pitches[index] ?? usual ?? head!.em * TEXT_RUN_LINE_HEIGHT,
       spacing: index ? paragraphs[index - 1]!.at(-1)!.baseline - head!.baseline : 0,
       ...(head!.marker && { marker: head!.marker }),
-      source: rows.map(({ ids, runs, left, right, baseline }) => ({ ids, runs, left, right, baseline })),
+      source: rows.map(({ ids, runs, left, right, baseline, continuesWord }) => ({
+        ids,
+        runs,
+        left,
+        right,
+        baseline,
+        continuesWord,
+      })),
     };
   });
-  return { items, right: block.right, baseline: paragraphs[0]![0]!.baseline };
+  const baseline = paragraphs[0]![0]!.baseline;
+  if (column) return { items, right: column.right, baseline, fixedWidth: true };
+  if (!page || block.lines.length !== 1) return { items, right: block.right, baseline };
+  const item = items[0]!;
+  const { left, right, align } = lineClearance(block, objects, page);
+  const placed = align === "left" ? item : { ...item, firstLeft: left, restLeft: left };
+  return { items: [{ ...placed, align, fitWidth: true }], right, baseline };
+}
+
+/**
+ * Finds the box the user sized, placed relative to where its text is now.
+ * @param block The detected block.
+ * @param byId The page's fragments.
+ * @param paragraphs The block's lines.
+ * @returns The box's edges and alignment, or undefined for a box nobody sized.
+ */
+function sizedColumn(
+  block: TextBlock,
+  byId: ReadonlyMap<string, PageTextObject>,
+  paragraphs: readonly (readonly Row[])[],
+): { readonly left: number; readonly right: number; readonly align: ItemAlign } | undefined {
+  const rows = paragraphs.flat();
+  for (const [index, line] of block.lines.entries()) {
+    const wrap = byId.get(line.lineIds[0]!)?.wrap;
+    if (!wrap) continue;
+    const left = rows[index]!.start - wrap.inset;
+    return { left, right: left + wrap.width, align: wrap.align ?? "left" };
+  }
+  return undefined;
 }
 
 /** Wider than any page: a line edited by itself never wraps. */
@@ -185,7 +234,10 @@ export function itemLines(item: BlockItem): TextRun[][] {
   const lines: TextRun[][] = [];
   let rest: TextRun[] = [...item.runs];
   let from = 0;
-  for (const start of joinLines(item.source.map(({ runs }) => runs)).starts.slice(1)) {
+  for (const start of joinLines(
+    item.source.map(({ runs }) => runs),
+    item.source.map(({ continuesWord }) => continuesWord),
+  ).starts.slice(1)) {
     const [line, after] = cutRuns(rest, start - from);
     lines.push(line);
     [rest, from] = [after, start];
@@ -224,6 +276,7 @@ export function itemsForKeys(
         ...previous,
         runs: [],
         source: [],
+        flow: undefined,
         spacing: spacing ?? previous.pitch,
         ...(marker && { marker }),
       });

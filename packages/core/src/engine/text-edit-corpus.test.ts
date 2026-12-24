@@ -1,8 +1,8 @@
 import { beforeAll, expect, it } from "bun:test";
 import { editableBlock } from "../page-text/block-items";
-import { moveBlock, type EditableBlock } from "../page-text/block-layout";
+import { moveBlock, resizeBlock, type EditableBlock } from "../page-text/block-layout";
 import type { PageTextObject, TextRun } from "../page-text/page-text";
-import { detectTextBlocks, type TextBlock } from "../page-text/text-blocks";
+import { detectTextBlocks, isRotated, type TextBlock } from "../page-text/text-blocks";
 import { corpusFile, pdfiumWasm } from "../testing/fixtures";
 import type { BitmapPixels } from "./pdfium-heap";
 import { PdfiumEngine } from "./pdfium-engine";
@@ -105,6 +105,71 @@ const PAGE_SIZE = { width: 306, height: 396 };
 // These remain in the move sweep. The paragraph writer cannot wrap transformed or right-to-left glyphs.
 const MOVE_ONLY = ["fonts-type3.pdf", "text-rtl-arabic.pdf"];
 const NO_BLOCK_WRITER = ["text-rotated-and-scaled.pdf"];
+
+/** Every upright unit is also resized; `back` resizes and returns, which must change nothing. */
+const RESIZES = ["narrower", "wider", "back"] as const;
+type Resize = (typeof RESIZES)[number];
+
+const SYMBOL_FACE = /"name":"(ZapfDingbats|Symbol)"/;
+
+/** @param block A block. @param mode The resize. @returns The block at its new width. */
+function resized(block: EditableBlock, mode: Resize): EditableBlock {
+  const starts = block.items.map(({ marker, firstLeft, restLeft }) => marker?.x ?? Math.min(firstLeft, restLeft));
+  const left = Math.min(...starts);
+  const width = block.right - left;
+  const narrower = resizeBlock(block, { left, right: left + width * 0.6 });
+  if (mode === "narrower") return narrower;
+  if (mode === "wider") return resizeBlock(block, { left, right: block.right + 40 });
+  return resizeBlock(narrower, { left, right: block.right });
+}
+
+/** @param at A page. @param ids Lines of one box. @returns The box as the detector gives it back. */
+function columnOf(at: Address, ids: readonly string[]): number[] {
+  const objects = read(at);
+  const group = detectTextBlocks(objects).find(({ lineIds }) => lineIds.includes(ids[0]!))!;
+  const block = editableBlock(group, objects);
+  return [block.right, block.fixedWidth ? 1 : 0];
+}
+
+/** @param at The page. @param group One of its blocks. @param mode The resize. @returns Completion. */
+async function checkResize(at: Address, group: TextBlock, mode: Resize): Promise<void> {
+  const before = read(at);
+  const untouched = before.filter(({ id }) => !group.lineIds.includes(id));
+  const block = resized(editableBlock(group, before), mode);
+  const rewritten = await engine.rewritePageBlock(at, block, mode);
+  if (mode !== "back" && SYMBOL_FACE.test(JSON.stringify(block.items.map(({ runs }) => runs)))) {
+    // The block writer cannot encode symbol faces; the page must stay as it was.
+    expect(rewritten.ok).toBe(false);
+    expect(read(at)).toEqual(before);
+    return;
+  }
+  const { added, hidden } = value(rewritten);
+  const after = read(at);
+  const ids = new Set(untouched.map(({ id }) => id));
+  expect(after.filter(({ id }) => ids.has(id))).toEqual(untouched);
+  // Resized back, or clamped to the width it had: nothing to write.
+  if (!block.resizedFrom) {
+    expect(mode === "wider").toBe(false);
+    expect({ added, hidden }).toEqual({ added: [], hidden: [] });
+    return;
+  }
+  expect(added.length).toBeGreaterThan(0);
+  value(engine.showPageText(at, hidden, added));
+  expect(read(at)).toEqual(closeNumbers(before));
+  value(engine.showPageText(at, added, hidden));
+  expect(read(at)).toEqual(closeNumbers(after));
+  checkSaved(at, texts(after));
+  const docId = value(engine.open(value(engine.assemble([{ ...at, rotation: 0 }])))).docId;
+  try {
+    const reopened = { docId, pageIndex: 0 };
+    const written = after.filter(({ id }) => added.includes(id));
+    const again = read(reopened).find(({ text }) => text.trim() === written[0]!.text.trim())!;
+    const [right, fixed] = columnOf(reopened, [again.id]);
+    expect([right, fixed]).toEqual([expect.closeTo(block.right, 1), 1]);
+  } finally {
+    engine.close(docId);
+  }
+}
 
 /** @param source The expected state. @returns A matcher that tolerates 0.0005 pt float rounding. */
 function closeNumbers<T>(source: T): T;
@@ -291,9 +356,27 @@ for (const name of FILES) {
             }
           }
         }
+        if (MOVE_ONLY.includes(name) || NO_BLOCK_WRITER.includes(name)) continue;
+        const upright = groups.filter(({ lineIds }) => {
+          return read(at).every((object) => !lineIds.includes(object.id) || !isRotated(object));
+        });
+        for (const group of upright) {
+          for (const mode of RESIZES) {
+            const fresh = value(engine.open(corpusFile(name))).docId;
+            const input = { ...at, docId: fresh };
+            const number = groups.indexOf(group);
+            try {
+              await checkResize(input, detectTextBlocks(read(input))[number]!, mode);
+            } catch (cause) {
+              throw new Error(`${name} page ${pageIndex + 1}, unit ${number + 1}, ${mode}`, { cause });
+            } finally {
+              engine.close(fresh);
+            }
+          }
+        }
       }
     } finally {
       engine.close(docId);
     }
-  }, 15000);
+  }, 120_000);
 }

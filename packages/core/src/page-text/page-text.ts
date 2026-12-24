@@ -29,6 +29,22 @@ export interface PageTextObject {
   /** Styles of the individual objects that make up this line. */
   readonly runs?: readonly TextRun[];
   readonly walls?: TextWalls;
+  /** Ties the lines one paragraph was wrapped into; the editor wrote it. */
+  readonly flow?: string;
+  /** The line ends midway through a word. */
+  readonly continuesWord?: true;
+  /** The box the user sized around this line. */
+  readonly wrap?: LineWrap;
+}
+
+/** What a line records of the width the user gave its box. */
+export interface LineWrap {
+  /** The box's width, in points. */
+  readonly width: number;
+  /** How far right of the box's left edge the line starts. */
+  readonly inset: number;
+  /** How the box's lines line up; left when missing. */
+  readonly align?: "center" | "right" | "justify";
 }
 
 /** Drawn edges close to a line that its paragraph cannot reach across, in PDF space. */
@@ -37,6 +53,9 @@ export interface TextWalls {
   readonly below?: number;
   /** The position of the nearest vertical edge right of the line. */
   readonly right?: number;
+  /** Row obstacles at any distance, used only when editing a lone line. */
+  readonly rowLeft?: number;
+  readonly rowRight?: number;
 }
 
 /** One new line of page text. */

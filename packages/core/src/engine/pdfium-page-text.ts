@@ -30,12 +30,12 @@ import {
 } from "../page-text/page-text";
 import { canSubsetFont, fontTable, missingFontCharacter } from "../page-text/sfnt";
 import { FLOAT_BYTES, PdfiumHeap, type BitmapPixels } from "./pdfium-heap";
-import { LineMarks, type LineMark } from "./pdfium-line-marks";
+import { LineMarks, type AttachedLineMark, type LineMark } from "./pdfium-line-marks";
 import { FontOutlines, TYPED_CHARACTERS } from "./pdfium-font-outlines";
 import { MATRIX_BYTES, MIN_SPACE_EM, TextMeasure } from "./pdfium-text-measure";
 import { TextObjectAccess, type TextPlacement } from "./pdfium-text-object";
 import { readTextSeparators } from "./pdfium-text-separators";
-import { readTextWalls, wallsAround } from "./pdfium-text-walls";
+import { readTextWalls, wallsAround, type PageWalls } from "./pdfium-text-walls";
 import { WideTextSplitter } from "./pdfium-text-split";
 import { WordWriter } from "./pdfium-text-words";
 import { detectTextRegions, needsTextSpace, type TextFragment } from "./text-regions";
@@ -236,11 +236,14 @@ interface TextRegion {
 
 interface RegionMember extends LineMember {
   readonly imported?: ImportedMember;
+  readonly mark: AttachedLineMark | null;
 }
 
 interface PageRegions {
   readonly regions: readonly TextRegion[];
   readonly imported: ReadonlyMap<number, ImportedMember>;
+  /** Each object's own line mark, read once. */
+  readonly marks: ReadonlyMap<number, AttachedLineMark>;
 }
 
 /** The source run and any underline that belongs to it. */
@@ -572,10 +575,10 @@ export class PageTextObjects {
       if (!this.objects.isActiveText(handle) || !hits(this.objects.boundsOf(handle), point)) continue;
       const context = { ...page, fonts: new Map<number, FontStyle>() };
       return this.objects.withTextPage(page.page, (textPage) => {
-        const { regions, imported } = this.pageRegions(page, textPage);
-        const region = regions.find(({ members }) => members.some((member) => member.handle === handle));
+        const read = this.pageRegions(page, textPage);
+        const region = read.regions.find(({ members }) => members.some((member) => member.handle === handle));
         if (!region) return null;
-        const line = this.describeLine(textPage, context, region.id, this.regionMembers(region, imported));
+        const line = this.describeLine(textPage, context, region.id, this.regionMembers(region, read));
         return line.text.trim() ? withWalls(line, readTextWalls(this.pdfium, page.page)) : null;
       });
     }
@@ -591,10 +594,10 @@ export class PageTextObjects {
     this.splitWideText(page);
     const context = { ...page, fonts: new Map<number, FontStyle>() };
     return this.objects.withTextPage(page.page, (textPage) => {
-      const { regions, imported } = this.pageRegions(page, textPage);
+      const read = this.pageRegions(page, textPage);
       const walls = readTextWalls(this.pdfium, page.page);
-      return regions
-        .map((region) => this.describeLine(textPage, context, region.id, this.regionMembers(region, imported)))
+      return read.regions
+        .map((region) => this.describeLine(textPage, context, region.id, this.regionMembers(region, read)))
         .filter((line) => line.text.trim())
         .map((line) => withWalls(line, walls));
     });
@@ -615,6 +618,7 @@ export class PageTextObjects {
     const candidates: LineMember[] = [];
     let hasPaths = false;
     const recoverable: LineMember[] = [];
+    const marks = new Map<number, AttachedLineMark>();
     for (let index = 0; index < count; index++) {
       const handle = this.pdfium.FPDFPage_GetObject(page.page, index);
       if (!this.objects.isActiveText(handle)) {
@@ -622,10 +626,11 @@ export class PageTextObjects {
         continue;
       }
       const member = { handle, index };
-      const leakedId = this.marks.leakedIdOf(handle);
-      if (leakedId !== null) leaked.add(leakedId);
-      const mark = this.marks.lineOf(handle);
       const id = page.ids.lineOf(handle);
+      // A known line is not up for a new reading, so a leaked mark on it says nothing new.
+      const { line: mark, leaked: leakedId } = this.marks.read(handle, id === undefined);
+      if (leakedId !== null) leaked.add(leakedId);
+      if (mark) marks.set(handle, mark);
       readable.push(member);
       if (id !== undefined || mark) recoverable.push(member);
       if (id !== undefined) {
@@ -641,7 +646,7 @@ export class PageTextObjects {
       }
     }
 
-    candidates.push(...this.voidMarks(leaked, marked));
+    candidates.push(...this.voidMarks(leaked, marked, marks));
     candidates.sort((a, b) => a.index - b.index);
 
     const imported = this.readImported(textPage, readable);
@@ -705,17 +710,21 @@ export class PageTextObjects {
       const firstIndex = members.reduce((min, member) => Math.min(min, member.index), count);
       regions.push({ id, firstIndex, members });
     }
-    return { regions: regions.sort((a, b) => a.firstIndex - b.firstIndex), imported };
+    return { regions: regions.sort((a, b) => a.firstIndex - b.firstIndex), imported, marks };
   }
 
   /**
    * Attaches source Unicode and geometry to each logical run.
    * @param region The ordered region.
-   * @param imported Imported object data from this text page.
+   * @param read What was read from this text page.
    * @returns Ordered members ready for reconstruction.
    */
-  private regionMembers(region: TextRegion, imported: PageRegions["imported"]): RegionMember[] {
-    return region.members.map((member) => ({ ...member, imported: imported.get(member.handle) }));
+  private regionMembers(region: TextRegion, { imported, marks }: PageRegions): RegionMember[] {
+    return region.members.map((member) => ({
+      ...member,
+      imported: imported.get(member.handle),
+      mark: marks.get(member.handle) ?? null,
+    }));
   }
 
   /**
@@ -762,14 +771,22 @@ export class PageTextObjects {
    * Gives up leaked ids for the whole page: their objects are read from their position, like unmarked text.
    * @param leaked Ids found on records that objects can share.
    * @param marked The page's marked lines by id; the leaked ones are taken out.
+   * @param marks Each object's line mark; the removed ones are taken out.
    * @returns The objects that now have no line.
    */
-  private voidMarks(leaked: ReadonlySet<string>, marked: Map<string, LineMember[]>): LineMember[] {
+  private voidMarks(
+    leaked: ReadonlySet<string>,
+    marked: Map<string, LineMember[]>,
+    marks: Map<number, AttachedLineMark>,
+  ): LineMember[] {
     return [...leaked].flatMap((id) => {
       const members = marked.get(id) ?? [];
       marked.delete(id);
       // A mark left behind would still set the word gap of a line it no longer describes.
-      for (const { handle } of members) this.marks.remove(handle, this.marks.lineOf(handle)!.handle);
+      for (const { handle } of members) {
+        this.marks.remove(handle, marks.get(handle)!.handle);
+        marks.delete(handle);
+      }
       return members.map(({ handle, index }) => ({ handle, index }));
     });
   }
@@ -979,18 +996,18 @@ export class PageTextObjects {
     if (!handles.length) return null;
     const context = { ...page, fonts: new Map<number, FontStyle>() };
     return this.objects.withTextPage(page.page, (textPage) => {
-      const { regions, imported } = this.pageRegions(page, textPage);
-      const region = regions.find((candidate) => candidate.id === id);
+      const read = this.pageRegions(page, textPage);
+      const region = read.regions.find((candidate) => candidate.id === id);
       if (
         !region ||
         region.members.length !== handles.length ||
         region.members.some(({ handle }, index) => handle !== handles[index])
       )
         return null;
-      const members = this.regionMembers(region, imported);
+      const members = this.regionMembers(region, read);
       const line = this.describeLine(textPage, context, id, members);
       const original = members.map((member, index) => this.editSource(page, member, line.runs![index]!));
-      const markId = this.marks.lineOf(members[0]!.handle)?.id ?? crypto.randomUUID();
+      const markId = members[0]!.mark?.id ?? crypto.randomUUID();
       return { id, markId, original, slots: matchRuns(line.runs!, runs) };
     });
   }
@@ -1007,7 +1024,7 @@ export class PageTextObjects {
     const matrix = this.measure.matrixOf(handle);
     const font = this.pdfium.FPDFTextObj_GetFont(handle);
     const size = this.objects.fontSizeOf(handle);
-    const mark = this.marks.lineOf(handle);
+    const { mark } = member;
     const trailingSpace =
       mark?.gap === RUN_WITH_TRAILING_SPACE || (!mark && !!member.imported && member.imported.text !== run.text);
     const width = this.measure.advanceOf({ doc: page.doc, font, size }, run.text);
@@ -1047,6 +1064,7 @@ export class PageTextObjects {
           mark?.order !== undefined || (offset > 0 && index < plan.original[offset - 1]!.index),
       );
       const sources = new Map(plan.original.map((source) => [source.handle, source]));
+      const { flow, continuesWord, wrap } = plan.original.find(({ mark }) => mark)?.mark ?? {};
       const privateLine = editedLine.every((handle) => this.marks.canChange(handle));
       const markTargets = changed
         ? editedLine.flatMap<EditMarkTarget>((handle, index) => {
@@ -1057,7 +1075,7 @@ export class PageTextObjects {
             if (before && before.order === order) return [];
             if (source && editedLine.length === 1 && !needsOrder) return [];
             const gap = before?.gap ?? (source?.trailingSpace ? RUN_WITH_TRAILING_SPACE : EXACT_RUN);
-            return [{ handle, before, after: { id: plan.markId, order, gap } }];
+            return [{ handle, before, after: { id: plan.markId, order, gap, flow, continuesWord, wrap } }];
           })
         : [];
       const edit = {
@@ -1455,7 +1473,9 @@ export class PageTextObjects {
       for (const [index, line] of changes.write.entries()) {
         const staged = { id: `${options.idBase}:${index}`, texts: [], all: [] };
         lines.push(staged);
-        if (page.ids.handlesOf(staged.id).length || !this.stageBlockLine(page, line, fonts, staged)) return null;
+        const flow = typeof line.flow === "number" ? `${options.idBase}:flow:${line.flow}` : line.flow;
+        if (page.ids.handlesOf(staged.id).length || !this.stageBlockLine(page, { ...line, flow }, fonts, staged))
+          return null;
       }
       this.show(page, [], changes.hide);
       for (const { id, texts, all } of lines) {
@@ -1519,7 +1539,7 @@ export class PageTextObjects {
    */
   private stageBlockLine(
     page: PageContext,
-    line: PlacedLine,
+    line: PlacedLine & { readonly flow?: string },
     fonts: Map<string, number>,
     staged: { readonly id: string; readonly texts: number[]; readonly all: number[] },
   ): boolean {
@@ -1529,7 +1549,9 @@ export class PageTextObjects {
       staged.texts.push(written.handle);
       staged.all.push(written.handle);
       const matrix = [1, 0, 0, 1, x, line.baseline];
-      const mark = { id: staged.id, order: order + 1, gap: spaceAfter ? RUN_WITH_TRAILING_SPACE : EXACT_RUN };
+      const { flow, continuesWord, wrap } = line;
+      const gap = spaceAfter ? RUN_WITH_TRAILING_SPACE : EXACT_RUN;
+      const mark = { id: staged.id, order: order + 1, gap, flow, continuesWord, wrap };
       if (!this.setMatrix(written.handle, matrix) || !this.marks.tag(page.doc, written.handle, mark)) return false;
       if (!run.underline) continue;
       const placed = { run, advance: written.advance, origin: { x, y: line.baseline } };
@@ -1641,6 +1663,8 @@ export class PageTextObjects {
    */
   private underlineAt(page: number, index: number): LineMember | undefined {
     const handle = this.pdfium.FPDFPage_GetObject(page, index);
+    // An underline is a path: the next letter's marks need not be read.
+    if (!handle || this.pdfium.FPDFPageObj_GetType(handle) !== PATH_OBJECT) return undefined;
     if (this.marks.lineOf(handle)?.gap === UNDERLINE) return { index, handle };
   }
 
@@ -1846,8 +1870,7 @@ export class PageTextObjects {
     );
     const runs = members.map((member, index) => {
       const object = objects[index]!;
-      const mark = this.marks.lineOf(member.handle);
-      const imported = member.imported;
+      const { mark, imported } = member;
       let text = object.text;
       if (mark && mark.gap >= 0 && members.length > 1) {
         text = text.trim() + (index < members.length - 1 ? " " : "");
@@ -1858,7 +1881,15 @@ export class PageTextObjects {
       }
       return this.describeRun(member, object, text, context);
     });
-    return { ...objects[0]!, text: runs.map((run) => run.text).join(""), runs };
+    const { flow, continuesWord, wrap } = members[0]!.mark ?? {};
+    return {
+      ...objects[0]!,
+      text: runs.map((run) => run.text).join(""),
+      runs,
+      ...(flow && { flow }),
+      ...(continuesWord && { continuesWord }),
+      ...(wrap && { wrap }),
+    };
   }
 
   /**
@@ -1962,7 +1993,7 @@ function matchRuns(original: readonly TextRun[], requested: readonly TextRun[]):
  * @param walls The page's walls.
  * @returns The line with the walls next to it.
  */
-function withWalls(line: PageTextObject, walls: readonly PdfRect[]): PageTextObject {
+function withWalls(line: PageTextObject, walls: PageWalls): PageTextObject {
   const around = wallsAround(line.bounds, line.fontSize, walls);
   return around ? { ...line, walls: around } : line;
 }

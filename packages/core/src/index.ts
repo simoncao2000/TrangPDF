@@ -21,7 +21,14 @@ export * from "./page-text/page-text-commands";
 export { buildVisualLines } from "./page-text/text-lines-merge";
 export * from "./page-text/text-blocks";
 export * from "./page-text/block-items";
-export { hasText, moveBlock, type BlockItem, type EditableBlock, type SourceLine } from "./page-text/block-layout";
+export {
+  hasText,
+  moveBlock,
+  resizeBlock,
+  type BlockItem,
+  type EditableBlock,
+  type SourceLine,
+} from "./page-text/block-layout";
 export { runsSignature } from "./page-text/wrap-text";
 export * from "./page-text/paragraph-format";
 export * from "./page-text/paragraph-layout";
