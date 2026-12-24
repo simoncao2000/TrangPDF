@@ -1,9 +1,10 @@
 import { visibleRange } from "@pdf-editor/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useElementSize } from "../../hooks/use-element-size";
-import { LayoutGrid, Plus } from "lucide-react";
+import { ArrowUpDown, LayoutGrid, Plus, Trash2 } from "lucide-react";
 import { useViewMode } from "../../routing/hooks";
 import { useViewer } from "../../state/viewer-store";
+import { DropdownMenu } from "../primitives/DropdownMenu";
 import { IconButton } from "../primitives/IconButton";
 import { PanelHeader } from "../primitives/PanelHeader";
 import { PageCanvas } from "./PageCanvas";
@@ -25,6 +26,9 @@ import { useRailDrag } from "./use-rail-drag";
 
 /** Thumbnails render after every main page that is waiting. */
 const THUMBNAIL_PRIORITY = 1000;
+
+const shortcutClass =
+  "grid size-6 place-items-center rounded-xs bg-raised text-ink ring-1 ring-line hover:bg-hover disabled:text-disabled";
 
 const thumbnailOutline = [
   "rounded-xs outline-offset-3 outline-signal",
@@ -58,6 +62,7 @@ export function ThumbnailRail() {
   const layout = useMemo(() => railLayout(pages.map((page) => page.size)), [pages]);
   const actions = useDocumentActions();
   const startInsert = useStartInsertPages(true);
+  const [hovered, setHovered] = useState<string | null>(null);
   const [menu, setMenu] = useState<PageMenuAnchor | null>(null);
   const [keyboard, setKeyboard] = useState<{ index: number; target: number } | null>(null);
   const order = useMemo(() => pages.map((page) => page.id), [pages]);
@@ -88,6 +93,16 @@ export function ThumbnailRail() {
     const neighbor = index + 1 < pages.length ? index + 1 : index - 1;
     scrollRef.current?.querySelector<HTMLButtonElement>(`[data-index="${neighbor}"]`)?.focus();
     actions.remove([page.id]);
+  }
+
+  /**
+   * @param choice The source for the new pages.
+   * @returns After opening file selection or appending a blank page.
+   */
+  async function addPages(choice: "pdf" | "blank") {
+    if (choice === "pdf") return startInsert();
+    const id = await actions.insertBlank();
+    if (id) setMoved(id);
   }
 
   // Keep the current page's thumbnail in view.
@@ -127,6 +142,10 @@ export function ThumbnailRail() {
     else mounted.push(box);
   }
 
+  // pointerleave never fires when the hovered page unmounts (deleted or scrolled out), so clear it here.
+  const hoveredMounted = mounted.some((box) => pages[box.index]?.id === hovered);
+  if (hovered !== null && !hoveredMounted) setHovered(null);
+
   return (
     <nav aria-labelledby="pages-title" className="grid min-h-0 grid-rows-[auto_1fr] border-r border-divider bg-rail">
       <PanelHeader
@@ -145,29 +164,58 @@ export function ThumbnailRail() {
             if (!page)
               return (
                 <li key="add" className="absolute inset-x-0 flex justify-center" style={{ top: box.top }}>
-                  <button
-                    type="button"
-                    aria-label="Add pages"
-                    onClick={() => void startInsert()}
-                    style={{ width: box.width, height: box.height - CAPTION_HEIGHT }}
-                    className={
-                      "grid place-items-center rounded-xs border border-dashed border-line text-muted hover:bg-hover"
+                  <DropdownMenu
+                    label="Add pages"
+                    triggerLabel="Add pages"
+                    triggerStyle={{ width: box.width, height: box.height - CAPTION_HEIGHT, justifyContent: "center" }}
+                    triggerClassName="border border-dashed border-line text-muted"
+                    renderTrigger={
+                      /** @returns The add icon. */
+                      () => <Plus aria-hidden="true" />
                     }
-                  >
-                    <Plus aria-hidden="true" />
-                  </button>
+                    kind="action"
+                    placement="above-center"
+                    portal
+                    value={null}
+                    entries={[
+                      { value: "pdf", label: "From another PDF…" },
+                      { value: "blank", label: "Blank page" },
+                    ]}
+                    onSelect={addPages}
+                  />
                 </li>
               );
             const isCurrent = box.index === currentPage;
             const pageHeight = box.height - CAPTION_HEIGHT;
+            const shortcuts = lifted === undefined && (hovered === page.id || menu?.id === page.id);
+            const canDelete = canDeletePage(pages.length);
+            const moveLabel = `Move page ${box.index + 1} to…`;
+            const deleteLabel = `Delete page ${box.index + 1}`;
             return (
               <li
                 key={page.id}
-                className="absolute inset-x-0 flex justify-center"
+                className="absolute left-1/2 flex -translate-x-1/2 justify-center"
                 style={{
+                  width: THUMB_WIDTH,
                   top: box.top + (drag.lift?.index === box.index ? drag.lift.offset : 0),
                   zIndex: lifted === box.index ? 1 : undefined,
                 }}
+                onPointerEnter={
+                  /** @param event Pointer entering the page. @returns Nothing. */
+                  (event) => {
+                    if (event.pointerType !== "touch") setHovered(page.id);
+                  }
+                }
+                onPointerLeave={
+                  /** @returns Nothing. Clears hover when the pointer leaves. */
+                  () => setHovered(null)
+                }
+                onPointerDown={
+                  /** @param event Pointer press. @returns Nothing. Clears mouse hover on a touch press. */
+                  (event) => {
+                    if (event.pointerType === "touch") setHovered(null);
+                  }
+                }
               >
                 <button
                   type="button"
@@ -247,6 +295,47 @@ export function ThumbnailRail() {
                   )}
                   {!isCurrent && <span className="font-mono text-sm text-muted">{box.index + 1}</span>}
                 </button>
+                {shortcuts && (
+                  <>
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      aria-label={moveLabel}
+                      aria-haspopup="menu"
+                      title={moveLabel}
+                      disabled={pages.length <= 1}
+                      className={`absolute top-1 right-8 ${shortcutClass}`}
+                      onClick={
+                        /** @param event Shortcut click. @returns Nothing. Opens the page menu. */
+                        (event) => {
+                          const control = event.currentTarget;
+                          const element = control.parentElement?.querySelector<HTMLButtonElement>("button[data-index]");
+                          if (!element) return;
+                          const rect = control.getBoundingClientRect();
+                          setMenu({ id: page.id, element, point: { x: rect.left, y: rect.bottom + 4 } });
+                        }
+                      }
+                    >
+                      <ArrowUpDown className="size-4" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      aria-label={deleteLabel}
+                      title={canDelete ? deleteLabel : "Keep at least one page"}
+                      disabled={!canDelete}
+                      className={`absolute top-1 right-1 ${shortcutClass}`}
+                      onClick={
+                        /** @param event Shortcut click. @returns Nothing. Only the first click deletes. */
+                        (event) => {
+                          if (event.detail <= 1) deletePage(box.index);
+                        }
+                      }
+                    >
+                      <Trash2 className="size-4" aria-hidden="true" />
+                    </button>
+                  </>
+                )}
               </li>
             );
           })}

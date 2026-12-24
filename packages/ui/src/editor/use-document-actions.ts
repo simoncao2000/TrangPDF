@@ -2,7 +2,16 @@
  * Every edit and save the UI offers, in one place: runs the command through the session, confirms it
  * with a toast (with Undo), and gets save targets from the FileAdapter at click time.
  */
-import { EngineCallError, deletePages, insertPages, movePages, pagesLabel, rotatePages } from "@pdf-editor/core";
+import {
+  EngineCallError,
+  blankPagePdf,
+  deletePages,
+  displayedPageSize,
+  insertPages,
+  movePages,
+  pagesLabel,
+  rotatePages,
+} from "@pdf-editor/core";
 import type { SaveTarget } from "@pdf-editor/shared";
 import { useCallback, useMemo } from "react";
 import { useToast } from "../state/toast-store";
@@ -36,6 +45,8 @@ export interface DocumentActions {
   move(pageIds: readonly string[], toIndex: number): void;
   /** Picks a PDF and opens it as a source; resolves its page count, or `null` if nothing was added. */
   pickPagesToInsert(): Promise<PagesToInsert | null>;
+  /** @returns The appended page id if its document is still active, or null. */
+  insertBlank(): Promise<string | null>;
   /**
    * Saves pages as a new file.
    * @param pageIds The pages, in document order.
@@ -138,6 +149,32 @@ export function useDocumentActions(): DocumentActions {
       move(pageIds, toIndex) {
         session.dispatch((content) => movePages(content, pageIds, toIndex));
         confirm(`Moved ${pagesLabel(pageIds.length)}`);
+      },
+      /** @returns The appended page id if its document is still active, or null. */
+      async insertBlank() {
+        const state = session.store.getState();
+        const last = state.pages.at(-1);
+        if (!last) return null;
+
+        const imported = await session.importSource({
+          name: "Blank page.pdf",
+          bytes: blankPagePdf(displayedPageSize(state, last)),
+        });
+        if (!imported.ok) {
+          if (workspace.activeSession() === session) show("Couldn’t add a blank page.", { tone: "error" });
+          return null;
+        }
+
+        const source = imported.value;
+        session.dispatch(insertPages(source, session.store.getState().pages.length));
+        if (!session.store.getState().sources[source.id]) {
+          void session.releaseSource(source);
+          if (workspace.activeSession() === session) show("Couldn’t add a blank page.", { tone: "error" });
+          return null;
+        }
+        if (workspace.activeSession() !== session) return null;
+        confirm("Added a blank page");
+        return `${source.id}:0`;
       },
       async pickPagesToInsert() {
         const file = await files.open().catch(() => null);

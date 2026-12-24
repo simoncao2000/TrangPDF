@@ -1,6 +1,18 @@
 import type { LucideIcon } from "lucide-react";
 import { Check } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+
+import { createPortal } from "react-dom";
 
 /** One choice in the menu. */
 export interface MenuOption<T extends string> {
@@ -23,6 +35,9 @@ interface DropdownMenuProps<T extends string> {
   /** What the button shows. Receives whether the menu is open (to turn a chevron, for example). */
   readonly renderTrigger: (open: boolean) => ReactNode;
   readonly triggerClassName?: string;
+  readonly triggerStyle?: CSSProperties;
+  /** Escape a clipping ancestor and keep the menu inside the viewport. */
+  readonly portal?: boolean;
   readonly entries: readonly MenuEntry<T>[];
   /** The checked choice, or `null` when none matches (e.g. a custom zoom). */
   readonly value: T | null;
@@ -58,6 +73,8 @@ export function DropdownMenu<T extends string>({
   triggerLabel,
   renderTrigger,
   triggerClassName = "",
+  triggerStyle,
+  portal = false,
   entries,
   value,
   onSelect,
@@ -67,6 +84,7 @@ export function DropdownMenu<T extends string>({
 }: DropdownMenuProps<T>) {
   const [phase, setPhase] = useState<Phase>("closed");
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -74,13 +92,18 @@ export function DropdownMenu<T extends string>({
   const options = entries.filter((entry): entry is MenuOption<T> => entry !== "separator");
   const open = phase === "open";
 
-  const close = useCallback((returnFocus: boolean) => {
-    setPhase((current) => (current === "open" ? "closing" : current));
-    clearTimeout(closeTimer.current);
-    closeTimer.current = setTimeout(() => setPhase("closed"), EXIT_MS);
-    if (returnFocus) buttonRef.current?.focus();
-  }, []);
+  const close = useCallback(
+    /** @param returnFocus Whether to focus the trigger. @returns Nothing. Starts the close animation. */
+    (returnFocus: boolean) => {
+      setPhase((current) => (current === "open" ? "closing" : current));
+      clearTimeout(closeTimer.current);
+      closeTimer.current = setTimeout(() => setPhase("closed"), EXIT_MS);
+      if (returnFocus) buttonRef.current?.focus(portal ? { preventScroll: true } : undefined);
+    },
+    [portal],
+  );
 
+  /** @returns Nothing. Opens the menu and cancels any pending close. */
   const openMenu = () => {
     clearTimeout(closeTimer.current);
     setPhase("open");
@@ -97,14 +120,46 @@ export function DropdownMenu<T extends string>({
     }
   };
 
+  useLayoutEffect(() => {
+    if (!portal || phase === "closed") return;
+    const trigger = buttonRef.current;
+    const menu = menuRef.current;
+
+    /** @returns Nothing. Clamps the floating menu to the visible window. */
+    function place() {
+      if (!trigger || !menu) return;
+      const anchor = trigger.getBoundingClientRect();
+      const { offsetWidth: width, offsetHeight: height } = menu;
+      const above = placement === "above-center";
+      const x = {
+        "above-center": (anchor.left + anchor.right - width) / 2,
+        "below-start": anchor.left,
+        "below-end": anchor.right - width,
+      }[placement];
+      const y = above ? anchor.top - height - 8 : anchor.bottom + 6;
+      menu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - width - 8))}px`;
+      menu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - height - 8))}px`;
+    }
+
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [phase, placement, portal]);
+
   // On open: focus the checked choice (or the first), and close on a click outside.
   useEffect(() => {
     if (!open) return;
     const checked = options.findIndex((option) => option.value === value);
     if (checked >= 0) itemRefs.current[checked]?.focus();
     else moveFocus(0);
+    /** @param event The pointer press. @returns Nothing. Closes on an outside press. */
     const onPointerDown = (event: PointerEvent) => {
-      if (!wrapperRef.current?.contains(event.target as Node)) close(false);
+      const target = event.target as Node;
+      if (!wrapperRef.current?.contains(target) && !menuRef.current?.contains(target)) close(false);
     };
     document.addEventListener("pointerdown", onPointerDown);
     return () => document.removeEventListener("pointerdown", onPointerDown);
@@ -128,10 +183,19 @@ export function DropdownMenu<T extends string>({
 
   let optionIndex = -1;
 
+  /**
+   * @param menu The open or closing list of options.
+   * @returns The menu at its chosen rendering location.
+   */
+  function renderMenu(menu: ReactNode) {
+    return portal ? createPortal(menu, document.body) : menu;
+  }
+
   return (
     <div ref={wrapperRef} className="relative">
       <button
         ref={buttonRef}
+        style={triggerStyle}
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
@@ -150,57 +214,61 @@ export function DropdownMenu<T extends string>({
         {renderTrigger(open)}
       </button>
 
-      {phase !== "closed" && (
-        <div
-          id={menuId}
-          role="menu"
-          aria-label={label}
-          onKeyDown={onMenuKeyDown}
-          data-phase={phase}
-          className={`absolute z-30 grid gap-px rounded-xs border border-line bg-raised p-1 shadow-2 transition-[opacity,scale,translate] ease-out motion-reduce:transition-opacity starting:scale-96 starting:opacity-0 ${widthClassName} ${PLACEMENT[placement]} ${
-            phase === "closing"
-              ? "pointer-events-none scale-96 opacity-0 duration-(--duration-exit)"
-              : "scale-100 opacity-100 duration-(--duration-pop)"
-          }`}
-        >
-          {entries.map((entry, entryIndex) => {
-            if (entry === "separator")
-              return <span key={`separator-${entryIndex}`} role="separator" className="mx-2 my-1 h-px bg-divider" />;
-            optionIndex++;
-            const position = optionIndex;
-            const checked = entry.value === value;
-            const OptionIcon = entry.icon;
-            return (
-              <button
-                key={entry.value}
-                ref={(element) => {
-                  itemRefs.current[position] = element;
-                }}
-                type="button"
-                role={kind === "choice" ? "menuitemradio" : "menuitem"}
-                aria-checked={kind === "choice" ? checked : undefined}
-                disabled={entry.disabled}
-                onClick={() => {
-                  onSelect(entry.value);
-                  close(true);
-                }}
-                className={`flex items-center gap-3 rounded-xs px-3 text-left text-sm text-ink transition-colors duration-(--duration-hover) outline-none hover:bg-hover focus-visible:bg-hover disabled:pointer-events-none disabled:text-disabled aria-checked:font-semibold ${kind === "action" ? "min-h-8" : "min-h-9"}`}
-              >
-                {OptionIcon && <OptionIcon className="size-4 shrink-0 text-muted" aria-hidden="true" />}
-                <span className="flex-1 whitespace-nowrap">{entry.label}</span>
-                {kind === "choice" ? (
-                  <Check
-                    className={`size-4 shrink-0 text-signal transition-opacity ${checked ? "opacity-100" : "opacity-0"}`}
-                    aria-hidden="true"
-                  />
-                ) : (
-                  entry.shortcut && <kbd className="shrink-0 pl-4 font-mono text-2xs text-muted">{entry.shortcut}</kbd>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      )}
+      {phase !== "closed" &&
+        renderMenu(
+          <div
+            ref={menuRef}
+            id={menuId}
+            role="menu"
+            aria-label={label}
+            onKeyDown={onMenuKeyDown}
+            data-phase={phase}
+            className={`${portal ? "fixed origin-bottom" : "absolute"} z-30 grid gap-px rounded-xs border border-line bg-raised p-1 shadow-2 transition-[opacity,scale,translate] ease-out motion-reduce:transition-opacity starting:scale-96 starting:opacity-0 ${widthClassName} ${portal ? "" : PLACEMENT[placement]} ${
+              phase === "closing"
+                ? "pointer-events-none scale-96 opacity-0 duration-(--duration-exit)"
+                : "scale-100 opacity-100 duration-(--duration-pop)"
+            }`}
+          >
+            {entries.map((entry, entryIndex) => {
+              if (entry === "separator")
+                return <span key={`separator-${entryIndex}`} role="separator" className="mx-2 my-1 h-px bg-divider" />;
+              optionIndex++;
+              const position = optionIndex;
+              const checked = entry.value === value;
+              const OptionIcon = entry.icon;
+              return (
+                <button
+                  key={entry.value}
+                  ref={(element) => {
+                    itemRefs.current[position] = element;
+                  }}
+                  type="button"
+                  role={kind === "choice" ? "menuitemradio" : "menuitem"}
+                  aria-checked={kind === "choice" ? checked : undefined}
+                  disabled={entry.disabled}
+                  onClick={() => {
+                    onSelect(entry.value);
+                    close(true);
+                  }}
+                  className={`flex items-center gap-3 rounded-xs px-3 text-left text-sm text-ink transition-colors duration-(--duration-hover) outline-none hover:bg-hover focus-visible:bg-hover disabled:pointer-events-none disabled:text-disabled aria-checked:font-semibold ${kind === "action" ? "min-h-8" : "min-h-9"}`}
+                >
+                  {OptionIcon && <OptionIcon className="size-4 shrink-0 text-muted" aria-hidden="true" />}
+                  <span className="flex-1 whitespace-nowrap">{entry.label}</span>
+                  {kind === "choice" ? (
+                    <Check
+                      className={`size-4 shrink-0 text-signal transition-opacity ${checked ? "opacity-100" : "opacity-0"}`}
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    entry.shortcut && (
+                      <kbd className="shrink-0 pl-4 font-mono text-2xs text-muted">{entry.shortcut}</kbd>
+                    )
+                  )}
+                </button>
+              );
+            })}
+          </div>,
+        )}
     </div>
   );
 }

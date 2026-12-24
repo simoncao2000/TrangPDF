@@ -1,8 +1,10 @@
 import { beforeAll, describe, expect, it } from "bun:test";
 import type { EngineClient } from "../engine/engine-client";
 import { corpusFile, createTestEngine } from "../testing/fixtures";
+import { blankPagePdf } from "./blank-page";
 import { deletePages, insertPages, movePages, rotatePages } from "./commands";
 import { createDocumentSession } from "./document-session";
+import { displayedPageSize } from "./document-state";
 
 let engine: EngineClient;
 
@@ -115,6 +117,58 @@ describe("DocumentSession editing and saving", () => {
     expect(session.store.getState().pages).toHaveLength(6);
     expect(Object.keys(session.store.getState().sources)).toHaveLength(2);
   });
+
+  it.each([
+    { width: 612, height: 792 },
+    { width: 792, height: 612 },
+    { width: 400.25, height: 300.125 },
+  ])(
+    "opens a blank $width × $height page in PDFium",
+    /** @param size Expected page dimensions. @returns After the dimensions are checked in PDFium. */
+    async (size) => {
+      const session = createDocumentSession(engine);
+      await session.load({ name: "Blank.pdf", bytes: blankPagePdf(size) });
+      const state = session.store.getState();
+      expect(state.pages).toHaveLength(1);
+      expect(displayedPageSize(state, state.pages[0]!)).toEqual(size);
+      await session.close();
+    },
+  );
+
+  it(
+    "undoes, redoes and builds an appended blank page at the rotated size",
+    /** @returns After the appended page survives edits and a PDF round trip. */
+    async () => {
+      const session = await openSession();
+      const first = session.store.getState().pages[0]!;
+      session.dispatch(
+        /** @param content Current document. @returns The command to move the first page to the end. */
+        (content) => movePages(content, [first.id], 2),
+      );
+      session.dispatch(rotatePages([first.id], 90));
+      const rotated = session.store.getState();
+      const size = displayedPageSize(rotated, rotated.pages.at(-1)!);
+      expect(size.width).toBeGreaterThan(size.height);
+
+      const imported = await session.importSource({ name: "Blank.pdf", bytes: blankPagePdf(size) });
+      if (!imported.ok) throw new Error(imported.error);
+      session.dispatch(insertPages(imported.value, rotated.pages.length));
+      const appended = session.store.getState().pages.at(-1);
+      expect(session.store.getState().pages).toHaveLength(4);
+      session.undo();
+      expect(session.store.getState().pages).toHaveLength(3);
+      session.redo();
+      expect(session.store.getState().pages.at(-1)).toEqual(appended);
+
+      const reopened = createDocumentSession(engine);
+      await reopened.load({ name: "Merged.pdf", bytes: await session.buildPdf() });
+      const state = reopened.store.getState();
+      expect(state.pages).toHaveLength(4);
+      expect(displayedPageSize(state, state.pages.at(-1)!)).toEqual(size);
+      await reopened.close();
+      await session.close();
+    },
+  );
 
   it("refuses to import a file that is not a PDF", async () => {
     const session = await openSession();
