@@ -12,7 +12,7 @@ export const Default: Story = {
   /** @param args The component props. @returns The component in the routed editor. */
   render: (args) => (
     <EditorFixture sample="threePages" path="/">
-      <div style={{ height: 360, display: "grid" }}>
+      <div style={{ height: 360, width: 176, display: "grid" }}>
         <ThumbnailRail {...args} />
       </div>
     </EditorFixture>
@@ -21,11 +21,27 @@ export const Default: Story = {
 
 export const AddTile: Story = {
   ...Default,
-  play: async ({ canvas }) => {
+  /** @param context Story controls. @returns After both add choices are visible. */
+  play: async ({ canvas, userEvent }) => {
     await canvas.findByRole("button", { name: "Page 1" });
     const list = canvas.getByRole("list").parentElement!;
     list.scrollTop = list.scrollHeight;
-    await canvas.findByRole("button", { name: "Add pages" });
+    const add = await canvas.findByRole("button", { name: "Add pages" });
+    await userEvent.click(add);
+    const menu = within(add.ownerDocument.body).getByRole("menu", { name: "Add pages" });
+    await expect(within(menu).getByRole("menuitem", { name: "From another PDF…" })).toBeVisible();
+    await expect(within(menu).getByRole("menuitem", { name: "Blank page" })).toBeVisible();
+  },
+};
+
+export const HoverActions: Story = {
+  ...Default,
+  /** @param context Story controls. @returns After the hover shortcuts are visible. */
+  play: async ({ canvas }) => {
+    const page = await canvas.findByRole("button", { name: "Page 1" });
+    fireEvent.pointerOver(page, { pointerType: "mouse" });
+    await expect(canvas.getByRole("button", { name: "Move page 1 to…" })).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Delete page 1" })).toBeVisible();
   },
 };
 

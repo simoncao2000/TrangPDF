@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { fn } from "storybook/test";
+import { expect, fn, within } from "storybook/test";
 import { menuLabel } from "../../../stories/sample-data";
 import { DropdownMenu } from "./DropdownMenu";
 
@@ -19,5 +19,24 @@ export const Default: Story = {
     ],
     value: "fit",
     onSelect: fn(),
+  },
+};
+
+export const PortaledAction: Story = {
+  args: {
+    ...Default.args,
+    kind: "action",
+    portal: true,
+    placement: "above-center",
+    value: null,
+  },
+  /** @param context Story controls. @returns After Escape returns focus to the trigger. */
+  play: async ({ canvas, userEvent }) => {
+    const trigger = canvas.getByRole("button", { name: "Zoom" });
+    await userEvent.click(trigger);
+    const menu = within(trigger.ownerDocument.body).getByRole("menu", { name: "Zoom" });
+    await expect(within(menu).getByRole("menuitem", { name: "Fit page" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect(trigger).toHaveFocus();
   },
 };
