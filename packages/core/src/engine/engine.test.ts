@@ -1,5 +1,6 @@
 /** End-to-end protocol tests: EngineClient → engine host → real PDFium, over an in-memory transport. */
 import { beforeAll, describe, expect, it } from "bun:test";
+import { blankPagePdf } from "../document/blank-page";
 import { pageSizeOf } from "../geometry/coordinates";
 import { corpusFile, createTestEngine, type FakeBitmap } from "../testing/fixtures";
 import { EngineCallError, type EngineClient } from "./engine-client";
@@ -33,6 +34,26 @@ beforeAll(async () => {
  */
 function openFailure(name: string, password?: string): Promise<EngineError> {
   return rejection(engine.call("open", { source: { bytes: corpusFile(name) }, password }).promise);
+}
+
+/**
+ * Creates a one-page PDF whose crop box is inherited from its page tree.
+ * @returns The PDF bytes.
+ */
+function inheritedCropPdf(): ArrayBuffer {
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 /CropBox [10 20 500 700] >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> >>",
+  ];
+  let pdf = "%PDF-1.4\n";
+  let xref = "xref\n0 4\n0000000000 65535 f \n";
+  for (const [index, object] of objects.entries()) {
+    xref += `${String(pdf.length).padStart(10, "0")} 00000 n \n`;
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  }
+  return new TextEncoder().encode(`${pdf}${xref}trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n${pdf.length}\n%%EOF\n`)
+    .buffer;
 }
 
 describe("engine protocol", () => {
@@ -153,6 +174,49 @@ describe("assemble (save pipeline)", () => {
     }).promise;
     expect(await sizesOf(bytes)).toEqual(["612x792", "595x842", "612x792", "595x842"]);
   });
+
+  it.each([
+    ["blank page in a rotated tree", ["rotated", "blank", 0, 0], { rotation: 0, width: 792, height: 612 }],
+    ["unrotated merge in a rotated tree", ["rotated", "text", 0, 0], { rotation: 0, width: 612, height: 792 }],
+    ["merge with an extra turn", ["rotated", "text", 0, 90], { rotation: 90, width: 792, height: 612 }],
+    ["merge with its own rotation", ["rotated", "rotated", 3, 0], { rotation: 270, width: 792, height: 612 }],
+    ["merge with an inherited rotation", ["text", "rotated", 4, 0], { rotation: 90, width: 792, height: 612 }],
+    ["blank page in a cropped tree", ["cropped", "blank", 0, 0], { rotation: 0, width: 792, height: 612 }],
+    ["merge with an inherited crop", ["rotated", "cropped", 0, 0], { rotation: 0, width: 490, height: 680 }],
+  ] as const)(
+    "preserves imported geometry: %s",
+    /**
+     * @param _name Case label.
+     * @param input Destination fixture, source fixture, source page index and extra rotation.
+     * @param expected Saved rotation and displayed size.
+     * @returns After checking the reopened PDF.
+     */
+    async (_name, input, expected) => {
+      const [baseFile, foreignFile, pageIndex, rotation] = input;
+      const fixtures = {
+        rotated: corpusFile("pages-rotated.pdf"),
+        text: corpusFile("text.pdf"),
+        blank: blankPagePdf({ width: 792, height: 612 }),
+        cropped: inheritedCropPdf(),
+      };
+      const base = await engine.call("open", { source: { bytes: fixtures[baseFile] } }).promise;
+      const foreign = await engine.call("open", { source: { bytes: fixtures[foreignFile].slice(0) } }).promise;
+      const { bytes } = await engine.call("assemble", {
+        parts: [
+          ...base.pages.map((_, pageIndex) => ({ docId: base.docId, pageIndex, rotation: 0 as const })),
+          { docId: foreign.docId, pageIndex, rotation },
+        ],
+      }).promise;
+      const reopened = await engine.call("open", { source: { bytes } }).promise;
+      await engine.call("close", { docId: reopened.docId }).promise;
+      await engine.call("close", { docId: foreign.docId }).promise;
+      await engine.call("close", { docId: base.docId }).promise;
+      const imported = reopened.pages[base.pageCount]!;
+      expect({ rotation: imported.rotation, ...pageSizeOf(imported) }).toEqual(expected);
+      expect(reopened.pages.slice(0, base.pageCount)).toEqual([...base.pages]);
+      expect(imported.cropBox).toEqual(foreign.pages[pageIndex]!.cropBox);
+    },
+  );
 
   it("keeps an encrypted file encrypted when building, and verifies it with its password", async () => {
     const first = await rejection(

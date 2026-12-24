@@ -961,22 +961,47 @@ export class PdfiumEngine {
     try {
       return parts.map((part) => {
         if (part.docId === baseDocId) return part.pageIndex;
+        const source = this.docs.get(part.docId)!.handle;
         const appendAt = this.pdfium.FPDF_GetPageCount(dest);
         this.pdfium.pdfium.setValue(indexPtr, part.pageIndex, "i32");
-        const imported = this.pdfium.FPDF_ImportPagesByIndex(
-          dest,
-          this.docs.get(part.docId)!.handle,
-          indexPtr,
-          1,
-          appendAt,
-        );
-        if (!imported) throw new Error("import failed");
+        const imported = this.pdfium.FPDF_ImportPagesByIndex(dest, source, indexPtr, 1, appendAt);
+        if (!imported || !this.preserveImportedGeometry(source, part.pageIndex, dest, appendAt))
+          throw new Error("import failed");
         return appendAt;
       });
     } catch {
       return null;
     } finally {
       this.pdfium.pdfium.wasmExports.free(indexPtr);
+    }
+  }
+
+  /**
+   * Pins the source's effective geometry so the imported page cannot inherit the destination's.
+   * @param source The foreign document.
+   * @param sourceIndex The page in the foreign document.
+   * @param dest The document being built.
+   * @param destIndex The imported page.
+   * @returns Whether the imported page's geometry was set.
+   */
+  private preserveImportedGeometry(source: number, sourceIndex: number, dest: number, destIndex: number): boolean {
+    const heap = this.pdfium.pdfium;
+    const rectPtr = heap.wasmExports.malloc(4 * FLOAT_BYTES);
+    if (!rectPtr) return false;
+    try {
+      const { cropBox, rotation } = this.readPageGeometryAt(source, sourceIndex, rectPtr);
+      const importedPage = this.pdfium.FPDF_LoadPage(dest, destIndex);
+      if (!importedPage) return false;
+      try {
+        const { x, y, width, height } = cropBox;
+        this.pdfium.FPDFPage_SetCropBox(importedPage, x, y, x + width, y + height);
+        this.pdfium.FPDFPage_SetRotation(importedPage, rotation / QUARTER_TURN);
+        return true;
+      } finally {
+        this.pdfium.FPDF_ClosePage(importedPage);
+      }
+    } finally {
+      heap.wasmExports.free(rectPtr);
     }
   }
 
@@ -1072,30 +1097,38 @@ export class PdfiumEngine {
   private readPageGeometry(handle: number): PageGeometry[] {
     const heap = this.pdfium.pdfium;
     const count = this.pdfium.FPDF_GetPageCount(handle);
-    // FS_RECTF: left, top, right, bottom.
     const rectPtr = heap.wasmExports.malloc(4 * FLOAT_BYTES);
-    const read = (offset: number) => heap.getValue(rectPtr + offset * FLOAT_BYTES, "float");
     try {
-      return Array.from({ length: count }, (_, index) => {
-        const found =
-          this.pdfium.EPDF_GetPageBoxByIndex(handle, index, BOX_CROP, rectPtr) ||
-          this.pdfium.EPDF_GetPageBoxByIndex(handle, index, BOX_MEDIA, rectPtr);
-        const [left, top, right, bottom] = found
-          ? [read(0), read(1), read(2), read(3)]
-          : [0, LETTER_HEIGHT, LETTER_WIDTH, 0];
-        const quarterTurns = this.pdfium.EPDF_GetPageRotationByIndex(handle, index);
-        return {
-          cropBox: {
-            x: Math.min(left, right),
-            y: Math.min(top, bottom),
-            width: Math.abs(right - left),
-            height: Math.abs(top - bottom),
-          },
-          rotation: ((((quarterTurns % 4) + 4) % 4) * QUARTER_TURN) as Rotation,
-        };
-      });
+      return Array.from({ length: count }, (_, index) => this.readPageGeometryAt(handle, index, rectPtr));
     } finally {
       heap.wasmExports.free(rectPtr);
     }
+  }
+
+  /**
+   * Reads one page's crop box (media box, then Letter, as fallbacks) and own rotation.
+   * @param handle An open PDFium document handle.
+   * @param index The page.
+   * @param rectPtr Scratch space for one FS_RECTF (left, top, right, bottom).
+   * @returns The page's geometry.
+   */
+  private readPageGeometryAt(handle: number, index: number, rectPtr: number): PageGeometry {
+    const read = (offset: number) => this.pdfium.pdfium.getValue(rectPtr + offset * FLOAT_BYTES, "float");
+    const found =
+      this.pdfium.EPDF_GetPageBoxByIndex(handle, index, BOX_CROP, rectPtr) ||
+      this.pdfium.EPDF_GetPageBoxByIndex(handle, index, BOX_MEDIA, rectPtr);
+    const [left, top, right, bottom] = found
+      ? [read(0), read(1), read(2), read(3)]
+      : [0, LETTER_HEIGHT, LETTER_WIDTH, 0];
+    const quarterTurns = this.pdfium.EPDF_GetPageRotationByIndex(handle, index);
+    return {
+      cropBox: {
+        x: Math.min(left, right),
+        y: Math.min(top, bottom),
+        width: Math.abs(right - left),
+        height: Math.abs(top - bottom),
+      },
+      rotation: ((((quarterTurns % 4) + 4) % 4) * QUARTER_TURN) as Rotation,
+    };
   }
 }
