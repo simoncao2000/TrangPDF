@@ -22,6 +22,8 @@ export const Light: Story = {
 
 export const Dark: Story = { ...Light, globals: { theme: "dark", viewport: { value: "phone" } } };
 
+export const HalfSize: Story = { ...Light, args: { ...Light.args, style: { ...textStyle, fontSize: 10.5 } } };
+
 export const ParagraphLight: Story = {
   ...Light,
   args: { ...Light.args, onParagraph: fn(), paragraphOpen: true },

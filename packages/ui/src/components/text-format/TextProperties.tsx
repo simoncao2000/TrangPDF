@@ -5,6 +5,7 @@ import { useDocument } from "../../editor/hooks";
 import { useMediaQuery, WIDE_LAYOUT_QUERY } from "../../hooks/use-media-query";
 import { useViewer } from "../../state/viewer-store";
 import { InkSwatches, Swatches } from "./ColourPicker";
+import { FontSizeInput } from "./FontSizeInput";
 import type { FormatPanel } from "./FormatBar";
 import { TextStyleMenu } from "./TextStyleMenu";
 import { useMenuPresence } from "./use-menu-presence";
@@ -148,7 +149,7 @@ export function TextProperties({ hideHeading = false }: { readonly hideHeading?:
           >
             <Minus className="size-4" aria-hidden="true" />
           </button>
-          <span className="text-center text-sm tabular-nums">{size === null ? "Mixed" : `${size} pt`}</span>
+          <FontSizeInput size={size} className="text-sm" />
           <button
             type="button"
             className={BUTTON}
