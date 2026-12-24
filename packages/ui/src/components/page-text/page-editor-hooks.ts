@@ -6,6 +6,8 @@ import {
   $getSelection,
   $isRangeSelection,
   $isTextNode,
+  COMMAND_PRIORITY_HIGH,
+  KEY_DOWN_COMMAND,
   type LexicalEditor,
 } from "lexical";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
@@ -38,6 +40,31 @@ function hasCaretOnly(editor: LexicalEditor): boolean {
     const selection = $getSelection();
     return !$isRangeSelection(selection) || selection.isCollapsed();
   });
+}
+
+/**
+ * Makes Home and End move the caret within its line. On a Mac the browser scrolls the whole page instead.
+ * @param editor The text editor.
+ * @returns Nothing.
+ */
+export function useLineEdgeKeys(editor: LexicalEditor): void {
+  useEffect(
+    () =>
+      editor.registerCommand(
+        KEY_DOWN_COMMAND,
+        (event) => {
+          if (event.key !== "Home" && event.key !== "End") return false;
+          if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return false;
+          const selection = $getSelection();
+          if (!$isRangeSelection(selection)) return false;
+          event.preventDefault();
+          selection.modify(event.shiftKey ? "extend" : "move", event.key === "Home", "lineboundary");
+          return true;
+        },
+        COMMAND_PRIORITY_HIGH,
+      ),
+    [editor],
+  );
 }
 
 /**

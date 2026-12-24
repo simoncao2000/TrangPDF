@@ -44,6 +44,7 @@ import {
   useTextStyleDraft,
   type FormatToggle,
 } from "../text-format/use-text-style";
+import { useLineEdgeKeys } from "../page-text/page-editor-hooks";
 import { useTextPageColors } from "../text-format/use-text-page-colors";
 
 import { usePageTextObjects } from "./use-page-annotations";
@@ -102,6 +103,7 @@ function Draft({
   const scale = frame.zoom * CSS_PIXELS_PER_POINT;
   const { fontSize, color } = defaults;
   useTextStyleDraft(editor, pageId, defaults);
+  useLineEdgeKeys(editor);
   useEffect(() => () => releaseDocumentFonts(pageId, session, getNextTextStyle().fontChoice), [pageId, session]);
   const { style, selectionText, blockText, setStyle } = useTextStyle();
   const [anchor, setAnchor] = useState<Anchor | null>(null);

@@ -48,7 +48,7 @@ import { blockLeft, inkEdge, localRect, type EditorView } from "./block-geometry
 import { $loadBlock, blockPieces, editedItems, keepOriginalLines } from "./block-lexical";
 import { BlockMarkers } from "./BlockMarkers";
 import { focusZoomFactor, TOUCH_POINTER_QUERY } from "./focus-zoom";
-import { usePaperColour, usePlacedCaret, useRevealOnTouch, useSourceFaces } from "./page-editor-hooks";
+import { useLineEdgeKeys, usePaperColour, usePlacedCaret, useRevealOnTouch, useSourceFaces } from "./page-editor-hooks";
 import { PageTextControls } from "./PageTextControls";
 import { useBlockItems } from "./use-block-items";
 
@@ -201,6 +201,7 @@ function Draft({
   const width = block.bounds.width * pixels + 2 * TEXT_OUTLINE_GAP;
   const height = block.bounds.height * pixels + 2 * TEXT_OUTLINE_GAP;
   useTextStyleDraft(editor, pageId, defaults, true);
+  useLineEdgeKeys(editor);
   const [faceRuns] = useState(() => [
     ...source,
     ...editable.items.flatMap(({ marker }) => (marker ? [marker.run] : [])),
