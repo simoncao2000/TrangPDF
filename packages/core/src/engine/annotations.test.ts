@@ -243,3 +243,34 @@ describe("flatten", () => {
     expect(page.pixels[at * 4 + 1]).toBeLessThan(100);
   });
 });
+
+/**
+ * A one-page PDF with a square mark the file itself hides (/F 2).
+ * @returns The file.
+ */
+function hiddenMarkPdf(): ArrayBuffer {
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >>",
+    "<< /Type /Annot /Subtype /Square /Rect [100 100 200 200] /C [1 0 0] /F 2 >>",
+  ];
+  let pdf = "%PDF-1.7\n";
+  const offsets = objects.map((body, index) => {
+    const offset = pdf.length;
+    pdf += `${index + 1} 0 obj\n${body}\nendobj\n`;
+    return `${String(offset).padStart(10, "0")} 00000 n \n`;
+  });
+  const xref = pdf.length;
+  pdf += `xref\n0 5\n0000000000 65535 f \n${offsets.join("")}trailer\n<< /Size 5 /Root 1 0 R >>\n`;
+  return new TextEncoder().encode(`${pdf}startxref\n${xref}\n%%EOF`).buffer;
+}
+
+it("keeps a mark the file hides hidden after its page is drawn", async () => {
+  const { docId } = await engine.call("open", { source: { bytes: hiddenMarkPdf() } }).promise;
+  expect(await list(docId)).toEqual([]);
+  await put(docId, highlight);
+  const size = { width: 61, height: 79 };
+  await engine.call("renderPage", { docId, pageIndex: 0, ...size, hideEditable: true }).promise;
+  expect((await list(docId)).map(({ id }) => id)).toEqual([highlight.id]);
+});
