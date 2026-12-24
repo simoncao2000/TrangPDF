@@ -176,3 +176,45 @@ test.describe("with a mouse", () => {
     await expect(page.getByRole("button", { name: "Edit text: from the road.", exact: true })).toHaveCount(0);
   });
 });
+
+test("Home and End move the caret within its line and leave the page still", async ({ page }, info) => {
+  await openForEditing(page, await letter(info));
+  const selected = () => page.evaluate(() => window.getSelection()!.toString());
+  /**
+   * @param editor The open editor.
+   * @param line The text of the line the caret is in.
+   * @returns After the keys were checked and the draft was dropped.
+   */
+  async function checkKeys(editor: Locator, line: RegExp) {
+    const top = (await bounds(editor)).y;
+    await page.keyboard.press("End");
+    await page.keyboard.press("Shift+Home");
+    expect(await selected()).toMatch(line);
+    await page.keyboard.press("Home");
+    await page.keyboard.press("Shift+End");
+    expect(await selected()).toMatch(line);
+    // Long enough for a smooth scroll to show.
+    await page.waitForTimeout(400);
+    expect(Math.abs((await bounds(editor)).y - top)).toBeLessThan(1);
+    await page.keyboard.press("Escape");
+    await expect(editor).toHaveCount(0);
+  }
+  const paragraph = await openFrame(page, frameOf(page, VOLUNTEERS));
+  // One line of the paragraph, not all of it.
+  await checkKeys(paragraph, /^Volunteers kept .{20,100}$/);
+
+  const single = frameOf(page, /^Edit text: Dear Ms Tran,/);
+  const box = await bounds(single);
+  await page.mouse.click(box.x + 24, box.y + 9);
+  const line = page.getByRole("textbox", { name: "Page text" });
+  await expect(line).toBeFocused();
+  await checkKeys(line, /^Dear Ms Tran,$/);
+
+  await palette(page, ">Add text");
+  const sheet = await bounds(await rendered(page));
+  await page.mouse.click(sheet.x + 80, sheet.y + 300);
+  const added = page.getByRole("textbox", { name: "New text" });
+  await expect(added).toBeFocused();
+  await page.keyboard.type("Fresh words");
+  await checkKeys(added, /^Fresh words$/);
+});

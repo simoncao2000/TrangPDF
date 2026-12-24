@@ -48,7 +48,7 @@ import {
   type RunStyle,
 } from "../text-format/text-runs";
 import { useTextStyleDraft } from "../text-format/use-text-style";
-import { usePaperColour, usePlacedCaret, useRevealOnTouch, useSourceFaces } from "./page-editor-hooks";
+import { useLineEdgeKeys, usePaperColour, usePlacedCaret, useRevealOnTouch, useSourceFaces } from "./page-editor-hooks";
 import { PageTextControls } from "./PageTextControls";
 import { focusZoomFactor, TOUCH_POINTER_QUERY } from "./focus-zoom";
 
@@ -146,6 +146,7 @@ function Draft({
   const touch = useMediaQuery(TOUCH_POINTER_QUERY);
   const inflate = focusZoomFactor(defaults.fontSize * scale, touch);
   useTextStyleDraft(editor, pageId, defaults, true);
+  useLineEdgeKeys(editor);
   const facesReady = useSourceFaces(session, pageId, source);
   const marker = useRef<HTMLSpanElement>(null);
   // Until something changes the page's own ink stays in view, whatever face the browser has for it.
