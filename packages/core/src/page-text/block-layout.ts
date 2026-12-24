@@ -1,6 +1,7 @@
 /** An editable block of text, and where its lines go once it is written back. */
 import type { PdfPoint } from "@pdf-editor/shared";
-import { sameRunStyle, type LineWrap, type TextRun } from "./page-text";
+import { sameRunStyle, type LineWrap, type PageTextObject, type TextRun } from "./page-text";
+import { baselineOf } from "./text-lines-merge";
 import {
   cutRuns,
   fitLongWords,
@@ -96,6 +97,8 @@ const WRAP_SLACK_EM = 0.15;
 const DEFAULT_SPACE_EM = 0.28;
 /** An advance differs from its ink by less than this many ems. */
 const ALIGN_SLACK_EM = 0.3;
+/** Baselines this close, in ems, are one row. */
+const SAME_BASELINE_EM = 0.1;
 /** Positions this close (in points) are the same. */
 const SAME_PLACE = 0.05;
 /** A sized box wraps at its width; this much covers the arithmetic. */
@@ -317,13 +320,52 @@ function alignLine(
 }
 
 /**
+ * Whether the block grew down to where other text is, so that its lines can no longer be told apart by their place.
+ * @param block The edited block.
+ * @param changes What it would write.
+ * @param objects The page's text.
+ * @returns True when text that is not the block's sits below its old lines and above its new last one.
+ */
+function grewOntoText(block: EditableBlock, changes: BlockRewrite, objects: () => readonly PageTextObject[]): boolean {
+  const source = block.items.flatMap((item) => item.source);
+  const bottom = Math.min(block.baseline, ...source.map(({ baseline }) => baseline));
+  const lowest = Math.min(...changes.write.map(({ baseline }) => baseline));
+  if (lowest >= bottom - SAME_PLACE) return false;
+  const own = new Set(source.flatMap(({ ids }) => ids));
+  for (const { marker } of block.items) if (marker?.id !== undefined) own.add(marker.id);
+  const left = leftOf(block);
+  return objects().some((object) => {
+    const { x, width } = object.bounds;
+    if (own.has(object.id) || !object.text.trim() || x >= block.right || x + width <= left) return false;
+    const baseline = baselineOf(object);
+    return baseline < bottom - SAME_PLACE && baseline >= lowest - SAME_BASELINE_EM * object.fontSize;
+  });
+}
+
+/**
  * Works out what to write and what to switch off so the page shows the edited block. Lines that come out as they
- * were keep their original objects, unless the box was resized.
+ * were keep their original objects, unless the box was resized or grew onto other text.
  * @param block The edited block.
  * @param metrics The faces' widths.
+ * @param objects Reads the page's text; without it the block is laid out as if it stood alone.
  * @returns The changes, or null when a face cannot write the text.
  */
-export function layoutBlock(block: EditableBlock, metrics: TextMetrics): BlockRewrite | null {
+export function layoutBlock(
+  block: EditableBlock,
+  metrics: TextMetrics,
+  objects?: () => readonly PageTextObject[],
+): BlockRewrite | null {
+  const changes = placeBlock(block, metrics, false);
+  return changes && objects && grewOntoText(block, changes, objects) ? placeBlock(block, metrics, true) : changes;
+}
+
+/**
+ * @param block The edited block.
+ * @param metrics The faces' widths.
+ * @param crowded Whether every wrapped paragraph must be tied, because other text is in reach.
+ * @returns What to write and switch off, or null when a face cannot write the text.
+ */
+function placeBlock(block: EditableBlock, metrics: TextMetrics, crowded: boolean): BlockRewrite | null {
   const write: PlacedLine[] = [];
   const hide: string[] = [];
   const whole = !!block.resizedFrom;
@@ -337,7 +379,11 @@ export function layoutBlock(block: EditableBlock, metrics: TextMetrics): BlockRe
     const baselines = baselinesOf(item, first, lines.length);
     const still = Math.abs((item.source[0]?.baseline ?? first) - first) <= SAME_PLACE;
     // Lines the detector could not put back together by itself are tied, and then all of them carry the tie.
-    const tied = !item.flow && (column.fixed || (!!item.fitWidth && lines.length > 1));
+    // One line that became several has no spacing or edge of its own for the detector to go by.
+    // A paragraph with no line to keep, such as a moved one, is written whole anyway and may now line up with text.
+    const anew = !still || !lines.some(({ same }) => same);
+    const wrapped = lines.length > 1 && (crowded || anew || item.source.length < 2);
+    const tied = !item.flow && (column.fixed || !!item.fitWidth || wrapped);
     const kept = new Set(still && !whole && !tied ? lines.flatMap(({ same }) => same ?? []) : []);
     const marked = item.marker && (whole || !still || !item.source.length || !lines.length);
     const rewritten = marked || (item.marker && item.marker.id === undefined && !kept.has(item.source[0]!));

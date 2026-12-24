@@ -123,8 +123,11 @@ describe.each(PAGES.map((name, index) => [name, index] as const))("blocks of the
       const items = block.items.map((other) => (other === item ? edited : other));
       const { added, hidden } = await rewrite(at, { ...block, items }, `edit${number}`);
       expect(added.length).toBeGreaterThan(0);
-      for (const id of item.source[0]!.ids) expect(hidden).not.toContain(id);
       const objects = objectsOf(at);
+      // A paragraph that grew onto the text below is tied together, so it is written whole.
+      if (!objects.some(({ id, flow }) => flow && added.includes(id))) {
+        for (const id of item.source[0]!.ids) expect(hidden).not.toContain(id);
+      }
       const right = Math.max(
         ...objects.filter(({ id }) => added.includes(id)).map(({ bounds }) => bounds.x + bounds.width),
       );

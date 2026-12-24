@@ -29,6 +29,8 @@ export interface PageTextObject {
   /** Styles of the individual objects that make up this line. */
   readonly runs?: readonly TextRun[];
   readonly walls?: TextWalls;
+  /** The block writer cannot redraw this line (turned, skewed, mirrored, squeezed or right to left). */
+  readonly lineWriterOnly?: true;
   /** Ties the lines one paragraph was wrapped into; the editor wrote it. */
   readonly flow?: string;
   /** The line ends midway through a word. */

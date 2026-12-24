@@ -203,3 +203,93 @@ it("keeps recorded groups while one of them is dragged over another", () => {
   );
   expect(groupsOf(detectTextBlocks(moved, choices))).toEqual(groupsOf(blocks));
 });
+
+/**
+ * A line the editor wrapped.
+ * @param flow The paragraph it belongs to.
+ * @param lines Each line's text, baseline area and width, all from one left edge.
+ * @returns The fragments.
+ */
+function wrapped(flow: string, lines: readonly (readonly [string, number, number, number])[]): PageTextObject[] {
+  return lines.map(([text, x, y, width]) => ({ ...setLine(text, x, y, width), flow }));
+}
+
+/**
+ * @param object A fragment.
+ * @param size Its new font size.
+ * @returns The fragment set in that size.
+ */
+function sized(object: PageTextObject, size: number): PageTextObject {
+  const bounds = { ...object.bounds, height: size };
+  return { ...object, bounds, fontSize: size, runs: object.runs!.map((run) => ({ ...run, fontSize: size })) };
+}
+
+/**
+ * @param groups Each expected block's lines.
+ * @returns The blocks as {@link blocksOf} gives them.
+ */
+function asBlocks(...groups: readonly (readonly PageTextObject[])[]): string[] {
+  return groups.map((lines) => lines.map(({ text }) => text).join("\n")).sort();
+}
+
+const PARAGRAPH = [
+  setLine("The survey crew walked the northern transect twice", 72, 680, 240),
+  setLine("each season and logged every specimen they found in", 72, 668, 240),
+  setLine("the sand before the evening tide came in again.", 72, 656, 225),
+];
+
+it("reads a paragraph the same under a heading that wrapped over it", () => {
+  const heading = wrapped("head", [
+    ["Shifting shores, ten long", 72, 700, 200],
+    ["seasons of tide counts", 72, 674, 190],
+  ]).map((line) => sized(line, 16));
+  expect(blocksOf([...heading, ...PARAGRAPH])).toEqual(asBlocks(heading, PARAGRAPH));
+});
+
+it("reads a list the same under a box narrowed until it covers it", () => {
+  const item = [
+    setLine("• Count the stems beside the gate before noon and", 80, 650, 240),
+    setLine("write the number in the field book", 90, 638, 165),
+  ];
+  const box = wrapped("box", [
+    ["Volunteers kept", 72, 662, 90],
+    ["the work going", 72, 644, 90],
+    ["all winter.", 72, 626, 60],
+  ]);
+  expect(blocksOf([...item, ...box])).toEqual(asBlocks(item, box));
+});
+
+it("does not take a wrapped line beside a bigger one for its superscript", () => {
+  const title = sized(setLine("Tide tables", 72, 690, 90), 18);
+  const box = wrapped("box", [
+    ["for the headland and the bay, read at", 166, 692, 180],
+    ["the harbour board each morning.", 166, 680, 150],
+  ]);
+  expect(blocksOf([title, ...box])).toEqual(asBlocks([title], box));
+});
+
+it("keeps a list whose middle item was wrapped, with the bullet it already had", () => {
+  const first = setLine("• Count the stems beside the gate today", 72, 700, 190);
+  const bullet = setLine("•", 72, 676, 4);
+  const middle = wrapped("item", [
+    ["Note the colour of every leaf that you find along", 84, 676, 236],
+    ["the whole length of the northern ridge and", 84, 664, 232],
+  ]);
+  const last = setLine("then close the gate behind you on the way out", 84, 652, 225);
+  expect(blocksOf([first, bullet, ...middle, last])).toEqual(
+    [first.text, `• ${middle[0]!.text}\n${middle[1]!.text}`, last.text].sort(),
+  );
+});
+
+it("keeps two wrapped boxes that cross as two boxes", () => {
+  const upright = wrapped("a", [
+    ["The morning count was", 72, 700, 130],
+    ["taken at low water by", 72, 688, 128],
+    ["two of the volunteers.", 72, 676, 131],
+  ]);
+  const across = wrapped("b", [
+    ["The evening count was taken", 208, 688, 160],
+    ["at high water by one of them.", 140, 682, 162],
+  ]);
+  expect(blocksOf([...upright, ...across])).toEqual(asBlocks(upright, across));
+});

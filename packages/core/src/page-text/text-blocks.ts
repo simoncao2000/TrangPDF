@@ -85,6 +85,8 @@ interface Line {
   readonly rotated: boolean;
   /** The paragraph the editor wrapped this line from. */
   readonly flow?: string;
+  /** The box this line is already known to belong to: the user's own group, or the paragraph it was wrapped from. */
+  box?: string;
 }
 
 /** A block being built. */
@@ -198,7 +200,36 @@ function sharedWidth(a: Line, b: Line): number {
 }
 
 /**
- * Notes which lines sit side by side, and which carry scripts drawn off their baseline.
+ * Finds the known boxes that lie over other text: a line outside the box has its baseline between the box's first and
+ * last, and they share width. Such a box was grown or dragged there, so it says nothing about how that text reads.
+ * @param lines The lines, highest first.
+ * @returns The lines of each such box, highest first.
+ */
+function boxesOverText(lines: readonly Line[]): Line[][] {
+  const boxes = new Map<string, Line[]>();
+  for (const line of lines) {
+    if (line.box === undefined) continue;
+    const members = boxes.get(line.box);
+    if (members) members.push(line);
+    else boxes.set(line.box, [line]);
+  }
+  return [...boxes.values()].filter((members) => {
+    const bounds = around(members.map((line) => line.bounds));
+    return lines.some((line) => {
+      const slack = PITCH_TOLERANCE_EM * line.em;
+      if (
+        line.box === members[0]!.box ||
+        Math.min(line.right, bounds.x + bounds.width) <= Math.max(line.left, bounds.x)
+      )
+        return false;
+      return line.baseline <= members[0]!.baseline + slack && line.baseline >= members.at(-1)!.baseline - slack;
+    });
+  });
+}
+
+/**
+ * Notes which lines sit side by side, and which carry scripts drawn off their baseline. A line whose box is known is
+ * neither a script nor carries one: it may only sit close because a box grew.
  * @param lines The lines, highest first.
  * @returns The lines that are not themselves scripts.
  */
@@ -212,10 +243,11 @@ function relate(lines: readonly Line[]): Line[] {
       if (drop > MIN_PITCH_EM * em) break;
       const [small, large] = a.em < b.em ? [a, b] : [b, a];
       const touching = small.left < large.right + em && small.right > large.left - em;
-      if (touching && small.em <= SCRIPT_RATIO * large.em) {
+      const free = a.box === undefined && b.box === undefined;
+      if (free && touching && small.em <= SCRIPT_RATIO * large.em) {
         scripts.add(small);
         large.scripted = true;
-      } else if (drop <= PITCH_TOLERANCE_EM * em) {
+      } else if (drop <= PITCH_TOLERANCE_EM * em && a.flow === b.flow) {
         a.mates.push(b);
         b.mates.push(a);
       }
@@ -321,6 +353,8 @@ function pitchScore(lines: readonly Line[], b: Line, pagePitch: number | undefin
  */
 function mayJoin(a: Line, b: Line): boolean {
   if (a.rotated || b.rotated || a.scripted || b.scripted) return false;
+  // Text the editor wrapped is a whole paragraph: what was never tied to it stays outside.
+  if (!a.flow !== !b.flow) return false;
   if (b.markerId !== undefined || b.labelled) return false;
   if (Math.max(a.em, b.em) / Math.min(a.em, b.em) > SIZE_RATIO) return false;
   return Math.max(...a.fragments.map(({ walls }) => walls?.below ?? -Infinity)) <= b.baseline;
@@ -382,7 +416,8 @@ function usualPitch(lines: readonly Line[]): number | undefined {
   const counts = new Map<number, number>();
   for (const [index, b] of lines.entries()) {
     const a = nearestAbove(lines, index);
-    if (!a || Math.abs(a.left - b.left) > EDGE_TOLERANCE_EM * b.em || a.em !== b.em) continue;
+    // A wrapped box repeats its own spacing, which says nothing about the page's.
+    if (!a || a.flow || b.flow || Math.abs(a.left - b.left) > EDGE_TOLERANCE_EM * b.em || a.em !== b.em) continue;
     const pitch = Math.round((20 * (a.baseline - b.baseline)) / b.em) / 20;
     if (pitch >= USUAL_PITCH_EM[0] && pitch <= MAX_PITCH_EM) counts.set(pitch, (counts.get(pitch) ?? 0) + 1);
   }
@@ -424,7 +459,9 @@ function columnEdge(lines: readonly Line[], index: number): { readonly right: nu
       // Only the very next line may start elsewhere, for an indent: a text further off says nothing about this one.
       const next = Math.abs(other.baseline - line.baseline) <= USUAL_PITCH_EM[1] * line.em;
       const starts = Math.abs(other.left - line.left) <= (next ? INDENT_EM[1] : EDGE_TOLERANCE_EM) * line.em;
-      if (starts && Math.abs(other.em - line.em) < 0.15 * line.em) near.push(other);
+      // Nor does a box the editor wrote: how far it reaches is the user's doing.
+      const written = other.flow !== undefined && other.flow !== line.flow;
+      if (starts && !written && Math.abs(other.em - line.em) < 0.15 * line.em) near.push(other);
     }
   }
   const widest = near.reduce((a, b) => (b.right > a.right ? b : a));
@@ -491,7 +528,15 @@ export function detectTextBlocks(objects: readonly PageTextObject[], choices?: B
   const lines = [...parts.values()]
     .flatMap((members) => mergeFragments(members).map(toLine))
     .sort((a, b) => b.baseline - a.baseline);
-  const body = relate(lines);
+  for (const line of lines) {
+    const ids = line.fragments.map(({ id }) => id);
+    const group = ids.map((id) => groups.get(id)).find((value) => value !== undefined);
+    const alone = ids.find((id) => choices?.apart.has(id));
+    line.box = group !== undefined ? `group:${group}` : alone !== undefined ? `apart:${alone}` : line.flow;
+  }
+  const over = boxesOverText(lines);
+  const settled = new Set(over.flat());
+  const body = relate(lines.filter((line) => !settled.has(line)));
   const pagePitch = usualPitch(body);
   const joined = new Map<number, Open>();
   const openOf = new Map<Line, Open>();
@@ -499,8 +544,8 @@ export function detectTextBlocks(objects: readonly PageTextObject[], choices?: B
   const flows = new Map<string, Open>();
   for (const [index, line] of body.entries()) {
     const edge = columnEdge(body, index);
-    const over = nearestAbove(body, index);
-    const gapAbove = over ? over.baseline - line.baseline : Infinity;
+    const nearest = nearestAbove(body, index);
+    const gapAbove = nearest ? nearest.baseline - line.baseline : Infinity;
     /** @returns A new block that starts with this line. */
     const start = () => {
       const open: Open = { lines: [line], ...edge, gapAbove, entry: false };
@@ -508,7 +553,7 @@ export function detectTextBlocks(objects: readonly PageTextObject[], choices?: B
       return open;
     };
     const group = line.fragments.map(({ id }) => groups.get(id)).find((value) => value !== undefined);
-    const above = group === undefined ? over : undefined;
+    const above = group === undefined ? nearest : undefined;
     const candidate = above && openOf.get(above);
     const apart = [line, above].some((side) => side?.fragments.some(({ id }) => choices?.apart.has(id)));
     const near = candidate?.lines.at(-1) === above && !apart ? candidate : undefined;
@@ -533,11 +578,16 @@ export function detectTextBlocks(objects: readonly PageTextObject[], choices?: B
     if (group === undefined) openOf.set(line, open);
     else joined.set(group, open);
   }
-  const kept = new Set(body);
-  const scripts = lines
-    .filter((line) => !kept.has(line))
-    .map((line): Open => ({ lines: [line], right: line.right, shared: false, gapAbove: Infinity, entry: false }));
-  return [...all, ...scripts]
+  const read = new Set(body);
+  const scripts = lines.filter((line) => !read.has(line) && !settled.has(line)).map((line) => [line]);
+  const unread = [...over, ...scripts].map((members): Open => ({
+    lines: members,
+    right: Math.max(...members.map(({ right }) => right)),
+    shared: false,
+    gapAbove: Infinity,
+    entry: false,
+  }));
+  return [...all, ...unread]
     .map(toBlock)
     .sort((a, b) => b.bounds.y + b.bounds.height - a.bounds.y - a.bounds.height || a.bounds.x - b.bounds.x);
 }

@@ -2,7 +2,7 @@ import { beforeAll, expect, it } from "bun:test";
 import { editableBlock } from "../page-text/block-items";
 import { moveBlock, resizeBlock, type EditableBlock } from "../page-text/block-layout";
 import type { PageTextObject, TextRun } from "../page-text/page-text";
-import { detectTextBlocks, isRotated, type TextBlock } from "../page-text/text-blocks";
+import { detectTextBlocks, isRotated, type BlockChoices, type TextBlock } from "../page-text/text-blocks";
 import { corpusFile, pdfiumWasm } from "../testing/fixtures";
 import type { BitmapPixels } from "./pdfium-heap";
 import { PdfiumEngine } from "./pdfium-engine";
@@ -96,8 +96,10 @@ const FILES = [
   TAGGED,
 ];
 
-const MODES = ["move", "append", "delete", "append and move", "single-line"] as const;
+const MODES = ["move", "append", "grow", "delete", "append and move", "single-line"] as const;
 type Mode = (typeof MODES)[number];
+/** Enough words to wrap and to reach the text below. */
+const GROWTH = " and then some more plain words that carry on for quite a while so that it has to wrap";
 type Address = { docId: string; pageIndex: number };
 const DELTA = { x: 10, y: 0 };
 const PAGE_SIZE = { width: 306, height: 396 };
@@ -131,6 +133,53 @@ function columnOf(at: Address, ids: readonly string[]): number[] {
   return [block.right, block.fixedWidth ? 1 : 0];
 }
 
+/** @param line A line. @returns What it says and where it starts, which a reopened file keeps. */
+function inkOf({ text, bounds }: PageTextObject): string {
+  return `${text.replace(/[\s\u200b]+/g, "")}@${Math.round(bounds.x)},${Math.round(bounds.y)}`;
+}
+
+/** @param objects A page's text. @param choices The user's grouping. @returns Each block as its lines' ink. */
+function blocksOf(objects: readonly PageTextObject[], choices?: BlockChoices): string[][] {
+  const ink = new Map(objects.map((object) => [object.id, inkOf(object)]));
+  return detectTextBlocks(objects, choices).map(({ lineIds }) => lineIds.map((id) => ink.get(id)!).sort());
+}
+
+/**
+ * @param box The edited box and the other text as read before.
+ * @param at The edited page.
+ * @param saved Whether to reopen too. A move writes nothing, so a moved box has only the session to go by.
+ * @returns Nothing.
+ */
+function checkGroups(box: { before: PageTextObject[]; own: readonly string[] }, at: Address, saved = true): void {
+  const old = new Set(box.before.map(({ id }) => id));
+  const after = read(at);
+  const mine = after.filter(({ id }) => box.own.includes(id) || !old.has(id));
+  const written = new Set(mine.map(inkOf));
+  const rest = detectTextBlocks(box.before).filter(({ lineIds }) => !lineIds.some((id) => box.own.includes(id)));
+  const wanted = blocksOf(box.before.filter(({ id }) => rest.some(({ lineIds }) => lineIds.includes(id))));
+  /** @param blocks Blocks as ink. @returns Nothing. */
+  const same = (blocks: string[][]) => {
+    const holding = blocks.filter((block) => block.some((ink) => written.has(ink)));
+    expect(holding).toEqual([[...written].sort()]);
+    expect(blocks.filter((block) => !holding.includes(block)).sort()).toEqual(wanted.sort());
+  };
+  const multiple = rest.filter(({ lines, lineIds }) => lines.length > 1 || (lineIds.length > 1 && lines[0]!.marker));
+  const alone = rest.filter((block) => !multiple.includes(block));
+  same(
+    blocksOf(after, {
+      apart: new Set(alone.flatMap(({ lineIds }) => lineIds)),
+      joined: [...multiple.map(({ lineIds }) => lineIds), mine.map(({ id }) => id)],
+    }),
+  );
+  if (!saved) return;
+  const docId = value(engine.open(value(engine.assemble([{ ...at, rotation: 0 }])))).docId;
+  try {
+    same(blocksOf(read({ docId, pageIndex: 0 })));
+  } finally {
+    engine.close(docId);
+  }
+}
+
 /** @param at The page. @param group One of its blocks. @param mode The resize. @returns Completion. */
 async function checkResize(at: Address, group: TextBlock, mode: Resize): Promise<void> {
   const before = read(at);
@@ -154,6 +203,7 @@ async function checkResize(at: Address, group: TextBlock, mode: Resize): Promise
     return;
   }
   expect(added.length).toBeGreaterThan(0);
+  checkGroups({ before, own: group.lineIds }, at);
   value(engine.showPageText(at, hidden, added));
   expect(read(at)).toEqual(closeNumbers(before));
   value(engine.showPageText(at, added, hidden));
@@ -204,7 +254,8 @@ function change(runs: readonly TextRun[], mode: Mode): readonly TextRun[] {
     });
   }
   const last = runs.at(-1)!;
-  return [...runs.slice(0, -1), { ...last, text: last.text.trimEnd() + " more words" }];
+  const added = mode === "grow" ? GROWTH : " more words";
+  return [...runs.slice(0, -1), { ...last, text: last.text.trimEnd() + added }];
 }
 
 /** @param block The source block. @param mode The edit to make. @returns The changed block. */
@@ -300,6 +351,7 @@ async function check(at: Address, group: TextBlock, mode: Mode): Promise<void> {
     expect(after).toEqual(closeNumbers(before.map((line) => (touched.includes(line.id) ? shifted(line) : line))));
     for (const [index, { id }] of own.entries()) sameInk(crops[index]!, value(engine.renderTextObject(at, id, 2)));
   }
+  checkGroups({ before, own: group.lineIds }, at, !mode.includes("move"));
   toggle(false);
   expect(read(at)).toEqual(closeNumbers(before));
   toggle(true);

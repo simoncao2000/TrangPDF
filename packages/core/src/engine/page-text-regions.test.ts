@@ -1,7 +1,8 @@
 import { beforeAll, describe, expect, it } from "bun:test";
 import { editableBlock } from "../page-text/block-items";
+import type { EditableBlock } from "../page-text/block-layout";
 import { detectTextBlocks } from "../page-text/text-blocks";
-import { pdfiumWasm } from "../testing/fixtures";
+import { corpusFile, pdfiumWasm } from "../testing/fixtures";
 import { PdfiumEngine } from "./pdfium-engine";
 
 const cases = ["character", "word", "line", "shuffled", "missing spaces"] as const;
@@ -604,4 +605,119 @@ describe("text written after a blank in the same string", () => {
       .find((run) => run.text.includes("Simon"))!;
     expect((name.textStart ?? name.baseline)!.x).toBeCloseTo(left + 10, 2);
   });
+});
+
+/**
+ * @param x The line's start.
+ * @param y Its baseline.
+ * @param text An ASCII line.
+ * @returns The content stream that draws it in Courier 12.
+ */
+const tj = (x: number, y: number, text: string) => `BT /F1 12 Tf 1 0 0 1 ${x} ${y} Tm (${text}) Tj ET\n`;
+
+/**
+ * @param stream A page's content.
+ * @returns The opened 320 by 240 page.
+ */
+function openPage(stream: string) {
+  return { docId: value(engine.open(textPage(stream, 240))).docId, pageIndex: 0 };
+}
+
+/**
+ * @param at A page.
+ * @returns The same page of a saved copy.
+ */
+function reopened(at: { docId: string; pageIndex: number }) {
+  const saved = value(engine.assemble([{ ...at, rotation: 0 }]));
+  return { docId: value(engine.open(saved)).docId, pageIndex: 0 };
+}
+
+/**
+ * @param at The page.
+ * @returns The saved file's lines in content order.
+ */
+function savedLines(at: { docId: string; pageIndex: number }): string[] {
+  return value(engine.getTextObjects(reopened(at))).map(({ text }) => text.trim());
+}
+
+/**
+ * @param at The page.
+ * @param text The start of one of the box's lines.
+ * @returns The box holding it, as the editor opens it.
+ */
+function boxOf(at: { docId: string; pageIndex: number }, text: string): EditableBlock {
+  const objects = value(engine.getTextObjects(at));
+  const { id } = objects.find((object) => object.text.startsWith(text))!;
+  const detected = detectTextBlocks(objects).find(({ lineIds }) => lineIds.includes(id))!;
+  return editableBlock(detected, objects, { x: 0, y: 0, width: 320, height: 240 });
+}
+
+/**
+ * Types into a box, writes it, and undoes and redoes the write once.
+ * @param at The page.
+ * @param change The start of one of the box's lines, a word in it, and its replacement.
+ * @param idBase The prefix of the new ids.
+ * @returns Nothing.
+ */
+async function retype(at: { docId: string; pageIndex: number }, change: readonly string[], idBase: string) {
+  const [start = "", from = "", to = ""] = change;
+  const block = boxOf(at, start);
+  const items = block.items.map((item) => ({
+    ...item,
+    runs: item.runs.map((run) => ({ ...run, text: run.text.replace(from, to) })),
+  }));
+  const { added, hidden } = value(await engine.rewritePageBlock(at, { ...block, items }, idBase));
+  value(engine.showPageText(at, hidden, added));
+  value(engine.showPageText(at, added, hidden));
+}
+
+it("keeps the reading order through a first wrap of a lone line and a second edit", async () => {
+  const at = openPage(`${tj(40, 200, "Heading")}${tj(150, 200, "Riverside")}${tj(40, 100, "Last row")}`);
+  await retype(at, ["Heading", "Heading", "Heading in plain letters"], "first");
+  expect(savedLines(at).join(" ")).toBe("Heading in plain letters Riverside Last row");
+  await retype(at, ["Heading", "Heading", "A Heading"], "second");
+  expect(savedLines(at).join(" ")).toBe("A Heading in plain letters Riverside Last row");
+});
+
+it("keeps the reading order when a paragraph grows", async () => {
+  const lines = ["The first line of this paragraph is", "long enough to make it wrap and then", "it stops."];
+  const at = openPage(`${lines.map((line, row) => tj(40, 200 - row * 15, line)).join("")}${tj(40, 60, "Footer")}`);
+  await retype(at, ["The first", "stops.", "stops only after quite a few more words are typed at its end."], "grown");
+  const saved = savedLines(at).join(" ");
+  expect(saved.startsWith("The first line")).toBe(true);
+  expect(saved.endsWith("at its end. Footer")).toBe(true);
+});
+
+it("keeps a paragraph that grew over the next one apart from it after a save", async () => {
+  const upper = ["The first line of this paragraph is", "long enough to make it wrap and then", "it stops."];
+  const lower = ["A second paragraph starts down here", "and it also runs on for two lines."];
+  const at = openPage(
+    [
+      ...upper.map((line, row) => tj(40, 200 - row * 15, line)),
+      ...lower.map((line, row) => tj(40, 140 - row * 15, line)),
+    ].join(""),
+  );
+  await retype(
+    at,
+    ["The first", "stops.", "stops only after quite a few more words are typed at its end, far past it."],
+    "over",
+  );
+  const after = reopened(at);
+  const boxes = detectTextBlocks(value(engine.getTextObjects(after))).map(({ lines }) => lines.length);
+  expect(boxes).toHaveLength(2);
+  expect(boxOf(after, "A second").items).toHaveLength(1);
+  expect(boxOf(after, "A second").items[0]!.source).toHaveLength(2);
+});
+
+it("sends a horizontally scaled line to the line writer", () => {
+  const at = openPage("BT /F1 12 Tf 60 Tz 1 0 0 1 40 100 Tm (Condensed line) Tj ET\n");
+  expect(value(engine.getTextObjects(at))[0]!.lineWriterOnly).toBe(true);
+  expect(value(engine.getTextObjects(openPage(tj(40, 100, "Plain line"))))[0]!.lineWriterOnly).toBeUndefined();
+});
+
+it("sends a right-to-left line to the line writer", () => {
+  const at = { docId: value(engine.open(corpusFile("text-rtl-arabic.pdf"))).docId, pageIndex: 0 };
+  const lines = value(engine.getTextObjects(at)).filter(({ text }) => /\p{Script=Arabic}/u.test(text));
+  expect(lines.length).toBeGreaterThan(0);
+  expect(lines.every(({ lineWriterOnly }) => lineWriterOnly)).toBe(true);
 });

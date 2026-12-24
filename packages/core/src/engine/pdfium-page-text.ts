@@ -55,6 +55,9 @@ const BLANK = /[\s\u200b\u2060\ufeff]/u;
 const ONLY_BLANKS = /^[\s\u200b\u2060\ufeff]+$/u;
 const UNDERLINE = -2;
 const RUN_WITH_TRAILING_SPACE = -3;
+/** A line stretched or squeezed by more than this share of its height keeps its own writer. */
+const SCALE_TOLERANCE = 0.02;
+const RIGHT_TO_LEFT = /[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u;
 const RUN_FAMILIES = { Helvetica: "sans", Times: "serif", Courier: "mono" } as const;
 /** How far (in points, both ways) switched-off objects are moved: well off any page. */
 const PARKING_OFFSET = -100_000;
@@ -1468,7 +1471,8 @@ export class PageTextObjects {
     const lines: { id: string; texts: number[]; all: number[] }[] = [];
     let inserted = false;
     try {
-      const changes = layoutBlock(block, this.blockMetrics(page, options.faces, fonts));
+      const metrics = this.blockMetrics(page, options.faces, fonts);
+      const changes = layoutBlock(block, metrics, () => this.list(page));
       if (!changes || !changes.hide.every((id) => this.onPage(page, id))) return null;
       for (const [index, line] of changes.write.entries()) {
         const staged = { id: `${options.idBase}:${index}`, texts: [], all: [] };
@@ -1478,8 +1482,9 @@ export class PageTextObjects {
           return null;
       }
       this.show(page, [], changes.hide);
-      for (const { id, texts, all } of lines) {
-        for (const handle of all) this.pdfium.FPDFPage_InsertObject(page.page, handle);
+      const placed = lines.map(({ all }, index) => ({ all, baseline: changes.write[index]!.baseline }));
+      this.insertInPlace(page, block, placed, changes.hide);
+      for (const { id, texts } of lines) {
         page.ids.register(id, texts);
         for (const handle of texts) page.ids.fontId(this.pdfium.FPDFTextObj_GetFont(handle), handle);
       }
@@ -1488,6 +1493,39 @@ export class PageTextObjects {
     } finally {
       if (!inserted) for (const { all } of lines) for (const handle of all) this.pdfium.FPDFPageObj_Destroy(handle);
       for (const font of fonts.values()) this.pdfium.FPDFFont_Close(font);
+    }
+  }
+
+  /**
+   * Puts staged lines where the text they replace was, after any line above them that stays, so that the page still
+   * reads in order.
+   * @param page The destination page.
+   * @param block The edited block.
+   * @param lines Each new line's objects and baseline, top to bottom.
+   * @param hide The ids of the lines being replaced.
+   * @returns Nothing.
+   */
+  private insertInPlace(
+    page: PageContext,
+    block: EditableBlock,
+    lines: readonly { readonly all: readonly number[]; readonly baseline: number }[],
+    hide: readonly string[],
+  ): void {
+    /** @returns A reader of the places lines are drawn at now. */
+    const reader = () => {
+      const positions = this.positionsOn(page);
+      return (ids: readonly string[]) =>
+        ids.flatMap((id) => this.drawnBy(page, id, positions).map((handle) => positions.get(handle)!));
+    };
+    const source = block.items.flatMap(({ source }) => source);
+    const hidden = new Set(hide);
+    let index = Math.min(...reader()(hide));
+    // Text that was only added follows the block it was added to.
+    if (!Number.isFinite(index)) index = Math.max(-1, ...reader()(source.flatMap(({ ids }) => ids))) + 1;
+    for (const { all, baseline } of lines) {
+      const above = source.filter((line) => line.baseline > baseline + 1 && !line.ids.some((id) => hidden.has(id)));
+      index = Math.max(index, ...reader()(above.flatMap(({ ids }) => ids)).map((slot) => slot + 1));
+      for (const handle of all) this.pdfium.FPDFPage_InsertObjectAtIndex(page.page, handle, index++);
     }
   }
 
@@ -1868,6 +1906,7 @@ export class PageTextObjects {
     const objects = members.map(({ handle, imported }) =>
       this.objects.describe(handle, id, bounds, imported?.text ?? this.objects.readText(textPage, handle)),
     );
+    const matrices = members.map(({ handle }) => this.measure.matrixOf(handle));
     const runs = members.map((member, index) => {
       const object = objects[index]!;
       const { mark, imported } = member;
@@ -1879,13 +1918,20 @@ export class PageTextObjects {
       } else if (!mark && imported && needsTextSpace(imported, members[index + 1]?.imported)) {
         text += " ";
       }
-      return this.describeRun(member, object, text, context);
+      return this.describeRun({ ...member, matrix: matrices[index]! }, object, text, context);
     });
+    // The block writer places words left to right at one scale, so it cannot redraw these.
+    const lineWriterOnly =
+      runs.some(({ text }) => RIGHT_TO_LEFT.test(text)) ||
+      matrices.some(([a = 1, b = 0, , d = 1]) => {
+        return a <= 0 || d <= 0 || Math.abs(b) > 0.001 * a || Math.abs(a - d) > SCALE_TOLERANCE * d;
+      });
     const { flow, continuesWord, wrap } = members[0]!.mark ?? {};
     return {
       ...objects[0]!,
       text: runs.map((run) => run.text).join(""),
       runs,
+      ...(lineWriterOnly && { lineWriterOnly }),
       ...(flow && { flow }),
       ...(continuesWord && { continuesWord }),
       ...(wrap && { wrap }),
@@ -1894,14 +1940,14 @@ export class PageTextObjects {
 
   /**
    * Resolves a member's text style to a document font reference.
-   * @param member The page object and index.
+   * @param member The page object, its index and its matrix.
    * @param object Its extracted size and colour.
    * @param text The member's logical text.
    * @param context The document font ids and current style cache.
    * @returns A styled run containing no PDFium handles.
    */
   private describeRun(
-    member: RegionMember,
+    member: RegionMember & { readonly matrix: readonly number[] },
     object: PageTextObject,
     text: string,
     context: PageContext & { fonts: Map<number, FontStyle> },
@@ -1913,7 +1959,7 @@ export class PageTextObjects {
     fonts.set(handle, style);
     const { family, bold, italic } = style;
     const documentFontId = ids.fontId(handle, member.handle);
-    const matrix = this.measure.matrixOf(member.handle);
+    const { matrix } = member;
     return {
       text,
       font: {
