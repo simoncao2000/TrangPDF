@@ -181,6 +181,10 @@ function Draft({
           font,
           originalWidth: run.originalWidth,
           advance: next && run.baseline && Math.hypot(next.x - run.baseline.x, next.y - run.baseline.y),
+          lead:
+            run.textStart &&
+            run.baseline &&
+            Math.hypot(run.textStart.x - run.baseline.x, run.textStart.y - run.baseline.y),
           loadedFace: loadedFamilies.has(face) ? face : undefined,
         };
       }),

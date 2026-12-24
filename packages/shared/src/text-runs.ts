@@ -22,6 +22,8 @@ export interface TextRun {
   readonly originalWidth?: number;
   /** Original run baseline origin, in PDF points. */
   readonly baseline?: PdfPoint;
+  /** Where the first letter starts, in PDF points, when blanks come before it. */
+  readonly textStart?: PdfPoint;
   readonly fontFamily?: TextRunFamily;
   readonly font?: TextRunFont;
   readonly fontSize: number;

@@ -1,4 +1,7 @@
-import { beforeAll, expect, it } from "bun:test";
+import { beforeAll, describe, expect, it } from "bun:test";
+import { editableBlock } from "../page-text/block-items";
+import { moveBlock } from "../page-text/block-layout";
+import { detectTextBlocks } from "../page-text/text-blocks";
 import { pdfiumWasm } from "../testing/fixtures";
 import { PdfiumEngine } from "./pdfium-engine";
 
@@ -319,4 +322,60 @@ it("reads rotated fragments and keeps the retained word’s font, color and base
   expect(retained?.baseline?.y).toBeCloseTo(second!.baseline!.y, 3);
   engine.close(reopened);
   engine.close(docId);
+});
+
+describe("text written after a blank in the same string", () => {
+  /** What Courier advances for one character at 12 points. */
+  const LETTER = 7.2;
+
+  /**
+   * @param stream The page's text.
+   * @returns The page and a reader of its text.
+   */
+  function read(stream: string) {
+    const opened = engine.open(textPage(stream, 200));
+    if (!opened.ok) throw new Error(opened.error);
+    const at = { docId: opened.value.docId, pageIndex: 0 };
+    /** @returns The page's text now. */
+    const objects = () => {
+      const listed = engine.getTextObjects(at);
+      if (!listed.ok) throw new Error(listed.error);
+      return listed.value;
+    };
+    return { at, objects };
+  }
+
+  it.each([
+    [" Simon", 1],
+    // PDFium reads several blanks as one, but still places the letters after all of them.
+    ["  Simon", 2],
+  ])("tells where the letters of '%s' start", (text, blanks) => {
+    const { objects } = read(`BT /F1 12 Tf 50 100 Td (${text}) Tj ET\n`);
+    const run = objects()[0]!.runs![0]!;
+    expect(run.baseline!.x).toBeCloseTo(50, 3);
+    expect(run.textStart!.x).toBeCloseTo(50 + blanks * LETTER, 3);
+  });
+
+  it.each([
+    ["starts with a letter", "(Simon) Tj"],
+    ["is pulled back over its blank", "-10 Tw ( Simon) Tj"],
+  ])("says nothing about text that %s", (_name, text) => {
+    const { objects } = read(`BT /F1 12 Tf 50 100 Td ${text} ET\n`);
+    expect(objects()[0]!.runs![0]!.textStart).toBeUndefined();
+  });
+
+  it.each([
+    ["a paragraph", "( Simon Cao) Tj", 50 + LETTER],
+    ["a bulleted line", "(\\267) Tj ( Simon Cao) Tj", 50 + 2 * LETTER],
+  ])("keeps the letters of %s in place when it is moved", async (_name, text, left) => {
+    const { at, objects } = read(`BT /F1 12 Tf 50 100 Td ${text} ET\n`);
+    const block = editableBlock(detectTextBlocks(objects())[0]!, objects());
+    expect(block.items[0]!.firstLeft).toBeCloseTo(left, 2);
+    const moved = await engine.rewritePageBlock(at, moveBlock(block, { x: 10, y: 0 }), "moved");
+    expect(moved.ok).toBe(true);
+    const name = objects()
+      .flatMap(({ runs }) => runs!)
+      .find((run) => run.text.includes("Simon"))!;
+    expect((name.textStart ?? name.baseline)!.x).toBeCloseTo(left + 10, 2);
+  });
 });

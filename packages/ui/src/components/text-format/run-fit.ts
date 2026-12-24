@@ -16,6 +16,8 @@ interface SourceMetrics {
   readonly spacing?: { readonly face: string; readonly pixels: number };
   /** Whether the line starts with a blank run, so its frame starts at that run's origin and not at the first ink. */
   readonly blankStart?: boolean;
+  /** How wide the page draws each blank before the line's first letter, when both are in one run. */
+  readonly blank?: number;
 }
 
 /** The ink of a text measured from its origin, as canvas text metrics give it. */
@@ -94,6 +96,14 @@ function countSpaces(text: string): number {
 }
 
 /**
+ * @param text The run's text.
+ * @returns The blanks it starts with.
+ */
+function blanksBefore(text: string): string {
+  return /^[ \u00a0]+/u.exec(text)?.[0] ?? "";
+}
+
+/**
  * Excludes spaces outside the line's ink edges from the fitted width.
  * @param text The run's text.
  * @param first Whether the run starts the line.
@@ -121,25 +131,35 @@ export function measureSource(
     originalWidth?: number;
     /** The distance from this run's start to the next one's, with any gap the page leaves between them. */
     advance?: number;
+    /** The distance from this run's start to its first letter, when blanks come before it. */
+    lead?: number;
     loadedFace?: string;
   }[],
   targetScale = 1,
 ) {
-  return runs.map(({ text, font, originalWidth, advance, loadedFace }, index): SourceMetrics => {
+  return runs.map(({ text: whole, font, originalWidth, advance, lead = 0, loadedFace }, index): SourceMetrics => {
     ctx.font = font;
-    const metrics = measureInk(ctx, text);
     const first = index === 0;
     const last = index === runs.length - 1;
-    const measured = advance === undefined ? inkWidth(metrics, first, last) : metrics.width;
-    const original = advance ?? originalWidth;
+    // PDFium's box starts at the blanks, so the letters are fitted to what is left of it.
+    const blanks = first && lead > 0 ? blanksBefore(whole) : "";
+    const text = whole.slice(blanks.length);
+    const metrics = measureInk(ctx, text);
+    const measured = advance === undefined ? inkWidth(metrics, first && !blanks, last) : metrics.width;
+    const box = advance ?? originalWidth;
+    const original = box === undefined || !blanks ? box : box - lead;
     const width = original === undefined ? measured : original * targetScale;
     const blankStart = first && advance !== undefined && !text.trim();
     const spaces = fittedSpaces(text, first && !blankStart, last);
+    const start = {
+      ...(blankStart && { blankStart }),
+      ...(blanks && { blank: (lead * targetScale) / blanks.length }),
+    };
     if (loadedFace && countSpaces(text) > 0) {
       const pixels = spaces > 0 ? (width - measured) / spaces : 0;
-      return { ratio: 1, spacing: { face: loadedFace, pixels }, ...(blankStart && { blankStart }) };
+      return { ratio: 1, spacing: { face: loadedFace, pixels }, ...start };
     }
-    return { ratio: runFitRatio(width, measured), ...(blankStart && { blankStart }) };
+    return { ratio: runFitRatio(width, measured), ...start };
   });
 }
 
@@ -178,15 +198,19 @@ export function fitEditorRuns(
       .map((candidate) => Number.parseInt(candidate.style.getPropertyValue(FIT_RUN), 10))
       .find((candidate) => Number.isInteger(candidate) && candidate >= 0);
     const nearest = previousId ?? nextId ?? 0;
-    return { element, id, nearest, measured, metrics, first, last, text, family };
+    const blankWidth = ctx.measureText(blanksBefore(text)).width;
+    return { element, id, nearest, measured, metrics, blankWidth, first, last, text, family };
   });
-  for (const { element, id, nearest, measured, metrics, first, last, text, family } of pieces) {
+  for (const { element, id, nearest, measured, metrics, blankWidth, first, last, text, family } of pieces) {
     const fit = source[id] ?? source[nearest];
     const ratio = fit?.ratio ?? runFitRatio(width, measured);
     const spacing = fit?.spacing?.face === family ? (fit?.spacing?.pixels ?? 0) : 0;
     const fromInk = first && !source[0]?.blankStart;
-    const leading = fromInk ? countSpaces(text.match(/^[ \u00a0]+/u)?.[0] ?? "") : 0;
-    const left = fromInk ? metrics.actualBoundingBoxLeft * ratio - leading * spacing : 0;
+    const leading = fromInk ? blanksBefore(text).length : 0;
+    // shortcut: the caret before a wide blank shows inside the gap; give the blank its own node if that matters.
+    const blank = id === 0 ? source[0]?.blank : undefined;
+    const edge = blank === undefined ? metrics.actualBoundingBoxLeft * ratio : leading * blank - blankWidth * ratio;
+    const left = fromInk ? edge - leading * spacing : 0;
     const extent = (last ? metrics.actualBoundingBoxRight : metrics.width) * ratio;
     const outsideSpaces = countSpaces(text) - fittedSpaces(text, fromInk, last) - leading;
     // A transform changes painting and selection rectangles, but the next run needs the fitted advance too.
