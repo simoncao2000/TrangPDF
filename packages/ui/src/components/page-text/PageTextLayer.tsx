@@ -44,7 +44,7 @@ import { PhoneBlockControls } from "./PhoneBlockControls";
 import { showPhoneParagraphStrip } from "../text-format/phone-format-dock";
 import { ParagraphFrame } from "./ParagraphFrame";
 import { SelectedText } from "./SelectedText";
-import { growsOver, textUnits, wholeUnits, type TextUnit } from "./text-units";
+import { textUnits, wholeUnits, type TextUnit } from "./text-units";
 import { useBlockSelection } from "./use-block-selection";
 import { readingOrder, selectionLineIds, spanIds, unionBounds } from "./line-range";
 import { useLineRangeGesture } from "./use-line-range-gesture";
@@ -166,7 +166,7 @@ export function PageTextLayer({ page, zoom, width, height, onEmptyDoubleTap }: P
    * Opens a unit's editor; asking again for the one already open changes nothing, so it never remounts.
    * @param unit The paragraph or line.
    * @param point Where the caret goes, in client coordinates.
-   * @param text The page's text the unit was found in.
+   * @param text The page text used to resolve the block.
    * @returns Nothing.
    */
   const openUnit = (unit: TextUnit, point?: ScreenPoint, text = objects) => {
@@ -370,14 +370,15 @@ export function PageTextLayer({ page, zoom, width, height, onEmptyDoubleTap }: P
     const open = editing;
     setEditing((current) => (current === open ? null : current));
     if (!draft || !open?.unit.block) return;
-    const { members, block } = open.unit;
+    const { members } = open.unit;
     const delta = screenDeltaToPdf(draft.offset, frame);
     if (draft.block) {
       const ids = members.map(({ id }) => id);
-      commitBlockDraft(session, page.id, ids, { block: draft.block, delta });
-      if (!delta.x && !delta.y && growsOver(block, draft.growth, open.objects)) {
-        useToast.getState().show("The longer text now covers what is below it");
-      }
+      commitBlockDraft(session, page.id, ids, {
+        block: draft.block,
+        delta,
+        onCovered: () => useToast.getState().show("The longer text now covers what is below it"),
+      });
     } else if (delta.x || delta.y) move(members, delta.x, delta.y);
     pendingCommit.current = session.settled();
   };

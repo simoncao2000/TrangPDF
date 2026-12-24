@@ -55,6 +55,8 @@ export interface EditableBlock {
   readonly baseline: number;
   /** Set once the block was dragged: every line is then written anew. */
   readonly moved?: boolean;
+  /** An independently edited line, without paragraph reflow. */
+  readonly singleLine?: true;
 }
 
 /** One object to write: a run and where its baseline starts. */
@@ -330,6 +332,7 @@ function baselinesOf(item: BlockItem, first: number, count: number): number[] {
  */
 export function moveBlock(block: EditableBlock, delta: PdfPoint): EditableBlock {
   return {
+    ...block,
     right: block.right + delta.x,
     baseline: block.baseline + delta.y,
     moved: true,

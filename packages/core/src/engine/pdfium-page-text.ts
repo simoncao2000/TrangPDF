@@ -9,6 +9,8 @@
  * per word (`pdfium-text-words.ts`); an id then stands for all of its words.
  */
 import { layoutBlock, type EditableBlock, type PlacedLine } from "../page-text/block-layout";
+import { planPushDown, type PagePush, type PushItem } from "../page-text/push-down";
+import type { PageAnnotations } from "./pdfium-annotations";
 import type { TextMetrics } from "../page-text/wrap-text";
 import { BlockFaces, faceKey } from "./block-faces";
 import type { WrappedPdfiumModule } from "@embedpdf/pdfium";
@@ -29,7 +31,7 @@ import {
   type TextRunPlacement,
 } from "../page-text/page-text";
 import { canSubsetFont, fontTable, missingFontCharacter } from "../page-text/sfnt";
-import { FLOAT_BYTES, PdfiumHeap } from "./pdfium-heap";
+import { FLOAT_BYTES, INT_BYTES, PdfiumHeap, RECT_BYTES } from "./pdfium-heap";
 import { LineMarks, type LineMark } from "./pdfium-line-marks";
 import { FontOutlines, TYPED_CHARACTERS } from "./pdfium-font-outlines";
 import { MATRIX_BYTES, MIN_SPACE_EM, TextMeasure } from "./pdfium-text-measure";
@@ -71,6 +73,14 @@ export function fontRequestKey(font: Extract<TextRunFont, { kind: "embedded" }>)
  */
 export function subsetKey(font: Extract<TextRunFont, { kind: "embedded" }>): string {
   return JSON.stringify([font.fontId, font.weight]);
+}
+
+/** The objects and visibility changes retained by a paragraph edit. */
+export interface PageBlockEdit {
+  readonly added: readonly string[];
+  readonly hidden: readonly string[];
+  readonly push: PagePush;
+  readonly covered: boolean;
 }
 
 /** The page being edited: its document, the loaded page and the document's text ids. */
@@ -1294,19 +1304,32 @@ export class PageTextObjects {
   rewriteBlock(
     page: PageContext,
     block: EditableBlock,
-    options: { readonly idBase: string; readonly faces: BlockFaces },
-  ): { added: string[]; hidden: readonly string[] } | null {
+    options: { readonly idBase: string; readonly faces: BlockFaces; readonly annotations: PageAnnotations },
+  ): PageBlockEdit | null {
     const fonts = new Map<string, number>();
     const lines: { id: string; texts: number[]; all: number[] }[] = [];
     let inserted = false;
     try {
       const changes = layoutBlock(block, this.blockMetrics(page, options.faces, fonts));
-      if (!changes || !changes.hide.every((id) => this.onPage(page, id))) return null;
+      const original = block.items.flatMap(({ source }) => source.flatMap(({ ids }) => ids));
+      if (
+        !changes ||
+        ![...new Set([...original, ...changes.hide])].every(
+          (id) => this.onPage(page, id) && page.ids.handlesOf(id).every((handle) => this.objects.isActiveText(handle)),
+        )
+      )
+        return null;
       for (const [index, line] of changes.write.entries()) {
         const staged = { id: `${options.idBase}:${index}`, texts: [], all: [] };
         lines.push(staged);
         if (page.ids.handlesOf(staged.id).length || !this.stageBlockLine(page, line, fonts, staged)) return null;
       }
+      const { covered, ...push } = this.planBlockPush(page, block, {
+        hidden: changes.hide,
+        written: lines.flatMap(({ texts }) => texts),
+        annotations: options.annotations,
+      });
+      if (!this.translatePage(page, push, -1, options.annotations)) return null;
       this.show(page, [], changes.hide);
       for (const { id, texts, all } of lines) {
         for (const handle of all) this.pdfium.FPDFPage_InsertObject(page.page, handle);
@@ -1314,11 +1337,88 @@ export class PageTextObjects {
         for (const handle of texts) page.ids.fontId(this.pdfium.FPDFTextObj_GetFont(handle), handle);
       }
       inserted = true;
-      return { added: lines.map(({ id }) => id), hidden: changes.hide };
+      return { added: lines.map(({ id }) => id), hidden: changes.hide, push, covered };
     } finally {
       if (!inserted) for (const { all } of lines) for (const handle of all) this.pdfium.FPDFPageObj_Destroy(handle);
       for (const font of fonts.values()) this.pdfium.FPDFFont_Close(font);
     }
+  }
+
+  /**
+   * @param page The held page.
+   * @param block The edited block.
+   * @param changes Staged text, hidden lines and the annotation reader.
+   * @returns A push based on the same actual ink bounds PDFium uses to draw the edit.
+   */
+  private planBlockPush(
+    page: PageContext,
+    block: EditableBlock,
+    changes: { hidden: readonly string[]; written: readonly number[]; annotations: PageAnnotations },
+  ): PagePush & { covered: boolean } {
+    const none = { keys: [], distance: 0, covered: false };
+    if (block.singleLine || !changes.written.length) return none;
+    const source = block.items.flatMap(({ source, marker }) => [
+      ...source.flatMap(({ ids }) => ids),
+      ...(source.length && marker?.id ? [marker.id] : []),
+    ]);
+    if (!source.length || source.some((id) => !this.onPage(page, id))) return none;
+    const text = source.flatMap((id) => page.ids.handlesOf(id));
+    const own = new Set(source.flatMap((id) => this.drawnBy(page, id)));
+    const old = unionOf(text.map((obj) => this.objects.boundsOf(obj)));
+    const hidden = new Set(changes.hidden.flatMap((id) => this.drawnBy(page, id)));
+    const next = unionOf(
+      [...changes.written, ...text.filter((obj) => !hidden.has(obj))].map((obj) => this.objects.boundsOf(obj)),
+    );
+    if (!block.moved && next.y >= old.y) return none;
+    const box = this.heap.withBuffer(RECT_BYTES, (ptr) =>
+      this.pdfium.FPDF_GetPageBoundingBox(page.page, ptr) ? this.heap.readRect(ptr) : null,
+    );
+    if (!box) return none;
+    const items: PushItem[] = changes.annotations.pushItems(page.page);
+    this.heap.withBuffer(INT_BYTES, (ptr) => {
+      for (let index = 0; index < this.pdfium.FPDFPage_CountObjects(page.page); index++) {
+        const handle = this.pdfium.FPDFPage_GetObject(page.page, index);
+        if (own.has(handle)) continue;
+        if (this.pdfium.FPDFPageObj_GetIsActive(handle, ptr) && !this.heap.int(ptr)) continue;
+        const bounds = this.objects.boundsOf(handle);
+        if (bounds.width || bounds.height) items.push({ key: `object:${handle}`, kind: "object", bounds });
+      }
+    });
+    return planPushDown({ old, next, moved: block.moved }, items, box);
+  }
+
+  /**
+   * @param page The held page that owns the stored object keys.
+   * @param push The original push.
+   * @param direction Negative to apply, positive to undo.
+   * @param annotations The annotation writer.
+   * @returns Whether every item could be moved.
+   */
+  translatePage(page: PageContext, push: PagePush, direction: -1 | 1, annotations: PageAnnotations): boolean {
+    if (!push.keys.length) return true;
+    const dy = push.distance * direction;
+    if (!Number.isFinite(dy)) return false;
+    const objects = new Map<string, number>();
+    for (let index = 0; index < this.pdfium.FPDFPage_CountObjects(page.page); index++) {
+      const handle = this.pdfium.FPDFPage_GetObject(page.page, index);
+      objects.set(`object:${handle}`, handle);
+    }
+    const handles: number[] = [];
+    const ids: string[] = [];
+    for (const key of push.keys) {
+      if (key.startsWith("annotation:")) ids.push(key.slice("annotation:".length));
+      else {
+        const handle = objects.get(key);
+        if (!handle) return false;
+        handles.push(handle);
+      }
+    }
+    if (!annotations.translate(page.page, ids, dy)) return false;
+    for (const handle of handles) {
+      this.pdfium.FPDFPageObj_Transform(handle, 1, 0, 0, 1, 0, dy);
+      this.pdfium.FPDFPageObj_TransformClipPath(handle, 1, 0, 0, 1, 0, dy);
+    }
+    return true;
   }
 
   /**
@@ -1511,10 +1611,11 @@ export class PageTextObjects {
    * @param page The page.
    * @param show Ids to switch on.
    * @param hide Ids to switch off.
-   * @returns False if an id is not on this page.
+   * @param translate Moves the pushed items once the line ids have been validated.
+   * @returns False if an id is not on this page or the push failed.
    */
-  show(page: PageContext, show: readonly string[], hide: readonly string[]): boolean {
-    if (![...show, ...hide].every((id) => this.onPage(page, id))) return false;
+  show(page: PageContext, show: readonly string[], hide: readonly string[], translate?: () => boolean): boolean {
+    if (![...show, ...hide].every((id) => this.onPage(page, id)) || (translate && !translate())) return false;
     for (const id of hide) for (const handle of this.drawnBy(page, id)) this.switchOff(page.ids, handle);
     for (const id of show) for (const handle of this.drawnBy(page, id)) this.switchOn(page.ids, handle);
     return true;

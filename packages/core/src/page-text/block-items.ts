@@ -173,7 +173,7 @@ export function lineAsBlock(object: PageTextObject, runs: readonly TextRun[]): E
   const { id, bounds } = object;
   const line = { lineIds: [id], bounds, hardBreakAfter: true };
   const block = editableBlock({ id, lineIds: [id], bounds, lines: [line], right: bounds.x + NO_WRAP }, [object]);
-  return { ...block, items: [{ ...block.items[0]!, runs }] };
+  return { ...block, singleLine: true, items: [{ ...block.items[0]!, runs }] };
 }
 
 /**

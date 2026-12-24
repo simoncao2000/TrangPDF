@@ -136,6 +136,37 @@ def text_pdf(content, font):
 
 
 # Real text in Helvetica: two lines, for text selection and highlights.
+def paragraph_push():
+    """A cropped page with clipped text, a rule, an image, markup and a form under a paragraph."""
+    content = """BT /F1 14 Tf 65 550 Td (Paragraph starts with a sentence long enough to wrap.) Tj
+0 -19 Td (and continues on the next line in the same paragraph.) Tj ET
+q 60 440 350 20 re W n
+BT /F1 14 Tf 65 445 Td (Clipped text stays visible.) Tj ET Q
+1 0 0 RG 2 w 65 410 m 300 410 l S
+q 24 0 0 24 65 365 cm /Im Do Q
+BT /F1 12 Tf 65 326 Td (Read the guide) Tj ET
+"""
+    image = "0066FF>"
+    return write_pdf_objects([
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [9 0 R] /DA (/F1 12 Tf 0 g) "
+        "/DR << /Font << /F1 5 0 R >> >> >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 500 650] /CropBox [25 50 475 610] "
+        "/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> /XObject << /Im 6 0 R >> >> "
+        "/Annots [7 0 R 8 0 R 9 0 R] >>",
+        f"<< /Length {len(content)} >>\nstream\n{content}endstream",
+        HELV,
+        f"<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceRGB "
+        f"/BitsPerComponent 8 /Filter /ASCIIHexDecode /Length {len(image)} >>\nstream\n{image}\nendstream",
+        "<< /Type /Annot /Subtype /Link /Rect [63 323 150 338] /Border [0 0 0] "
+        "/QuadPoints [63 338 150 338 63 323 150 323] /A << /S /URI /URI (https://example.com) >> >>",
+        "<< /Type /Annot /Subtype /Highlight /NM (marker) /Rect [63 323 150 338] "
+        "/QuadPoints [63 338 150 338 63 323 150 323] /C [1 1 0] /F 4 >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (field) /NM (field-widget) /P 3 0 R "
+        "/Rect [65 285 225 307] /V (Retained value) /F 4 >>",
+    ])
+
+
 def plain_text():
     """Build the original two-line text sample."""
     return text_pdf(
@@ -545,7 +576,7 @@ def main():
         "fonts-cid-unicode": cid_font, "fonts-subset-edit": subset_edit,
         "fonts-type3": type3, "text-in-form-xobject": form_xobject,
         "text-rotated-and-scaled": transforms, "text-rtl-arabic": arabic,
-        "text-blocks": partial(canvas_pdf, text_blocks.draw),
+        "text-blocks": partial(canvas_pdf, text_blocks.draw), "paragraph-push": paragraph_push,
         "text-tight-kerning": partial(text_pdf, b"BT /F1 32 Tf 48 650 Td 5 Tw [(A) 110 (V A) 85 (T tide)] TJ ET", HELV),
         "pages-mixed-sizes": partial(page_boxes, "sizes"), "pages-rotated": partial(page_boxes, "rotate"),
         "pages-cropbox": partial(page_boxes, "crop"), "pages-labels-outline": partial(canvas_pdf, partial(numbered, count=5)),

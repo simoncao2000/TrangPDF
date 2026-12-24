@@ -17,6 +17,7 @@ import {
   type Rgb,
   type TextMarkupKind,
 } from "../annotations/annotation";
+import type { PushItem } from "../page-text/push-down";
 import { plainComment, type CommentNote, type CommentReply } from "../annotations/comment";
 import { encodeComment, MAX_COMMENT_XHTML } from "./comment-xhtml";
 import { AnnotationComments, AnnotationStrings } from "./pdfium-comments";
@@ -103,6 +104,135 @@ export class PageAnnotations {
     this.comments = new AnnotationComments(pdfium);
     this.strings = new AnnotationStrings(pdfium);
     this.images = new AnnotationImages(pdfium);
+  }
+
+  /**
+   * @param page The loaded page.
+   * @returns Annotation bounds, including reserved space for unsupported subtypes.
+   */
+  pushItems(page: number): PushItem[] {
+    const items: PushItem[] = [];
+    const seen = new Set<string>();
+    const duplicates = new Set<string>();
+    this.forEach(page, (annot) => {
+      const id = this.strings.annotationId(page, annot);
+      const key = `annotation:${id}`;
+      if (seen.has(key)) duplicates.add(key);
+      seen.add(key);
+      if (this.isHidden(annot)) return;
+      const bounds = this.rectOf(annot);
+      if (!bounds) return;
+      const subtype = this.pdfium.FPDFAnnot_GetSubtype(annot);
+      const supported =
+        !id.startsWith("pdf-annot:") &&
+        Object.values(SUBTYPE).some((value) => value === subtype) &&
+        !(subtype === SUBTYPE.freeText && this.pdfium.EPDFAnnot_GetCalloutLineCount(annot) > 0);
+      items.push({ key, kind: supported ? "annotation" : "fixed", bounds });
+    });
+    return items.map((item) => (duplicates.has(item.key) ? { ...item, kind: "fixed" } : item));
+  }
+
+  /**
+   * @param page The loaded page.
+   * @param ids The annotations to move.
+   * @param dy The PDF y displacement.
+   * @returns Whether the full translation succeeded.
+   */
+  translate(page: number, ids: readonly string[], dy: number): boolean {
+    const steps: ((shift: number) => boolean)[] = [];
+    const opened: number[] = [];
+    try {
+      for (const id of ids) {
+        const annot = this.find(page, id);
+        if (!annot) return false;
+        opened.push(annot);
+        const step = this.translationOf(annot);
+        if (!step) return false;
+        steps.push(step);
+      }
+      for (const [index, step] of steps.entries()) {
+        if (step(dy)) continue;
+        for (const undo of steps.slice(0, index + 1).reverse()) undo(0);
+        return false;
+      }
+      return true;
+    } finally {
+      for (const annot of opened) this.pdfium.FPDFPage_CloseAnnot(annot);
+    }
+  }
+
+  /**
+   * @param annot The annotation handle.
+   * @returns The actual rectangle, or null if absent.
+   */
+  private rectOf(annot: number): PdfRect | null {
+    return this.heap.withBuffer(RECT_BYTES, (ptr) =>
+      this.pdfium.FPDFAnnot_GetRect(annot, ptr) ? this.heap.readRect(ptr) : null,
+    );
+  }
+
+  /**
+   * Keeps the original dictionaries and exact quad ordering when moving geometry.
+   * @param annot The annotation handle.
+   * @returns A writer relative to the original snapshot, or null for unreadable geometry.
+   */
+  private translationOf(annot: number): ((dy: number) => boolean) | null {
+    const { heap, pdfium } = this;
+    const rect = this.rectOf(annot);
+    if (!rect) return null;
+    const subtype = pdfium.FPDFAnnot_GetSubtype(annot);
+    const quads = heap.withBuffer(QUAD_BYTES, (ptr) =>
+      Array.from({ length: pdfium.FPDFAnnot_CountAttachmentPoints(annot) }, (_, index) =>
+        pdfium.FPDFAnnot_GetAttachmentPoints(annot, index, ptr)
+          ? Array.from({ length: 8 }, (_, slot) => heap.float(ptr + slot * FLOAT_BYTES))
+          : null,
+      ),
+    );
+    if (quads.some((quad) => !quad)) return null;
+    const line = subtype === SUBTYPE.line ? this.readLine(annot) : null;
+    const ink = subtype === SUBTYPE.ink ? this.readStrokes(annot) : null;
+    return (dy) => {
+      const quadOk = heap.withBuffer(QUAD_BYTES, (ptr) =>
+        quads.every((quad, index) => {
+          heap.writeFloats(
+            ptr,
+            quad!.map((v, slot) => (slot % 2 ? v + dy : v)),
+          );
+          return pdfium.FPDFAnnot_SetAttachmentPoints(annot, index, ptr);
+        }),
+      );
+      if (!quadOk) return false;
+      if (
+        line &&
+        !heap.withBuffer(2 * POINT_BYTES, (ptr) => {
+          heap.writePoints(
+            ptr,
+            [line.start, line.end].map(({ x, y }) => ({ x, y: y + dy })),
+          );
+          return pdfium.EPDFAnnot_SetLine(annot, ptr, ptr + POINT_BYTES);
+        })
+      )
+        return false;
+      if (ink?.length) {
+        if (!pdfium.FPDFAnnot_RemoveInkList(annot)) return false;
+        for (const stroke of ink) {
+          if (
+            !heap.withBuffer(stroke.length * POINT_BYTES, (ptr) => {
+              heap.writePoints(
+                ptr,
+                stroke.map(({ x, y }) => ({ x, y: y + dy })),
+              );
+              return pdfium.FPDFAnnot_AddInkStroke(annot, ptr, stroke.length) >= 0;
+            })
+          )
+            return false;
+        }
+      }
+      return heap.withBuffer(RECT_BYTES, (ptr) => {
+        heap.writeRect(ptr, { ...rect, y: rect.y + dy });
+        return pdfium.FPDFAnnot_SetRect(annot, ptr);
+      });
+    };
   }
 
   /**

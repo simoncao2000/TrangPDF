@@ -4,6 +4,7 @@
  * and cancel calls it no longer needs. This file and `pdfium-engine.ts` are the only places that know
  * which PDF engine runs behind the protocol.
  */
+import type { PagePush } from "../page-text/push-down";
 import type { EditableBlock } from "../page-text/block-layout";
 import type { PdfPoint, PdfRect, TextRunFontCheck } from "@pdf-editor/shared";
 import type { Annotation, EditableAnnotation } from "../annotations/annotation";
@@ -140,14 +141,17 @@ export interface EngineMethods {
   /** Rewrites the changed lines of a block; answers which lines were added and which fragments were switched off. */
   rewritePageBlock: {
     params: PageAddress & { block: EditableBlock; idBase: string };
-    result: { added: readonly string[]; hidden: readonly string[] };
+    result: { added: readonly string[]; hidden: readonly string[]; push: PagePush; covered: boolean };
   };
   /** Moves a page text object by a distance in PDF space. */
   movePageText: { params: PageAddress & { id: string; dx: number; dy: number }; result: null };
   /** Draws one page text object on a transparent background (for dragging it). */
   renderTextObject: { params: PageAddress & { id: string; scale: number }; result: RenderedPage };
   /** Switches page text objects on and off (undo and redo of text edits). */
-  showPageText: { params: PageAddress & { show: readonly string[]; hide: readonly string[] }; result: null };
+  showPageText: {
+    params: PageAddress & { show: readonly string[]; hide: readonly string[]; push?: PagePush & { undo: boolean } };
+    result: null;
+  };
   assemble: { params: { parts: readonly AssemblePart[] } & AssembleOptions; result: { bytes: ArrayBuffer } };
 }
 

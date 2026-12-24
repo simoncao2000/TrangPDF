@@ -60,18 +60,19 @@ export function commitPageDraft(
  * @param session The active session.
  * @param pageId The edited page.
  * @param ids The block's fragments before the edit.
- * @param draft The edited block and its displacement in PDF units.
+ * @param draft The edited block, displacement in PDF units, and coverage callback.
  * @returns Nothing.
  */
 export function commitBlockDraft(
   session: DocumentSession,
   pageId: string,
   ids: readonly string[],
-  { block, delta }: { block: EditableBlock; delta: PdfPoint },
+  { block, delta, onCovered }: { block: EditableBlock; delta: PdfPoint; onCovered?: () => void },
 ) {
   const placed = delta.x || delta.y ? moveBlock(block, delta) : block;
   session.dispatch((content) =>
-    editPageBlock(content, pageId, placed, (added) => {
+    editPageBlock(content, pageId, placed, (added, covered) => {
+      if (covered) onCovered?.();
       if (placed.items.length === 1) groupText(pageId, [...ids, ...added], true);
       else regroupText(pageId, ids);
     }),

@@ -2,6 +2,7 @@
  * PDFium, wrapped. The only file that calls the PDFium C API. It runs anywhere WebAssembly does
  * (the worker in the app, Node in tests) and returns plain pixels, never DOM objects.
  */
+import type { PagePush } from "../page-text/push-down";
 import type { EditableBlock } from "../page-text/block-layout";
 import { blockWords } from "../page-text/wrap-text";
 import { BlockFaces } from "./block-faces";
@@ -30,6 +31,7 @@ import {
   subsetKey,
   TextObjectIds,
   type HeldLineEdit,
+  type PageBlockEdit,
   type PageContext,
 } from "./pdfium-page-text";
 import { FontSubsetCache, subsetFont } from "./font-subset";
@@ -664,7 +666,7 @@ export class PdfiumEngine {
     at: PageAddress,
     block: EditableBlock,
     idBase: string,
-  ): Promise<Result<{ added: string[]; hidden: readonly string[] }, "unknown-document" | "text-edit-failed">> {
+  ): Promise<Result<PageBlockEdit, "unknown-document" | "text-edit-failed">> {
     const prepared = await this.prepareBlock(at, block);
     if (!prepared.ok) return prepared;
     const { subsets, borrowed, faces } = prepared.value;
@@ -672,7 +674,7 @@ export class PdfiumEngine {
       at,
       (page) => {
         const target = { ...page, subsets, borrowed };
-        const changed = this.textObjects.rewriteBlock(target, block, { idBase, faces });
+        const changed = this.textObjects.rewriteBlock(target, block, { idBase, faces, annotations: this.annotations });
         return changed ? ok(changed) : err("text-edit-failed");
       },
       true,
@@ -783,16 +785,21 @@ export class PdfiumEngine {
    * @param at An open document's page.
    * @param show Ids to switch on.
    * @param hide Ids to switch off.
+   * @param push The optional original paragraph push and its direction.
    * @returns `text-edit-failed` if an id is not on the page.
    */
   showPageText(
     at: PageAddress,
     show: readonly string[],
     hide: readonly string[],
+    push?: PagePush & { undo: boolean },
   ): Result<null, "unknown-document" | "text-edit-failed"> {
     return this.withHeldPage(
       at,
-      (page) => (this.textObjects.show(page, show, hide) ? ok(null) : err("text-edit-failed")),
+      (page) => {
+        const move = push && (() => this.textObjects.translatePage(page, push, push.undo ? 1 : -1, this.annotations));
+        return this.textObjects.show(page, show, hide, move) ? ok(null) : err("text-edit-failed");
+      },
       true,
     );
   }

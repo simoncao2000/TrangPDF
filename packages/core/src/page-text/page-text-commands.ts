@@ -3,7 +3,7 @@ import { hasText, type EditableBlock } from "./block-layout";
 import type { Command, CommandEngine } from "../document/commands";
 import type { DocumentContent } from "../document/document-state";
 import { pageEditCommand } from "../document/page-edit-command";
-import type { PageAddress } from "../engine/protocol";
+import type { EngineResult, PageAddress } from "../engine/protocol";
 import {
   legacyTextRuns,
   normalizeTextRuns,
@@ -143,30 +143,34 @@ export function movePageText(
  * @param content The current content.
  * @param pageId The page.
  * @param block The edited block; without any text it deletes the block.
- * @param onAdded Receives the new lines' ids once they are on the page, before it is read again.
+ * @param onAdded Receives the new lines and coverage once the edit has finished.
  * @returns The command.
  */
 export function editPageBlock(
   content: DocumentContent,
   pageId: string,
   block: EditableBlock,
-  onAdded?: (ids: readonly string[]) => void,
+  onAdded?: (ids: readonly string[], covered: boolean) => void,
 ): Command {
-  let changed: Promise<{ added: readonly string[]; hidden: readonly string[] }> | undefined;
+  let changed: Promise<EngineResult<"rewritePageBlock">> | undefined;
   const label = block.items.some(hasText) ? "Edit text" : "Delete text";
   const command = pageEditCommand(content, pageId, label, {
     apply: async (engine, at) => {
       if (!changed) {
         changed = engine("rewritePageBlock", { ...at, block, idBase: crypto.randomUUID() });
-        onAdded?.((await changed).added);
+        const { added, covered } = await changed;
+        onAdded?.(added, covered);
         return;
       }
-      const { added, hidden } = await changed;
-      return engine("showPageText", { ...at, show: added, hide: hidden });
+      const { added, hidden, push } = await changed;
+      return engine("showPageText", { ...at, show: added, hide: hidden, push: { ...push, undo: false } });
     },
     undo: async (engine, at) => {
       const done = await changed?.catch(() => undefined);
-      return done && engine("showPageText", { ...at, show: done.hidden, hide: done.added });
+      return (
+        done &&
+        engine("showPageText", { ...at, show: done.hidden, hide: done.added, push: { ...done.push, undo: true } })
+      );
     },
   });
   return { ...command, discardOnApplyFailure: true };

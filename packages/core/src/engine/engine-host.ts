@@ -435,8 +435,8 @@ export function createEngineHost(deps: EngineHostDeps): { receive(request: Engin
       const bitmap = await deps.toBitmap(rendered);
       return [{ bitmap, width: rendered.width, height: rendered.height }, [bitmap]];
     },
-    async showPageText({ show, hide, ...at }) {
-      return [unwrap(requireEngine().showPageText(at, show, hide))];
+    async showPageText({ show, hide, push, ...at }) {
+      return [unwrap(requireEngine().showPageText(at, show, hide, push))];
     },
     async assemble({ parts, flatten }) {
       const built = requireEngine().assemble(parts, { flatten });

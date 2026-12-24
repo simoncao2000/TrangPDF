@@ -58,8 +58,6 @@ export interface BlockDraft {
   readonly block: EditableBlock | null;
   /** How far the block was dragged, in screen pixels. */
   readonly offset: ScreenPoint;
-  /** How much taller the text became, in points. */
-  readonly growth: number;
 }
 
 interface BlockEditorProps {
@@ -251,7 +249,7 @@ function Draft({
       const same =
         edited.length === editable.items.length &&
         edited.every(({ runs }, index) => runsSignature(runs) === runsSignature(editable.items[index]!.runs));
-      const draft = { offset: movement.offsetRef.current, growth: growth / scale };
+      const draft = { offset: movement.offsetRef.current };
       if (same) {
         onDone({ ...draft, block: null });
         return;
@@ -267,20 +265,7 @@ function Draft({
       );
       onPendingCommit?.(commit);
     },
-    [
-      defaults,
-      editable,
-      editor,
-      growth,
-      latest,
-      movement.offsetRef,
-      onDone,
-      onPendingCommit,
-      pageId,
-      scale,
-      session,
-      source,
-    ],
+    [defaults, editable, editor, latest, movement.offsetRef, onDone, onPendingCommit, pageId, session, source],
   );
 
   const { offset } = movement;

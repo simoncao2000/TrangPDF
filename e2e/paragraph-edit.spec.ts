@@ -155,7 +155,7 @@ for (const where of ["desktop", "phone gestures"]) {
   test(`${where}: a longer paragraph that covers other text says so`, async ({ page }, info) => {
     await openForEditing(page, await letter(info));
     await openFrame(page, frameOf(page, CAPTION));
-    await page.keyboard.type("a much longer caption than the page has room for ".repeat(6));
+    await page.keyboard.insertText("a much longer caption than the page has room for ".repeat(32));
     await commit(page);
     await expect(page.getByText("The longer text now covers what is below it")).toBeVisible();
   });
@@ -175,4 +175,32 @@ test.describe("with a mouse", () => {
     await page.getByRole("button", { name: "Merge lines" }).click();
     await expect(page.getByRole("button", { name: "Edit text: from the road.", exact: true })).toHaveCount(0);
   });
+});
+
+test("desktop: growing a paragraph pushes the next text down and one undo restores both", async ({ page }) => {
+  await openForEditing(page, corpus("paragraph-push.pdf"));
+  const paragraph = frameOf(page, /^Edit text: Paragraph starts/);
+  const below = frameOf(page, /^Edit text: Clipped text stays visible/);
+  const original = await paragraph.getAttribute("aria-label");
+  const oldGap = (await bounds(below)).y - (await bounds(paragraph)).y;
+  const field = page.locator('input[aria-label="field"]');
+  const oldFieldGap = (await bounds(field)).y - (await bounds(paragraph)).y;
+  await caretAt(await openFrame(page, paragraph), 20);
+  await page.keyboard.insertText(" additional words to make more lines ".repeat(4));
+  await commit(page);
+  await expect.poll(async () => (await bounds(below)).y - (await bounds(paragraph)).y).toBeGreaterThan(oldGap + 25);
+  const edited = await bounds(paragraph);
+  expect((await bounds(below)).y).toBeGreaterThan(edited.y + edited.height);
+  await expect(page.getByText("The longer text now covers what is below it")).toHaveCount(0);
+  await expect
+    .poll(async () => (await bounds(field)).y - (await bounds(paragraph)).y)
+    .toBeGreaterThan(oldFieldGap + 25);
+  await palette(page, ">Undo");
+  await expect(paragraph).toHaveAttribute("aria-label", original!);
+  await expect.poll(async () => (await bounds(below)).y - (await bounds(paragraph)).y).toBeCloseTo(oldGap, 1);
+  await expect.poll(async () => (await bounds(field)).y - (await bounds(paragraph)).y).toBeCloseTo(oldFieldGap, 1);
+  await palette(page, ">Redo");
+  await expect
+    .poll(async () => (await bounds(field)).y - (await bounds(paragraph)).y)
+    .toBeGreaterThan(oldFieldGap + 25);
 });

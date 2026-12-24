@@ -46,24 +46,3 @@ export function wholeUnits(units: readonly TextUnit[], ids: readonly string[]): 
     members.some(({ id }) => chosen.has(id)) ? members.map((member) => member.id) : [],
   );
 }
-
-/**
- * Tells whether a block that grew now lies on top of something.
- * @param block The block as it was.
- * @param growth How much further down it reaches, in points.
- * @param objects The page's text.
- * @returns Whether other text, a rule, an image or the page's edge is in the way.
- */
-export function growsOver(block: TextBlock, growth: number, objects: readonly PageTextObject[]): boolean {
-  if (growth <= 0) return false;
-  const { x, y } = block.bounds;
-  const bottom = y - growth;
-  const own = new Set(block.lineIds);
-  return (
-    objects.some(({ id, bounds, walls }) => {
-      if (own.has(id)) return walls?.below !== undefined && walls.below < y && walls.below > bottom;
-      const beside = bounds.x >= block.right || bounds.x + bounds.width <= x;
-      return !beside && bounds.y < y && bounds.y + bounds.height > bottom;
-    }) || bottom < 0
-  );
-}
