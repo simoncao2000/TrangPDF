@@ -5,7 +5,7 @@ export interface CoverTransform {
 }
 
 /**
- * Builds the transform that paints an inflated box at its original size, rotated about its visual centre.
+ * Builds the transform that paints an inflated box at its original size, rotated about the centre it opened with.
  * @param width The on-screen box width in CSS pixels.
  * @param height The on-screen box height in CSS pixels.
  * @param inflate The layout inflation factor.
@@ -18,9 +18,10 @@ export function coverTransform(
   inflate: number,
   rotation: number,
 ): CoverTransform | undefined {
-  if (inflate === 1) return rotation ? { transform: `rotate(${rotation}deg)`, origin: "center" } : undefined;
+  if (inflate === 1 && !rotation) return undefined;
   const cx = (width * inflate) / 2;
   const cy = (height * inflate) / 2;
   const spin = rotation ? ` translate(${cx}px, ${cy}px) rotate(${rotation}deg) translate(${-cx}px, ${-cy}px)` : "";
-  return { transform: `scale(${1 / inflate})${spin}`, origin: "0 0" };
+  // The pivot is the middle of the box as it opened, so text that grows never shifts a turned box.
+  return { transform: `${inflate === 1 ? "" : `scale(${1 / inflate})`}${spin}`.trim(), origin: "0 0" };
 }

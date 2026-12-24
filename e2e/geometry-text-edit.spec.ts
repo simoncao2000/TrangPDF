@@ -88,6 +88,8 @@ test.beforeEach(async ({ page }) => {
       if (message && typeof message === "object" && (message as { kind?: string }).kind === "call") {
         const method = (message as { method?: string }).method;
         if (method === "getTextObjects" || method === "editPageText") calls[method] += 1;
+        // A lone line is written by rewritePageBlock, which counts as one text edit.
+        if (method === "rewritePageBlock") calls.editPageText += 1;
       }
       post.call(this, message, transfer);
     };

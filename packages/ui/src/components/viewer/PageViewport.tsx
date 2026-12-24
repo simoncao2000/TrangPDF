@@ -120,7 +120,7 @@ export function PageViewport({ narrow }: PageViewportProps) {
     >
       <div
         ref={stackRef}
-        className="relative origin-top-left"
+        className="relative origin-top-left overflow-x-clip"
         style={{ height: narrow ? phoneBottomPadding(layout.totalHeight) : layout.totalHeight, width: contentWidth }}
       >
         {mounted.map((box) => {

@@ -37,6 +37,7 @@ import { TextBoxEditor } from "./TextBoxEditor";
 import { PagePicture } from "../viewer/PagePicture";
 import { CommentCard } from "../comments/CommentCard";
 import { HANDLES, handlePosition, type Handle } from "./resize-handles";
+import { HandleMark } from "../text-format/TextBoxFrame";
 import { useAnnotationDrag } from "./use-annotation-drag";
 import { usePageAnnotations } from "./use-page-annotations";
 
@@ -52,7 +53,6 @@ interface AnnotationLayerProps {
 
 /** Hit areas reach this far past an annotation's box, so thin ones are easy to grab. */
 const HIT_SLOP = 4;
-const HANDLE_SIZE = 9;
 /** The longest side an image is drawn at, so a big photo zoomed in does not run out of memory. */
 const MAX_IMAGE_PIXELS = 4096;
 /** Arrow keys move a selected annotation this far, in screen pixels (Shift: ten times). */
@@ -327,16 +327,12 @@ function SelectionFrame({ annotation, frame, onHandleDown }: SelectionFrameProps
         HANDLES.map((handle) => {
           const { x, y } = handlePosition(outline, handle);
           return (
-            <rect
+            <HandleMark
               key={handle}
               data-annotation=""
-              x={x - HANDLE_SIZE / 2}
-              y={y - HANDLE_SIZE / 2}
-              width={HANDLE_SIZE}
-              height={HANDLE_SIZE}
-              rx={2}
-              className={`pointer-events-auto fill-paper stroke-paper-focus ${handle === "nw" || handle === "se" ? "cursor-nwse-resize" : "cursor-nesw-resize"}`}
-              strokeWidth={1.5}
+              x={x}
+              y={y}
+              className={`pointer-events-auto ${handle === "nw" || handle === "se" ? "cursor-nwse-resize" : "cursor-nesw-resize"}`}
               onPointerDown={(event) => {
                 event.stopPropagation();
                 onHandleDown(event, handle);

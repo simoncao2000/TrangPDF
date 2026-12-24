@@ -341,7 +341,7 @@ function grewOntoText(block: EditableBlock, changes: BlockRewrite, objects: () =
   if (lowest >= bottom - SAME_PLACE) return false;
   const own = new Set(source.flatMap(({ ids }) => ids));
   for (const { marker } of block.items) if (marker?.id !== undefined) own.add(marker.id);
-  const left = leftOf(block);
+  const { left } = blockEdges(block);
   return objects().some((object) => {
     const { x, width } = object.bounds;
     if (own.has(object.id) || !object.text.trim() || x >= block.right || x + width <= left) return false;
@@ -378,7 +378,7 @@ function placeBlock(block: EditableBlock, metrics: TextMetrics, crowded: boolean
   const hide: string[] = [];
   const whole = !!block.resizedFrom;
   const column: Column = { right: block.right, fixed: !!block.fixedWidth, whole };
-  const left = leftOf(block);
+  const { left } = blockEdges(block);
   let last: number | undefined;
   for (const [index, item] of block.items.entries()) {
     const first: number = last === undefined ? block.baseline : last - item.spacing;
@@ -435,10 +435,11 @@ function markerPiece({ run, x, copyOf }: NonNullable<BlockItem["marker"]>, metri
 
 /**
  * @param block A block.
- * @returns The left edge of its box: the furthest left any item's marker or text starts.
+ * @returns Its box: from the furthest left any item's marker or text starts to the column's right edge.
  */
-function leftOf(block: EditableBlock): number {
-  return Math.min(...block.items.map(({ marker, firstLeft, restLeft }) => marker?.x ?? Math.min(firstLeft, restLeft)));
+export function blockEdges(block: EditableBlock): { readonly left: number; readonly right: number } {
+  const lefts = block.items.map(({ marker, firstLeft, restLeft }) => marker?.x ?? Math.min(firstLeft, restLeft));
+  return { left: Math.min(...lefts), right: block.right };
 }
 
 /**
@@ -504,7 +505,7 @@ export function resizeBlock(
   block: EditableBlock,
   edges: { readonly left: number; readonly right: number },
 ): EditableBlock {
-  const left = leftOf(block);
+  const { left } = blockEdges(block);
   const narrowest = Math.max(
     ...block.items.map((item) => {
       const em = (item.runs[0] ?? item.marker?.run)?.fontSize ?? 0;

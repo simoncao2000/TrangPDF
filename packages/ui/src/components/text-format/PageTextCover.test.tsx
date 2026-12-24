@@ -16,8 +16,11 @@ it.each(["Dean List 7 times recipient", "Dean", ""])("covers the full source lin
   expect(markup).toContain("min-height:24px");
 });
 
-it("rotates about the element centre when only rotation is set", () => {
-  expect(coverTransform(100, 20, 1, 90)).toEqual({ transform: "rotate(90deg)", origin: "center" });
+it("rotates about the opened box's centre when only rotation is set", () => {
+  expect(coverTransform(100, 20, 1, 90)).toEqual({
+    transform: "translate(50px, 10px) rotate(90deg) translate(-50px, -10px)",
+    origin: "0 0",
+  });
   expect(coverTransform(100, 20, 1, 0)).toBeUndefined();
 });
 

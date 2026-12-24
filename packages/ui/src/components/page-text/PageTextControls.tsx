@@ -24,9 +24,10 @@ export function PageTextControls({
   pageId,
   revision,
   finish,
-  offset,
+  box,
 }: {
-  readonly offset: { x: number; y: number };
+  /** Changes whenever the text box moves or changes size. */
+  readonly box: string;
   readonly editor: LexicalEditor;
   readonly pageId: string;
   readonly revision: number;
@@ -69,7 +70,7 @@ export function PageTextControls({
       window.visualViewport?.removeEventListener("resize", position);
       window.visualViewport?.removeEventListener("scroll", position);
     };
-  }, [editor, offset]);
+  }, [editor, box]);
 
   useEffect(() => {
     /** @param event The outside interaction. @returns Nothing. */

@@ -68,7 +68,7 @@ export function useBlockItems(editor: LexicalEditor, block: EditableBlock, view:
         latest.current = itemsForKeys(latest.current, keys);
         setItems(latest.current);
       }
-      const edges = { left: blockLeft(block), right: block.right, scale: view.scale };
+      const edges = { left: blockLeft(block), right: view.right, scale: view.scale, fixed: view.fixed };
       const tops = new Map<string, number>();
       const rows: (readonly HTMLElement[])[][] = [];
       let previous: BlockItem | undefined;
@@ -76,12 +76,12 @@ export function useBlockItems(editor: LexicalEditor, block: EditableBlock, view:
         const element = editor.getElementByKey(key);
         if (!element) continue;
         element.style.cssText = itemStyle(item, previous, edges);
-        rows.push(fitOriginalLines(element, item, block.right, view));
+        rows.push(fitOriginalLines(element, item, view));
         tops.set(key, element.offsetTop);
         previous = item;
       }
       const kept = rows.map((lines) => lines.length);
-      const change = view.moved ? START : firstChange(block, [...latest.current.values()], kept);
+      const change = view.redrawn ? START : firstChange(block, [...latest.current.values()], kept);
       for (const [index, lines] of rows.entries()) {
         for (const [line, elements] of lines.entries()) {
           showInk(elements, !change || index < change.item || (index === change.item && line < change.line));
@@ -93,7 +93,10 @@ export function useBlockItems(editor: LexicalEditor, block: EditableBlock, view:
       setLayout((before) => (JSON.stringify(plain(before)) === JSON.stringify(plain(next)) ? before : next));
     };
     reconcile(editor.getEditorState());
-    return editor.registerUpdateListener(({ editorState }) => reconcile(editorState));
+    // A selection move changes no text, so it must not touch the DOM the browser is selecting in.
+    return editor.registerUpdateListener(({ editorState, dirtyElements, dirtyLeaves }) => {
+      if (dirtyElements.size || dirtyLeaves.size) reconcile(editorState);
+    });
   }, [editor, block, view]);
   return { items, latest, ...layout };
 }

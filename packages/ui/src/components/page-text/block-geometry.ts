@@ -21,8 +21,20 @@ export interface EditorView {
   readonly facesReady: boolean;
   /** For each item, how much wider than on the page the browser's face sets a letter, in points (negated). */
   readonly tracking: Map<BlockItem, number>;
-  /** Whether the block was dragged away from its place. */
-  readonly moved: boolean;
+  /** Whether the block was dragged or resized, so the editor draws all of it. */
+  readonly redrawn: boolean;
+  /** The right edge of the column, in points, against the block's own left edge. */
+  readonly right: number;
+  /** The user sized the box: it wraps at exactly this width. */
+  readonly fixed: boolean;
+  /** The user is sizing it now, so no line keeps its place. */
+  readonly rewrap: boolean;
+  /** A lone line keeps its letters where the page has them by fitting its runs, not its words. */
+  readonly lineFit?: {
+    readonly inkLeft: number;
+    /** @param paragraph The lone line's DOM. @returns Nothing. */
+    fit(paragraph: HTMLElement): void;
+  };
 }
 
 interface LocalRect {
@@ -92,29 +104,32 @@ interface ItemColumn {
 /**
  * @param item The item.
  * @param right The right edge of the text column.
+ * @param fixed Whether the user sized the box.
  * @returns Where the item's lines start and how wide they may be, in points.
  */
-function columnOf(item: BlockItem, right: number): ItemColumn {
-  const slack = item.align === "justify" ? 0 : WRAP_SLACK_EM * (item.runs[0]?.fontSize ?? 0);
+function columnOf(item: BlockItem, right: number, fixed: boolean): ItemColumn {
+  const tight = fixed || item.fitWidth || item.align === "justify";
+  const slack = tight ? 0 : WRAP_SLACK_EM * (item.runs[0]?.fontSize ?? 0);
   const width = right - item.restLeft + slack;
   if (item.align === "right") return { left: right - width, width };
   const [line] = item.source;
-  if (item.align === "center" && line) return { left: (line.left + line.right - width) / 2, width };
+  if (item.align === "center" && line && !item.fitWidth && !fixed)
+    return { left: (line.left + line.right - width) / 2, width };
   return { left: item.restLeft, width };
 }
 
 /**
  * @param item The item.
  * @param previous The item above it, if any.
- * @param at The block's left and right edges in PDF space, and the scale.
+ * @param at The block's left and right edges in PDF space, the scale and whether the user sized the box.
  * @returns The CSS of its paragraph.
  */
 export function itemStyle(
   item: BlockItem,
   previous: BlockItem | undefined,
-  at: { readonly left: number; readonly right: number; readonly scale: number },
+  at: { readonly left: number; readonly right: number; readonly scale: number; readonly fixed: boolean },
 ): string {
-  const column = columnOf(item, at.right);
+  const column = columnOf(item, at.right, at.fixed);
   const indent = item.align === "left" || item.align === "justify" ? item.firstLeft - item.restLeft : 0;
   return [
     `margin: ${gapAbove(item, previous) * at.scale}px 0 0 ${(column.left - at.left) * at.scale}px;`,
@@ -122,6 +137,8 @@ export function itemStyle(
     `text-indent: ${indent * at.scale}px;`,
     `line-height: ${item.pitch * at.scale}px;`,
     `text-align: ${item.align};`,
+    // As the page writer does: in a bounded column a word wider than the column is broken.
+    `overflow-wrap: ${at.fixed || item.fitWidth ? "anywhere" : "normal"};`,
   ].join(" ");
 }
 
@@ -155,33 +172,59 @@ function stretchLine(words: readonly HTMLElement[], missing: number, em: number)
 }
 
 /**
+ * Takes back everything fitting a line set on its elements.
+ * @param elements The elements.
+ * @returns Nothing.
+ */
+function release(elements: readonly HTMLElement[]): void {
+  for (const { style } of elements) {
+    style.wordSpacing = style.letterSpacing = style.left = style.top = style.marginRight = "";
+    style.display = style.transform = style.transformOrigin = style.lineHeight = style.marginLeft = "";
+  }
+}
+
+/**
  * Puts the original lines of a paragraph exactly where the page has them. Only the DOM changes: the editor's own
  * state keeps no measurements, so zooming or a late font can fit the lines again.
  * @param paragraph The paragraph's element.
  * @param item Its item.
- * @param right The right edge of the text column.
- * @param view The editor's scale and turn, and what it learned about each item's face.
+ * @param view The editor's scale, turn and column, and what it learned about each item's face.
  * @returns The elements of each line that is still in place, top to bottom.
  */
 export function fitOriginalLines(
   paragraph: HTMLElement,
   item: BlockItem,
-  right: number,
   view: EditorView,
 ): (readonly HTMLElement[])[] {
   const { scale } = view;
-  const column = columnOf(item, right);
+  const column = columnOf(item, view.right, view.fixed);
   const elements = [...paragraph.querySelectorAll<HTMLElement>("[data-lexical-text]")];
   // Released lines too: the editor only takes back the styles it set itself.
-  for (const { style } of elements) {
-    style.wordSpacing = style.letterSpacing = style.left = style.top = style.marginRight = "";
-  }
+  release(elements);
+  // An original line never breaks, until the box is given another width.
+  paragraph.toggleAttribute("data-rewrap", view.rewrap);
   showInk(elements, false);
+  if (view.rewrap) return [];
   const lines = item.source.flatMap((line, index) => {
     const own = elements.filter(({ style }) => style.getPropertyValue(KEPT_LINE).trim() === String(index));
     const words = own.filter(({ style }) => !style.getPropertyValue(LINE_END));
     return words.length ? [{ line, index, words, end: own.find((element) => !words.includes(element)) }] : [];
   });
+  if (view.lineFit) {
+    view.lineFit.fit(paragraph);
+    if (lines.length) {
+      paragraph.style.textAlign = "left";
+      for (const { style } of elements) {
+        style.position = "relative";
+        style.left = `${(view.lineFit.inkLeft - column.left) * scale}px`;
+      }
+    } else {
+      // A fitted run cannot break, so a typed line that outgrew its column flows as ordinary text.
+      const width = elements.reduce((sum, element) => sum + localRect(element, paragraph, view).width, 0);
+      if (width > column.width * scale) release(elements);
+    }
+    return lines.map(({ words }) => words);
+  }
   const widths = lines.map(({ words }) =>
     words.reduce((sum, element) => sum + localRect(element, paragraph, view).width, 0),
   );

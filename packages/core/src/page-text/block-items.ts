@@ -224,22 +224,6 @@ function sizedColumn(
   return undefined;
 }
 
-/** Wider than any page: a line edited by itself never wraps. */
-const NO_WRAP = 100_000;
-
-/**
- * Makes a line that is edited by itself a block, so its words can be placed one by one.
- * @param object The line.
- * @param runs Its new text.
- * @returns The block.
- */
-export function lineAsBlock(object: PageTextObject, runs: readonly TextRun[]): EditableBlock {
-  const { id, bounds } = object;
-  const line = { lineIds: [id], bounds, hardBreakAfter: true };
-  const block = editableBlock({ id, lineIds: [id], bounds, lines: [line], right: bounds.x + NO_WRAP }, [object]);
-  return { ...block, items: [{ ...block.items[0]!, runs }] };
-}
-
 /**
  * Cuts an item's text where its original lines ended.
  * @param item The item.

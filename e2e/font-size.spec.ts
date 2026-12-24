@@ -165,8 +165,41 @@ async function addedText({ page }: { page: Page }) {
   await expect.poll(() => resized(editor)).toBe("Harbour");
 }
 
+/** @param fixtures The editor browser page. @returns The verified frame resize. */
+async function lineFrame({ page }: { page: Page }) {
+  await page.goto("/app");
+  await openPdf(page, corpus("text.pdf"));
+  await rendered(page);
+  await palette(page, ">Edit text");
+  await press(page.getByRole("button", { name: /^Edit text: .*\p{L}/u }).nth(1));
+  const editor = page.getByLabel("Page text", { exact: true });
+  await expect(editor).toBeFocused();
+  await editor.press("ControlOrMeta+a");
+  expect(Number(await sizeBox(page).inputValue())).toBeLessThan(30);
+  expect(Number(await sizeBox(page).inputValue())).toBeGreaterThan(5);
+  const outline = page.locator("[data-text-editor-outline]");
+  const original = (await outline.boundingBox())!;
+
+  await typeSize(page, "30");
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await outline.boundingBox())!.height).toBeGreaterThan(original.height);
+  const enlarged = (await outline.boundingBox())!;
+  expect(enlarged.width).toBeGreaterThan(original.width);
+  const ink = (await editor.locator("[data-lexical-text]").first().boundingBox())!;
+  expect(enlarged.x).toBeCloseTo(original.x, 0);
+  expect(ink.x + ink.width).toBeLessThanOrEqual(enlarged.x + enlarged.width + 3);
+  const toolbar = (await page.getByRole("toolbar", { name: "Text formatting" }).boundingBox())!;
+  expect(toolbar.y + toolbar.height <= enlarged.y || toolbar.y >= enlarged.y + enlarged.height).toBe(true);
+
+  await typeSize(page, "5");
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await outline.boundingBox())!.height).toBeLessThan(original.height);
+  expect((await outline.boundingBox())!.width).toBeLessThan(original.width);
+}
+
 // The phone projects only run titles with "phone gestures", and the desktop project skips those.
 for (const [name, flow] of [
+  ["the single-line frame follows font size", lineFrame],
   ["typed and stepped sizes resize the selected words of page text", pageText],
   ["leaving the size box applies the typed size to the line being edited", blurCommits],
   ["a typed size resizes a selected paragraph in one undo step", paragraph],

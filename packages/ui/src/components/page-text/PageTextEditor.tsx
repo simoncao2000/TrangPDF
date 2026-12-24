@@ -1,13 +1,8 @@
-import {
-  TEXT_FRAME_CLASS,
-  TEXT_FRAME_DASH,
-  TEXT_FRAME_RADIUS,
-  TEXT_FRAME_STROKE,
-  TEXT_OUTLINE_GAP,
-  textFrameRect,
-} from "../text-format/frame-edge";
+import { TEXT_OUTLINE_GAP, textFrameRect } from "../text-format/frame-edge";
 import { screenBoxOf } from "../text-format/snap-guides";
-import { penOffset, useFrameMove } from "../text-format/FrameEdges";
+import { pageSides, scaleGrowth, textBoxRect } from "../text-format/text-box-geometry";
+import { LeftBehind, TextBoxFrame } from "../text-format/TextBoxFrame";
+import { penOffset, useTextBox, useTextGrowth } from "../text-format/use-text-box";
 import {
   CSS_PIXELS_PER_POINT,
   pdfToScreen,
@@ -33,12 +28,12 @@ import {
   INSERT_PARAGRAPH_COMMAND,
   PASTE_COMMAND,
 } from "lexical";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useEditorServices } from "../../editor/hooks";
 import { useMediaQuery } from "../../hooks/use-media-query";
 import { documentChoiceId } from "../text-format/font-model";
-import { needsWords, registerEditFonts } from "../text-format/register-edit-fonts";
-import { fitEditorRuns, measureSource } from "../text-format/run-fit";
+import { registerEditFonts } from "../text-format/register-edit-fonts";
+import { fitEditorRuns, measurePdfRuns } from "../text-format/run-fit";
 import { PageTextCover } from "../text-format/PageTextCover";
 import {
   $loadPageTextRuns,
@@ -65,10 +60,9 @@ interface PageTextEditorProps {
   /**
    * @param runs The edited line, or null on cancel.
    * @param offset How far it was dragged, in screen pixels.
-   * @param byWords Whether its face draws no space, so its words must be placed one by one.
    * @returns Nothing.
    */
-  onDone(runs: readonly TextRun[] | null, offset?: { x: number; y: number }, byWords?: boolean): void;
+  onDone(runs: readonly TextRun[] | null, offset?: { x: number; y: number }): void;
 }
 
 /**
@@ -127,12 +121,14 @@ function Draft({
   const outline = textFrameRect(object.bounds, frame);
   const lines = usePageTextObjects(pageId, revision, true);
   const [edited, setEdited] = useState(false);
-  const movement = useFrameMove({
+  const { outlineRef, offset, offsetRef, step, guides } = useTextBox({
     lines,
     frame,
-    inset: TEXT_OUTLINE_GAP,
     skip: [object.id],
-    origin: penOffset(screenBoxOf(object, frame), outline),
+    origin: penOffset(screenBoxOf(object, frame), {
+      x: outline.x + TEXT_OUTLINE_GAP,
+      y: outline.y + TEXT_OUTLINE_GAP,
+    }),
     typed: edited,
   });
   const [editor] = useLexicalComposerContext();
@@ -141,8 +137,8 @@ function Draft({
   const finished = useRef(false);
   const scale = frame.zoom * CSS_PIXELS_PER_POINT;
   const box = pdfRectToScreen(object.bounds, frame);
-  const width = object.bounds.width * scale + 2 * TEXT_OUTLINE_GAP;
-  const height = object.bounds.height * scale + 2 * TEXT_OUTLINE_GAP;
+  // The draft lies along the text, so on a turned page the outline's sides swap.
+  const [width, height] = frame.rotation % 180 ? [outline.height, outline.width] : [outline.width, outline.height];
   const touch = useMediaQuery(TOUCH_POINTER_QUERY);
   const inflate = focusZoomFactor(defaults.fontSize * scale, touch);
   useTextStyleDraft(editor, pageId, defaults, true);
@@ -150,7 +146,14 @@ function Draft({
   const facesReady = useSourceFaces(session, pageId, source);
   const marker = useRef<HTMLSpanElement>(null);
   // Until something changes the page's own ink stays in view, whatever face the browser has for it.
-  const ink = !edited && movement.offset.x === 0 && movement.offset.y === 0;
+  const moved = offset.x !== 0 || offset.y !== 0;
+  const ink = !edited && !moved;
+  const opened = useRef<HTMLDivElement>(null);
+  const view = useMemo(
+    () => ({ scale: scale * inflate, inflate, rotation: frame.rotation }),
+    [scale, inflate, frame.rotation],
+  );
+  const growth = useTextGrowth(editor, opened, view, facesReady);
   useEffect(
     () =>
       editor.registerUpdateListener(({ editorState, dirtyElements, dirtyLeaves }) => {
@@ -163,33 +166,7 @@ function Draft({
   useLayoutEffect(() => {
     const ctx = document.createElement("canvas").getContext("2d");
     if (!ctx) return;
-    const loadedFamilies = new Set<string>();
-    document.fonts.forEach((face) => {
-      if (face.status === "loaded") loadedFamilies.add(face.family);
-    });
-    const metrics = measureSource(
-      ctx,
-      source.map((run, index) => {
-        const next = source[index + 1]?.baseline;
-        const id = run.font?.kind === "embedded" && run.font.documentFontId;
-        const face = id ? `pdf-face-${documentChoiceId(session, pageId, id)}` : "";
-        const family = FAMILIES[run.fontFamily ?? defaults.fontFamily].css;
-        const style = run.italic ? "italic" : "normal";
-        const font = `${style} ${run.bold ? 700 : 400} ${run.fontSize * scale * inflate}px ${face ? `${face}, ` : ""}${family}`;
-        return {
-          text: run.text,
-          font,
-          originalWidth: run.originalWidth,
-          advance: next && run.baseline && Math.hypot(next.x - run.baseline.x, next.y - run.baseline.y),
-          lead:
-            run.textStart &&
-            run.baseline &&
-            Math.hypot(run.textStart.x - run.baseline.x, run.textStart.y - run.baseline.y),
-          loadedFace: loadedFamilies.has(face) ? face : undefined,
-        };
-      }),
-      scale * inflate,
-    );
+    const metrics = measurePdfRuns(ctx, source, scale * inflate, (id) => documentChoiceId(session, pageId, id));
     const baselinePoint = source[0]?.baseline;
     const baseline = (baselinePoint ? pdfToScreen(baselinePoint, frame).y - outline.y : height / 2) * inflate;
 
@@ -204,20 +181,7 @@ function Draft({
     return editor.registerUpdateListener(({ dirtyElements, dirtyLeaves }) => {
       if (dirtyElements.size || dirtyLeaves.size) fit();
     });
-  }, [
-    outline.y,
-    defaults.fontFamily,
-    editor,
-    facesReady,
-    frame,
-    height,
-    inflate,
-    pageId,
-    scale,
-    session,
-    source,
-    width,
-  ]);
+  }, [outline.y, editor, facesReady, frame, height, inflate, pageId, scale, session, source, width]);
 
   const markInteracted = usePlacedCaret(editor, clickPoint, facesReady);
   useRevealOnTouch(editor, touch);
@@ -230,19 +194,16 @@ function Draft({
       finished.current = true;
       const runs = keep ? editedPageTextRuns(editor.getEditorState(), source, defaults) : null;
       if (!runs || samePageTextRuns(source, runs)) {
-        onDone(null, keep ? movement.offsetRef.current : undefined);
+        onDone(null, keep ? offsetRef.current : undefined);
         return;
       }
       const changed = runs.filter((run) => !source.some((old) => old.text === run.text && sameRunStyle(old, run)));
       if (changed.length) {
-        const commit = Promise.all([
-          needsWords(session, pageId, changed),
-          registerEditFonts(session, pageId, changed),
-        ]).then(([byWords]) => onDone(runs, movement.offsetRef.current, byWords));
+        const commit = registerEditFonts(session, pageId, changed).then(() => onDone(runs, offsetRef.current));
         onPendingCommit?.(commit);
-      } else onDone(runs, movement.offsetRef.current);
+      } else onDone(runs, offsetRef.current);
     },
-    [defaults, editor, movement.offsetRef, onDone, onPendingCommit, pageId, session, source],
+    [defaults, editor, offsetRef, onDone, onPendingCommit, pageId, session, source],
   );
 
   useEffect(() => {
@@ -276,27 +237,22 @@ function Draft({
     };
   }, [editor, finish]);
 
+  const rect = textBoxRect(
+    { width: width * inflate, height: height * inflate },
+    scaleGrowth({ ...growth, left: 0 }, scale * inflate),
+    {
+      page: pageSides(object.bounds, frame, scale * inflate, TEXT_OUTLINE_GAP * inflate),
+    },
+  );
   return (
     <div
       ref={overlay}
       data-page-text-editor=""
       data-annotation=""
       className="absolute z-4"
-      style={{ left: outline.x + movement.offset.x, top: outline.y + movement.offset.y }}
+      style={{ left: outline.x + offset.x, top: outline.y + offset.y }}
     >
-      {(movement.offset.x !== 0 || movement.offset.y !== 0) && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute"
-          style={{
-            left: -movement.offset.x,
-            top: -movement.offset.y,
-            width: outline.width,
-            height: outline.height,
-            backgroundColor: background,
-          }}
-        />
-      )}
+      {moved && <LeftBehind offset={offset} width={outline.width} height={outline.height} colour={background} />}
       <PageTextCover
         background={ink ? "transparent" : background}
         width={width}
@@ -317,16 +273,23 @@ function Draft({
           } as CSSProperties
         }
         onPointerDownCapture={markInteracted}
-        onKeyDownCapture={(event) => {
-          markInteracted();
-          if (event.nativeEvent.isComposing || (event.key !== "Escape" && event.key !== "Enter")) return;
-          event.preventDefault();
-          event.stopPropagation();
-          finish(event.key === "Enter");
-        }}
       >
-        {movement.edges}
-        <div className="relative flex items-baseline self-start [&>div:first-child]:self-start">
+        <div
+          ref={opened}
+          aria-hidden="true"
+          className="pointer-events-none absolute top-0 left-0"
+          style={{ width: width * inflate, height: height * inflate }}
+        />
+        <div
+          className="relative flex items-baseline self-start [&>div:first-child]:self-start"
+          onKeyDownCapture={(event) => {
+            markInteracted();
+            if (event.nativeEvent.isComposing || (event.key !== "Escape" && event.key !== "Enter")) return;
+            event.preventDefault();
+            event.stopPropagation();
+            finish(event.key === "Enter");
+          }}
+        >
           <span ref={marker} aria-hidden="true" className="w-0 shrink-0" />
           <RichTextPlugin
             contentEditable={
@@ -344,26 +307,18 @@ function Draft({
             ErrorBoundary={LexicalErrorBoundary}
           />
         </div>
+        <TextBoxFrame ref={outlineRef} box={rect} inflate={inflate} onStep={step} onReturn={() => editor.focus()} />
         <SelectionAlwaysOnDisplay />
         <AutoFocusPlugin />
       </PageTextCover>
-      <svg
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 overflow-visible"
-        width={outline.width}
-        height={outline.height}
-      >
-        <rect
-          data-text-editor-outline=""
-          width={outline.width}
-          height={outline.height}
-          className={TEXT_FRAME_CLASS}
-          rx={TEXT_FRAME_RADIUS}
-          strokeWidth={TEXT_FRAME_STROKE}
-          strokeDasharray={TEXT_FRAME_DASH}
-        />
-      </svg>
-      <PageTextControls editor={editor} pageId={pageId} revision={revision} offset={movement.offset} finish={finish} />
+      {guides}
+      <PageTextControls
+        editor={editor}
+        pageId={pageId}
+        revision={revision}
+        box={JSON.stringify([offset, rect])}
+        finish={finish}
+      />
     </div>
   );
 }

@@ -67,3 +67,29 @@ export const PhoneDark: Story = {
   ...Default,
   globals: { theme: "dark", viewport: { value: "phone" } },
 };
+
+export const LoneLine: Story = {
+  parameters: {
+    docs: {
+      description: { story: "A line on its own: it wraps only at the free space beside it, and Enter commits." },
+    },
+  },
+  /** @returns An open line over the page's own ink. */
+  render: () => (
+    <EditorFixture sample="text">
+      <PageFixture>
+        {/** @param sample The sample page geometry. @returns The page with its first line open. */}
+        {({ page, frame }) => (
+          <TextObjectFixture pageId={page.id}>
+            {({ id, bounds }, objects) => {
+              const line = { lineIds: [id], bounds, hardBreakAfter: true };
+              const block = { id, bounds, lineIds: [id], lines: [line], right: bounds.x + bounds.width };
+              const at = { pageId: page.id, revision: page.revision, frame };
+              return <BlockEditor {...at} block={block} objects={objects} onDone={fn()} />;
+            }}
+          </TextObjectFixture>
+        )}
+      </PageFixture>
+    </EditorFixture>
+  ),
+};

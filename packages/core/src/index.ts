@@ -22,6 +22,7 @@ export { buildVisualLines } from "./page-text/text-lines-merge";
 export * from "./page-text/text-blocks";
 export * from "./page-text/block-items";
 export {
+  blockEdges,
   hasText,
   moveBlock,
   resizeBlock,

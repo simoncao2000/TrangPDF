@@ -1,5 +1,7 @@
 import { commitAddedText } from "../page-text/draft-commands";
-import { useFrameMove, type PenOffset } from "../text-format/FrameEdges";
+import { TEXT_OUTLINE_GAP } from "../text-format/frame-edge";
+import { TextBoxFrame } from "../text-format/TextBoxFrame";
+import { useTextBox, type PenOffset } from "../text-format/use-text-box";
 import {
   CSS_PIXELS_PER_POINT,
   missingFontCharacter,
@@ -117,7 +119,7 @@ function Draft({
   const finished = useRef(false);
   const pen = useRef<PenOffset>(undefined);
   const lines = usePageTextObjects(pageId, revision, true);
-  const movement = useFrameMove({ inset: 0, lines, frame, origin: pen, typed: true });
+  const { outlineRef, offset, offsetRef, step, guides } = useTextBox({ lines, frame, origin: pen, typed: true });
   const pageColors = useTextPageColors(pageId, revision);
 
   /** @returns Nothing. */
@@ -144,8 +146,8 @@ function Draft({
     }
     const origin = screenToPdf(
       {
-        x: at.x + movement.offsetRef.current.x,
-        y: at.y + movement.offsetRef.current.y + (pen.current?.baseline ?? 0),
+        x: at.x + offsetRef.current.x,
+        y: at.y + offsetRef.current.y + (pen.current?.baseline ?? 0),
       },
       frame,
     );
@@ -218,7 +220,7 @@ function Draft({
       if (root) setAnchor(anchorOf(root));
     });
     return () => cancelAnimationFrame(paint);
-  }, [editor, movement.offset]);
+  }, [editor, offset]);
 
   useEffect(() => {
     /** @param event The outside interaction. @returns Nothing. */
@@ -295,12 +297,12 @@ function Draft({
       <div
         data-added-text-editor=""
         data-annotation=""
-        className="absolute z-4 rounded-none outline-2 outline-offset-2 outline-paper-focus/70 outline-dashed"
+        className="absolute z-4"
         style={
           {
             "--pdf-text-scale": `${scale}px`,
-            left: at.x + movement.offset.x,
-            top: at.y + movement.offset.y,
+            left: at.x + offset.x,
+            top: at.y + offset.y,
             minWidth: fontSize * scale * 2,
             fontSize: fontSize * scale,
             lineHeight: TEXT_RUN_LINE_HEIGHT,
@@ -313,34 +315,43 @@ function Draft({
           } as CSSProperties
         }
         onInput={() => setMissingGlyph(undefined)}
-        onKeyDownCapture={(event) => {
-          if (event.nativeEvent.isComposing) return;
-          if (event.key === "Escape" || (event.key === "Enter" && (event.metaKey || event.ctrlKey))) {
-            event.preventDefault();
-            event.stopPropagation();
-            if (panel) closePanel();
-            else finish();
-            return;
-          }
-          const shortcut = { b: "bold", i: "italic", u: "underline" } as const;
-          const value = shortcut[event.key.toLowerCase() as keyof typeof shortcut];
-          if (value && (event.metaKey || event.ctrlKey) && !event.altKey) {
-            event.preventDefault();
-            event.stopPropagation();
-            toggleFormat(value);
-          }
-        }}
       >
-        {movement.edges}
-        <RichTextPlugin
-          contentEditable={
-            <ContentEditable
-              aria-label="New text"
-              spellCheck
-              className="min-w-full whitespace-pre antialiased caret-paper-focus outline-none"
-            />
-          }
-          ErrorBoundary={LexicalErrorBoundary}
+        <div
+          className="contents"
+          onKeyDownCapture={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === "Escape" || (event.key === "Enter" && (event.metaKey || event.ctrlKey))) {
+              event.preventDefault();
+              event.stopPropagation();
+              if (panel) closePanel();
+              else finish();
+              return;
+            }
+            const shortcut = { b: "bold", i: "italic", u: "underline" } as const;
+            const value = shortcut[event.key.toLowerCase() as keyof typeof shortcut];
+            if (value && (event.metaKey || event.ctrlKey) && !event.altKey) {
+              event.preventDefault();
+              event.stopPropagation();
+              toggleFormat(value);
+            }
+          }}
+        >
+          <RichTextPlugin
+            contentEditable={
+              <ContentEditable
+                aria-label="New text"
+                spellCheck
+                className="min-w-full whitespace-pre antialiased caret-paper-focus outline-none"
+              />
+            }
+            ErrorBoundary={LexicalErrorBoundary}
+          />
+        </div>
+        <TextBoxFrame
+          ref={outlineRef}
+          box={{ inset: -TEXT_OUTLINE_GAP }}
+          onStep={step}
+          onReturn={() => editor.focus()}
         />
         <SelectionAlwaysOnDisplay />
         <AutoFocusPlugin />
@@ -353,6 +364,7 @@ function Draft({
           </div>
         )}
       </div>
+      {guides}
       {anchor &&
         createPortal(
           <div

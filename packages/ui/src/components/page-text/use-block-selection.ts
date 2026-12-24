@@ -18,7 +18,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEditorServices } from "../../editor/hooks";
 import { setParagraphControls, useParagraphControls } from "../../state/paragraph-store";
-import { groupText } from "../../state/text-group-store";
+import { groupText, textGroupsOf } from "../../state/text-group-store";
 import { useToast } from "../../state/toast-store";
 import { registerEditFonts } from "../text-format/register-edit-fonts";
 import type { RunStyle } from "../text-format/text-runs";
@@ -70,9 +70,16 @@ export function useBlockSelection({ pageId, objects, units, editing, active }: B
   /** @param ids The selected lines. @param minimum The minimum size for formatting. @returns Nothing. */
   const select = useCallback((ids: readonly string[], minimum = 2) => setSelection({ ids, minimum }), []);
   const byId = useMemo(() => new Map(objects.map((object) => [object.id, object])), [objects]);
-  const surviving = selection.ids.filter((id) => byId.has(id));
+  const { joined } = textGroupsOf(pageId);
+  const surviving = [
+    ...new Set(
+      selection.ids.flatMap((id) =>
+        byId.has(id) ? [id] : (joined.find((group) => group.includes(id)) ?? []).filter((alias) => byId.has(alias)),
+      ),
+    ),
+  ];
   if (!active && selection.ids.length) select(EMPTY_IDS);
-  else if (surviving.length !== selection.ids.length) {
+  else if (surviving.length !== selection.ids.length || surviving.some((id, index) => id !== selection.ids[index])) {
     select(surviving.length >= selection.minimum ? surviving : EMPTY_IDS, selection.minimum);
   }
   const ids = active && !editing ? selection.ids : EMPTY_IDS;

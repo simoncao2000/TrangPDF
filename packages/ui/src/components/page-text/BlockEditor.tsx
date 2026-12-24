@@ -1,6 +1,8 @@
 import {
+  blockEdges,
   CSS_PIXELS_PER_POINT,
   editableBlock,
+  resizeBlock,
   runsSignature,
   type EditableBlock,
   type PageFrame,
@@ -30,19 +32,15 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useEditorServices } from "../../editor/hooks";
 import { useMediaQuery } from "../../hooks/use-media-query";
 import { documentChoiceId } from "../text-format/font-model";
-import {
-  TEXT_FRAME_CLASS,
-  TEXT_FRAME_DASH,
-  TEXT_FRAME_RADIUS,
-  TEXT_FRAME_STROKE,
-  TEXT_OUTLINE_GAP,
-  textFrameRect,
-} from "../text-format/frame-edge";
+import { TEXT_OUTLINE_GAP, textFrameRect } from "../text-format/frame-edge";
 import { screenBoxOf } from "../text-format/snap-guides";
-import { penOffset, useFrameMove } from "../text-format/FrameEdges";
+import { pageSides, scaleGrowth, textBoxRect, type Edges } from "../text-format/text-box-geometry";
+import { LeftBehind, TextBoxFrame } from "../text-format/TextBoxFrame";
+import { penOffset, useTextBox, useTextGrowth } from "../text-format/use-text-box";
 import { PageTextCover } from "../text-format/PageTextCover";
 import { registerEditFonts } from "../text-format/register-edit-fonts";
-import { runFamily, type RunStyle } from "../text-format/text-runs";
+import { fitEditorRuns, measurePdfRuns } from "../text-format/run-fit";
+import { editedPageTextRuns, runFamily, type RunStyle } from "../text-format/text-runs";
 import { useTextStyleDraft } from "../text-format/use-text-style";
 import { blockLeft, inkEdge, localRect, type EditorView } from "./block-geometry";
 import { $loadBlock, blockPieces, editedItems, keepOriginalLines } from "./block-lexical";
@@ -85,7 +83,7 @@ interface BlockEditorProps {
 export function BlockEditor(props: BlockEditorProps) {
   const { block, objects, pageId } = props;
   const { session } = useEditorServices();
-  const [editable] = useState(() => editableBlock(block, objects));
+  const [editable] = useState(() => editableBlock(block, objects, props.frame.cropBox));
   const [pieces] = useState(() => blockPieces(editable));
   const [source] = useState(() => pieces.map(({ run }) => run));
   const [defaults] = useState<RunStyle>(() => {
@@ -112,11 +110,34 @@ export function BlockEditor(props: BlockEditorProps) {
 }
 
 /**
+ * Finds where a lone line's baseline falls: its fitted runs are boxes of their own, so it is read from the line
+ * itself. The editor watches its own content, so a copy beside it is measured.
+ * @param paragraph The line.
+ * @param host An element outside the editor's content.
+ * @param view The editor's scale and turn.
+ * @returns A box standing on the baseline, from the line's top left.
+ */
+function baselineOfCopy(paragraph: HTMLElement, host: HTMLElement, view: EditorView) {
+  const copy = paragraph.cloneNode(true) as HTMLElement;
+  copy.style.position = "absolute";
+  copy.style.visibility = "hidden";
+  for (const { style } of copy.querySelectorAll<HTMLElement>("[data-lexical-text]")) style.lineHeight ||= "0";
+  const mark = document.createElement("span");
+  mark.style.display = "inline-block";
+  copy.prepend(mark);
+  host.append(copy);
+  const found = localRect(mark, copy, view);
+  copy.remove();
+  return found;
+}
+
+/**
  * Makes Enter and pasted line breaks start a new paragraph, and pastes plain text only.
  * @param editor The editor.
+ * @param commitLine Given for a lone line: Enter commits it and pasted line breaks become spaces.
  * @returns Nothing.
  */
-function usePlainParagraphs(editor: LexicalEditor): void {
+function usePlainParagraphs(editor: LexicalEditor, commitLine?: () => void): void {
   useEffect(
     () =>
       mergeRegister(
@@ -126,16 +147,26 @@ function usePlainParagraphs(editor: LexicalEditor): void {
           COMMAND_PRIORITY_HIGH,
         ),
         editor.registerCommand(
+          INSERT_PARAGRAPH_COMMAND,
+          () => {
+            if (!commitLine) return false;
+            queueMicrotask(commitLine);
+            return true;
+          },
+          COMMAND_PRIORITY_HIGH,
+        ),
+        editor.registerCommand(
           PASTE_COMMAND,
           (event) => {
             if (!$isRangeSelection($getSelection()) || !("clipboardData" in event) || !event.clipboardData)
               return false;
             event.preventDefault();
-            const lines = event.clipboardData
-              .getData("text/plain")
-              .replaceAll("\0", "")
-              .trimEnd()
-              .split(/\r\n?|\n/);
+            const value = event.clipboardData.getData("text/plain").replaceAll("\0", "");
+            if (commitLine) {
+              $getSelection()!.insertText(value.replace(/\r\n?|\n/g, " "));
+              return true;
+            }
+            const lines = value.trimEnd().split(/\r\n?|\n/);
             for (const [index, line] of lines.entries()) {
               // Inserting a paragraph replaces the selection.
               const selection = $getSelection();
@@ -149,7 +180,7 @@ function usePlainParagraphs(editor: LexicalEditor): void {
           COMMAND_PRIORITY_HIGH,
         ),
       ),
-    [editor],
+    [editor, commitLine],
   );
 }
 
@@ -185,15 +216,39 @@ function Draft({
   const probe = useRef<HTMLSpanElement>(null);
   const finished = useRef(false);
   const outline = textFrameRect(block.bounds, frame);
+  const loneLine = block.lines.length === 1;
   const first = editable.items[0]?.source[0];
   const firstLine = objects.find(({ id }) => id === first?.ids[0]);
-  const movement = useFrameMove({
-    inset: TEXT_OUTLINE_GAP,
+  const { bounds } = block;
+  const opened = useRef<HTMLDivElement>(null);
+  /** The outline as drawn, in layout pixels, and its column in points when the box is sized. */
+  const drawn = useRef({ left: 0, width: 0, scale: 1, gap: 0 });
+  const { outlineRef, offset, offsetRef, column, step, guides } = useTextBox({
     lines: objects,
     frame,
     skip: block.lineIds,
-    ...(firstLine ? { origin: penOffset(screenBoxOf(firstLine, frame), outline) } : {}),
+    ...(firstLine && {
+      origin: penOffset(screenBoxOf(firstLine, frame), {
+        x: outline.x + TEXT_OUTLINE_GAP,
+        y: outline.y + TEXT_OUTLINE_GAP,
+      }),
+    }),
+    resize: {
+      /** @returns The edges the outline shows. */
+      shown: () => {
+        const { left, width, scale, gap } = drawn.current;
+        return { left: bounds.x + left / scale, right: bounds.x + (left + width - 2 * gap) / scale };
+      },
+      /** @param from The edges before. @param side The one that moved. @param dx How far. @returns The new edges. */
+      apply: (from: Edges, side: keyof Edges, dx: number) => {
+        const { x, width } = frame.cropBox;
+        const to = Math.min(x + width, Math.max(x, from[side] + dx));
+        // The box itself knows how narrow it may get.
+        return blockEdges(resizeBlock(resizeBlock(editable, from), { ...from, [side]: to }));
+      },
+    },
   });
+  const shaped = useMemo(() => (column ? resizeBlock(editable, column) : editable), [editable, column]);
   const pixels = frame.zoom * CSS_PIXELS_PER_POINT;
   const touch = useMediaQuery(TOUCH_POINTER_QUERY);
   const inflate = focusZoomFactor(defaults.fontSize * pixels, touch);
@@ -207,17 +262,42 @@ function Draft({
     ...editable.items.flatMap(({ marker }) => (marker ? [marker.run] : [])),
   ]);
   const facesReady = useSourceFaces(session, pageId, faceRuns);
-  const moved = movement.offset.x !== 0 || movement.offset.y !== 0;
-  const view = useMemo<EditorView>(
-    // Fonts that finish loading change every width, so they lay the text out again.
-    () => ({ scale, inflate, rotation: frame.rotation, facesReady, moved, tracking: new Map() }),
-    [scale, inflate, frame.rotation, facesReady, moved],
-  );
+  const moved = offset.x !== 0 || offset.y !== 0;
+  const redrawn = moved || column !== null;
+  const left = blockLeft(editable);
+  const textLeft = blockLeft(shaped);
+  const right = left + shaped.right - textLeft;
+  const fixed = !!shaped.fixedWidth;
+  const rewrap = column !== null;
+  const view = useMemo<EditorView>(() => {
+    const geometry = {
+      scale,
+      inflate,
+      rotation: frame.rotation,
+      // Fonts that finish loading change every width, so they lay the text out again.
+      facesReady,
+      redrawn,
+      right,
+      fixed,
+      rewrap,
+      tracking: new Map(),
+    };
+    const runs = firstLine?.runs;
+    const unchanged = runs?.length === source.length && runs.every(({ text }, index) => text === source[index]!.text);
+    const ctx = facesReady && loneLine && unchanged ? document.createElement("canvas").getContext("2d") : null;
+    if (!ctx || !firstLine) return geometry;
+    const metrics = measurePdfRuns(ctx, runs!, scale, faceId);
+    return {
+      ...geometry,
+      lineFit: {
+        inkLeft: firstLine.bounds.x,
+        /** @param paragraph The draft line. @returns Nothing. */
+        fit: (paragraph: HTMLElement) => fitEditorRuns(paragraph, ctx, metrics, firstLine.bounds.width * scale),
+      },
+    };
+  }, [scale, inflate, frame.rotation, facesReady, redrawn, right, fixed, rewrap, loneLine, firstLine, source, faceId]);
   useEffect(() => keepOriginalLines(editor), [editor]);
-  usePlainParagraphs(editor);
   const { items, latest, tops, growth, change } = useBlockItems(editor, editable, view);
-  const markInteracted = usePlacedCaret(editor, clickPoint, facesReady);
-  useRevealOnTouch(editor, touch);
   const background = usePaperColour(
     overlay,
     {
@@ -228,16 +308,20 @@ function Draft({
     },
     defaults.color,
   );
-  const left = blockLeft(editable);
   const gap = TEXT_OUTLINE_GAP * inflate;
-  const { bounds } = block;
   const baseline = (bounds.y + bounds.height - editable.baseline) * scale + gap;
 
   useLayoutEffect(() => {
     if (!text.current || !probe.current) return;
-    const mark = localRect(probe.current, text.current, view);
+    const paragraph = loneLine && editor.getRootElement()?.firstElementChild;
+    const mark = paragraph
+      ? baselineOfCopy(paragraph as HTMLElement, text.current, view)
+      : localRect(probe.current, text.current, view);
     text.current.style.top = `${baseline - mark.y - mark.height}px`;
-  }, [baseline, view]);
+  }, [baseline, editor, loneLine, view]);
+  const markInteracted = usePlacedCaret(editor, clickPoint, facesReady);
+  useRevealOnTouch(editor, touch);
+  const textGrowth = useTextGrowth(editor, opened, view, facesReady);
 
   /** @param keep Whether to commit the draft. @returns Nothing. */
   const finish = useCallback(
@@ -248,33 +332,40 @@ function Draft({
         onDone(null);
         return;
       }
-      const edited = editedItems(editor.getEditorState(), latest.current, { source, defaults });
+      const state = editor.getEditorState();
+      const edited = loneLine
+        ? [{ ...editable.items[0]!, runs: editedPageTextRuns(state, source, defaults) }]
+        : editedItems(state, latest.current, { source, defaults });
       const same =
         edited.length === editable.items.length &&
         edited.every(({ runs }, index) => runsSignature(runs) === runsSignature(editable.items[index]!.runs));
-      const draft = { offset: movement.offsetRef.current, growth: growth / scale };
-      if (same) {
+      const draft = { offset: offsetRef.current, growth: growth / scale };
+      if (same && !column) {
         onDone({ ...draft, block: null });
         return;
       }
       // Words are placed one by one, so no face has to write a blank, and unchanged items need no font at all.
-      const before = new Set(editable.items.map((item) => runsSignature(item.runs)));
+      // A resized box is written again as a whole.
+      const before = new Set(column ? [] : editable.items.map((item) => runsSignature(item.runs)));
       const runs = edited
         .filter((item) => !before.has(runsSignature(item.runs)))
         .flatMap((item) => item.runs.map((run) => ({ ...run, text: run.text.replace(/\s+/gu, "") })))
         .filter(({ text }) => text);
+      const written = { ...editable, items: edited };
       const commit = registerEditFonts(session, pageId, runs).then(() =>
-        onDone({ ...draft, block: { ...editable, items: edited } }),
+        onDone({ ...draft, block: column ? resizeBlock(written, column) : written }),
       );
       onPendingCommit?.(commit);
     },
     [
+      column,
       defaults,
       editable,
       editor,
       growth,
       latest,
-      movement.offsetRef,
+      loneLine,
+      offsetRef,
       onDone,
       onPendingCommit,
       pageId,
@@ -284,9 +375,25 @@ function Draft({
     ],
   );
 
-  const { offset } = movement;
+  /** @returns Nothing. */
+  const commitLine = useCallback(() => finish(true), [finish]);
+  usePlainParagraphs(editor, loneLine ? commitLine : undefined);
   const edge = change && inkEdge(editable, change);
   const coverTop = edge === undefined || edge === null ? 0 : (bounds.y + bounds.height - edge) * scale + gap;
+  const sized = shaped.fixedWidth ? blockEdges(shaped) : undefined;
+  // Text that starts at the column's left never reaches further left; only centred and right aligned text does.
+  const anchored = editable.items.every(({ align }) => align === "left" || align === "justify");
+  const grown = scaleGrowth(anchored ? { ...textGrowth, left: 0 } : textGrowth, scale);
+  const rect = textBoxRect({ width: width * inflate, height: height * inflate }, grown, {
+    page: pageSides(bounds, frame, scale, gap),
+    column: sized && {
+      left: (sized.left - bounds.x) * scale,
+      right: (sized.right - bounds.x) * scale + 2 * gap,
+    },
+  });
+  useLayoutEffect(() => {
+    drawn.current = { left: rect.left, width: rect.width, scale, gap };
+  });
   return (
     <div
       ref={overlay}
@@ -295,19 +402,7 @@ function Draft({
       className="absolute z-4"
       style={{ left: outline.x + offset.x, top: outline.y + offset.y }}
     >
-      {moved && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute"
-          style={{
-            left: -offset.x,
-            top: -offset.y,
-            width: outline.width,
-            height: outline.height,
-            backgroundColor: background,
-          }}
-        />
-      )}
+      {redrawn && <LeftBehind offset={offset} width={outline.width} height={outline.height} colour={background} />}
       <PageTextCover
         background="transparent"
         width={width}
@@ -323,47 +418,39 @@ function Draft({
             height: height * inflate,
             fontFamily: runFamily(editable.items[0]!.runs[0]!, faceId),
             fontSize: defaults.fontSize * scale,
+            // Keep the PDF ink visible while the draft waits for its source faces.
+            opacity: facesReady ? undefined : 0,
           } as CSSProperties
         }
         onPointerDownCapture={markInteracted}
-        onKeyDownCapture={(event) => {
-          markInteracted();
-          const commit = event.key === "Enter" && (event.metaKey || event.ctrlKey);
-          if (event.nativeEvent.isComposing || (event.key !== "Escape" && !commit)) return;
-          event.preventDefault();
-          event.stopPropagation();
-          finish(commit);
-        }}
       >
-        {change && !moved && (
+        {change && !redrawn && (
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-x-0 bottom-0"
             style={{ top: coverTop, backgroundColor: background }}
           />
         )}
-        <div className="absolute inset-x-0 top-0" style={{ height: height * inflate + growth }}>
-          {movement.edges}
-          <svg aria-hidden="true" className="pointer-events-none absolute inset-0 size-full overflow-visible">
-            <rect
-              data-text-editor-outline=""
-              width="100%"
-              height="100%"
-              className={TEXT_FRAME_CLASS}
-              rx={TEXT_FRAME_RADIUS}
-              strokeWidth={TEXT_FRAME_STROKE * inflate}
-              strokeDasharray={TEXT_FRAME_DASH}
-            />
-          </svg>
-        </div>
+        <div
+          ref={opened}
+          aria-hidden="true"
+          className="pointer-events-none absolute top-0 left-0"
+          style={{ width: width * inflate, height: height * inflate }}
+        />
         <div
           ref={text}
           className="absolute"
           style={{
-            left: (left - bounds.x) * scale + gap,
-            width: (editable.right - left) * scale,
-            // Keep the PDF ink visible while the draft waits for its source faces.
-            opacity: facesReady ? undefined : 0,
+            left: (textLeft - bounds.x) * scale + gap,
+            width: (right - left) * scale,
+          }}
+          onKeyDownCapture={(event) => {
+            markInteracted();
+            const commit = event.key === "Enter" && (loneLine || event.metaKey || event.ctrlKey);
+            if (event.nativeEvent.isComposing || (event.key !== "Escape" && !commit)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            finish(commit);
           }}
         >
           <div
@@ -376,12 +463,13 @@ function Draft({
           <RichTextPlugin
             contentEditable={
               <ContentEditable
-                aria-label="Paragraph text"
-                aria-multiline
+                aria-label={loneLine ? "Page text" : "Paragraph text"}
+                aria-multiline={!loneLine}
+                enterKeyHint={loneLine ? "done" : undefined}
                 spellCheck
                 className={
                   "relative min-w-full whitespace-pre-wrap antialiased caret-paper-focus outline-none " +
-                  "[overflow-wrap:normal] [&_[data-lexical-text]]:leading-[0]"
+                  "[&_[data-lexical-text]]:leading-[0] [&_[data-rewrap]_[data-lexical-text]]:whitespace-pre-wrap!"
                 }
               />
             }
@@ -389,10 +477,25 @@ function Draft({
           />
           <BlockMarkers items={items} tops={tops} change={change} scale={scale} left={left} faceId={faceId} />
         </div>
+        <TextBoxFrame
+          ref={outlineRef}
+          box={rect}
+          inflate={inflate}
+          resizable
+          onStep={step}
+          onReturn={() => editor.focus()}
+        />
         <SelectionAlwaysOnDisplay />
         <AutoFocusPlugin />
       </PageTextCover>
-      <PageTextControls editor={editor} pageId={pageId} revision={revision} offset={offset} finish={finish} />
+      {guides}
+      <PageTextControls
+        editor={editor}
+        pageId={pageId}
+        revision={revision}
+        box={JSON.stringify([offset, rect])}
+        finish={finish}
+      />
     </div>
   );
 }

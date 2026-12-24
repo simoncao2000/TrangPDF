@@ -10,6 +10,25 @@ export interface Anchor {
   readonly dock: number;
 }
 
+/** The least room above the text box that still takes the format bar, and below it. */
+const BAR_ROOM = 54;
+
+/**
+ * @param root The editable block.
+ * @param caret Where the caret or draft is.
+ * @returns What the format bar keeps clear of: the whole text box with its grip and handles, or only the caret when
+ * the box leaves no room on either side.
+ */
+function clearOfFrame(root: HTMLElement, caret: DOMRect): Pick<DOMRect, "left" | "top" | "bottom"> {
+  const editor = root.closest("[data-page-text-editor], [data-added-text-editor]");
+  const parts = editor?.querySelectorAll("[data-text-editor-outline], [data-text-box-control]");
+  if (!parts?.length) return caret;
+  const boxes = Array.from(parts, (part) => part.getBoundingClientRect());
+  const top = Math.min(caret.top, ...boxes.map((box) => box.top));
+  const bottom = Math.max(caret.bottom, ...boxes.map((box) => box.bottom));
+  return top >= BAR_ROOM || bottom + BAR_ROOM <= window.innerHeight ? { left: caret.left, top, bottom } : caret;
+}
+
 /**
  * Reads the browser's selection position and the visible bottom edge above the keyboard.
  * @param root The editable block.
@@ -19,12 +38,13 @@ export function anchorOf(root: HTMLElement): Anchor {
   const selection = window.getSelection();
   const range = selection?.rangeCount && root.contains(selection.anchorNode) ? selection.getRangeAt(0) : null;
   const start = range?.getClientRects()[0];
-  const rect = start && (start.height || start.width) ? start : root.getBoundingClientRect();
+  const caret = start && (start.height || start.width) ? start : root.getBoundingClientRect();
+  const rect = clearOfFrame(root, caret);
   const viewport = window.visualViewport;
   return {
     left: rect.left,
     top: rect.top,
-    bottom: start ? (range?.getBoundingClientRect().bottom ?? rect.bottom) : rect.bottom,
+    bottom: rect === caret && start ? (range?.getBoundingClientRect().bottom ?? rect.bottom) : rect.bottom,
     dock: viewport ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0,
   };
 }
