@@ -30,7 +30,7 @@ import { useEditorServices } from "../../editor/hooks";
 import { isDrawingTool, useAnnotationUi } from "../../state/annotation-store";
 import type { PageDrawInfo } from "../viewer/use-page-geometry";
 import { annotationName } from "./annotation-display";
-import { annotationPages, keepInside, landOn, pageAt } from "./annotation-pages";
+import { annotationPages, canChangePage, keepInside, landOn, pageAt } from "./annotation-pages";
 import { AnnotationShape } from "./AnnotationShape";
 import { DrawingSurface } from "./DrawingSurface";
 import { TextBoxEditor } from "./TextBoxEditor";
@@ -109,7 +109,7 @@ export function AnnotationLayer({ page, zoom, width, height }: AnnotationLayerPr
     (before: EditableAnnotation, after: EditableAnnotation, droppedAt?: ScreenPoint) => {
       const target = droppedAt && pageAt(droppedAt);
       if (!droppedAt || target?.pageId === page.id) return commit(before, after);
-      if (!target) return commit(before, keepInside(after, frame.cropBox));
+      if (!target || !canChangePage(before)) return commit(before, keepInside(after, frame.cropBox));
       const { left, top } = layer.current!.getBoundingClientRect();
       const landed = landOn(after, { pageId: page.id, frame, origin: { x: left, y: top } }, target);
       const annotation = { ...landed, id: crypto.randomUUID() };

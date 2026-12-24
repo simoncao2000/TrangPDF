@@ -1,5 +1,6 @@
 /** Dropping a dragged annotation: which page is under the pointer, and where on it the annotation lands. */
 import {
+  isSignature,
   moveAnnotation,
   pdfRectToScreen,
   screenToPdf,
@@ -20,18 +21,39 @@ export interface PageOnScreen {
 export const annotationPages = new WeakMap<Element, Omit<PageOnScreen, "origin">>();
 
 /**
+ * Whether an annotation may move to another page. The move writes it again from its record, which holds all
+ * of a signature or an image placed here, but not every detail of a mark made in another app.
+ * @param annotation The annotation.
+ * @returns True for signatures and placed images.
+ */
+export function canChangePage(annotation: EditableAnnotation): boolean {
+  return annotation.kind === "image" || isSignature(annotation);
+}
+
+/**
  * Finds the page under a point. It compares boxes, because a dragged annotation is itself under the pointer.
  * @param point Client coordinates.
- * @returns The page, or `null` between and beside pages.
+ * @returns The page, or `null` between and beside pages and where the viewer does not show them.
  */
 export function pageAt(point: ScreenPoint): PageOnScreen | null {
   for (const layer of document.querySelectorAll("[data-annotation-page]")) {
     const page = annotationPages.get(layer);
     const box = layer.getBoundingClientRect();
-    const inside = point.x >= box.left && point.x < box.right && point.y >= box.top && point.y < box.bottom;
-    if (page && inside) return { ...page, origin: { x: box.left, y: box.top } };
+    const viewer = layer.closest("[data-document-pages]")?.getBoundingClientRect();
+    if (page && isIn(box, point) && (!viewer || isIn(viewer, point)))
+      return { ...page, origin: { x: box.left, y: box.top } };
   }
   return null;
+}
+
+/**
+ * Whether a box holds a point.
+ * @param box A box in client coordinates.
+ * @param point A point in client coordinates.
+ * @returns True inside it and on its top and left edges.
+ */
+function isIn(box: DOMRect, point: ScreenPoint): boolean {
+  return point.x >= box.left && point.x < box.right && point.y >= box.top && point.y < box.bottom;
 }
 
 /**
