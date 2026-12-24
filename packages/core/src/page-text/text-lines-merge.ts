@@ -39,8 +39,8 @@ export function baselineOf(object: PageTextObject): number {
 }
 
 /**
- * Merges one baseline's fragments into lines, left to right.
- * @param row The fragments sharing a baseline.
+ * Merges one paragraph's fragments on one baseline into lines, left to right.
+ * @param row The fragments, all of one wrapped paragraph or all as the file drew them.
  * @param options The tolerances.
  * @returns The fragments of each resulting line.
  */
@@ -49,14 +49,7 @@ function chainRow(row: readonly PageTextObject[], options: LineMergeOptions): Pa
   let right = -Infinity;
   for (const fragment of [...row].sort((a, b) => a.bounds.x - b.bounds.x)) {
     const current = lines.at(-1);
-    const em = Math.max(fragment.fontSize, current?.at(-1)?.fontSize ?? 0);
-    const loneMarker = current?.length === 1 && LONE_MARKER.test(current[0]!.text);
-    const reach = (loneMarker ? options.markerGap : options.mergeGap) * em;
-    const wall = current?.at(-1)?.walls?.right;
-    const walled = wall !== undefined && wall <= fragment.bounds.x;
-    // A wrapped paragraph never runs into the text beside it. Only its bullet may still be the original object.
-    const foreign = !loneMarker && current?.at(-1)?.flow !== fragment.flow;
-    if (current && !walled && !foreign && fragment.bounds.x - right <= reach) {
+    if (current && reaches(current, right, fragment, options)) {
       current.push(fragment);
       right = Math.max(right, fragment.bounds.x + fragment.bounds.width);
     } else {
@@ -65,6 +58,58 @@ function chainRow(row: readonly PageTextObject[], options: LineMergeOptions): Pa
     }
   }
   return lines;
+}
+
+/**
+ * @param line The fragments of a line, left to right.
+ * @param right Where the line ends.
+ * @param next A fragment starting at or after the line's start.
+ * @param options The tolerances.
+ * @returns Whether the fragment belongs to the line: close enough to it, with no wall between them.
+ */
+function reaches(
+  line: readonly PageTextObject[],
+  right: number,
+  next: PageTextObject,
+  options: LineMergeOptions,
+): boolean {
+  const last = line.at(-1)!;
+  const loneMarker = line.length === 1 && LONE_MARKER.test(last.text);
+  const reach = (loneMarker ? options.markerGap : options.mergeGap) * Math.max(next.fontSize, last.fontSize);
+  const wall = last.walls?.right;
+  return !(wall !== undefined && wall <= next.bounds.x) && next.bounds.x - right <= reach;
+}
+
+/**
+ * Reads one baseline's lines. Each wrapped paragraph is read by itself, so it never runs into the text beside it or
+ * gets between the parts of another line. A bullet the file drew, which no other original text claims, may still be
+ * the one of a paragraph that starts on this row.
+ * @param row The fragments sharing a baseline.
+ * @param options The tolerances.
+ * @param begun The paragraphs that started on a higher row; this row's are added.
+ * @returns The fragments of each line, left to right.
+ */
+function readRow(row: readonly PageTextObject[], options: LineMergeOptions, begun: Set<string>): PageTextObject[][] {
+  const paragraphs = new Map<string | undefined, PageTextObject[]>();
+  for (const fragment of row) {
+    const paragraph = paragraphs.get(fragment.flow);
+    if (paragraph) paragraph.push(fragment);
+    else paragraphs.set(fragment.flow, [fragment]);
+  }
+  const originals = chainRow(paragraphs.get(undefined) ?? [], options);
+  paragraphs.delete(undefined);
+  const wrapped = [...paragraphs.values()].flatMap((members) => chainRow(members, options));
+  const starts = wrapped.filter((line) => !begun.has(line[0]!.flow!)).sort((a, b) => a[0]!.bounds.x - b[0]!.bounds.x);
+  for (const flow of paragraphs.keys()) begun.add(flow!);
+  const rest = originals.filter((line) => {
+    const [marker] = line;
+    if (line.length > 1 || !LONE_MARKER.test(marker!.text)) return true;
+    const owner = starts.find((start) => start[0]!.bounds.x >= marker!.bounds.x);
+    if (!owner || !reaches(line, marker!.bounds.x + marker!.bounds.width, owner[0]!, options)) return true;
+    owner.unshift(marker!);
+    return false;
+  });
+  return [...rest, ...wrapped].sort((a, b) => a[0]!.bounds.x - b[0]!.bounds.x);
 }
 
 /**
@@ -92,7 +137,8 @@ function rowsOf(fragments: readonly PageTextObject[], options: LineMergeOptions)
  * @returns The fragments of each line, left to right; lines come highest first.
  */
 export function mergeFragments(objects: readonly PageTextObject[]): PageTextObject[][] {
-  return rowsOf(objects, DEFAULT_LINE_MERGE_OPTIONS).flatMap((row) => chainRow(row, DEFAULT_LINE_MERGE_OPTIONS));
+  const begun = new Set<string>();
+  return rowsOf(objects, DEFAULT_LINE_MERGE_OPTIONS).flatMap((row) => readRow(row, DEFAULT_LINE_MERGE_OPTIONS, begun));
 }
 
 /**

@@ -293,3 +293,62 @@ it("keeps two wrapped boxes that cross as two boxes", () => {
   ]);
   expect(blocksOf([...upright, ...across])).toEqual(asBlocks(upright, across));
 });
+
+/**
+ * @param y The row.
+ * @param x Where it is drawn.
+ * @returns A bullet drawn as its own object, as many files write it.
+ */
+function looseBullet(y: number, x = 42): PageTextObject {
+  return setLine("●\u200b", x, y, 6);
+}
+
+/**
+ * @param objects A page's text fragments.
+ * @returns The text of each block, its lines' fragments run together.
+ */
+function textsOf(objects: readonly PageTextObject[]): string[] {
+  const text = new Map(objects.map((object) => [object.id, object.text]));
+  return detectTextBlocks(objects)
+    .map((block) => block.lines.map((line) => line.lineIds.map((id) => text.get(id)).join(" ")).join("\n"))
+    .sort();
+}
+
+it("leaves the next item's bullet alone on a wrapped item's later line", () => {
+  const item = wrapped("first", [
+    ["Count the stems beside the gate before noon and", 60, 700, 240],
+    ["write the number in the field book", 60, 688, 165],
+  ]);
+  const bullet = looseBullet(688);
+  expect(textsOf([looseBullet(700), ...item, bullet])).toEqual(
+    [`●\u200b ${item[0]!.text}\n${item[1]!.text}`, bullet.text].sort(),
+  );
+});
+
+it("gives an original bullet to the original text under a wrapped line", () => {
+  const item = wrapped("first", [
+    ["Count the stems beside the gate before noon and", 60, 700, 240],
+    ["write the number in the field book", 50, 688, 165],
+  ]);
+  const next = setLine("Close the gate on the way out", 60, 688, 150);
+  expect(textsOf([looseBullet(700), ...item, looseBullet(688), next])).toEqual(
+    expect.arrayContaining([`●\u200b ${next.text}`, `●\u200b ${item[0]!.text}\n${item[1]!.text}`]),
+  );
+});
+
+it("gives the bullet to the item that starts in a row, not to the one running through it", () => {
+  const item = wrapped("first", [
+    ["Count the stems beside the gate before noon and", 60, 700, 240],
+    ["write the number in the field book", 60, 688, 165],
+  ]);
+  const next = wrapped("next", [["Close the gate on the way out", 60, 688, 150]]);
+  expect(textsOf([looseBullet(700), ...item, looseBullet(688), ...next])).toContain(`●\u200b ${next[0]!.text}`);
+});
+
+it("keeps two wrapped items side by side, each with its own bullet", () => {
+  const left = wrapped("left", [["Count the stems", 60, 700, 90]]);
+  const right = wrapped("right", [["Close the gate", 318, 700, 90]]);
+  expect(textsOf([looseBullet(700), ...left, looseBullet(700, 300), ...right])).toEqual(
+    [`●\u200b ${left[0]!.text}`, `●\u200b ${right[0]!.text}`].sort(),
+  );
+});

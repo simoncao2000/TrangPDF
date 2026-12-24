@@ -571,6 +571,36 @@ def huge():
     print(path)
 
 
+def loose_bullets():
+    """A two-level list whose bullets are text objects of their own, each ending in a zero-width space."""
+    ops = []
+
+    def write(font, x, y, text):
+        ops.append(f"BT /{font} 11 Tf {x} {y} Td {text} Tj ET")
+
+    write("F1", 42, 730, "(Field notes for the orchard)")
+    items = [
+        (1, ["Count the young trees along the south wall"]),
+        (1, ["Note which branches lost their blossom in the frost and", "mark each of them with a short length of red twine"]),
+        (2, ["Start beside the old pump"]),
+        (2, ["Finish at the far stile before the light goes"]),
+        (1, ["Water the seedlings in the long bed twice, once early in", "the morning and once again after the sun is down"]),
+        (1, ["Close the gate on the way out"]),
+    ]
+    y = 704
+    for level, lines in items:
+        left = 24 + 18 * level
+        write("F2", left, y, f"<{level:02X}03>")
+        for line in lines:
+            write("F1", left + 18, y, f"({line})")
+            y -= 14
+    write("F1", 42, y - 20, "(The ladder stays in the shed until the pruning is done.)")
+    fonts = "/Font << /F1 5 0 R /F2 6 0 R >>"
+    bullet_font = ("<< /Type /Font /Subtype /Type1 /BaseFont /Symbol /FirstChar 1 /LastChar 3 /Widths [350 400 0] "
+                   "/Encoding << /Type /Encoding /Differences [1 /bullet /degree /space] >> /ToUnicode 7 0 R >>")
+    return page("\n".join(ops), fonts, (HELV, bullet_font, unicode_map("\u25cf\u25cb\u200b", 2)))
+
+
 def main():
     """Select builders without touching other fixtures or the founder's performance sample."""
     builders = {
@@ -583,6 +613,7 @@ def main():
         "fonts-type3": type3, "text-in-form-xobject": form_xobject,
         "text-rotated-and-scaled": transforms, "text-rtl-arabic": arabic,
         "text-tagged-letters": tagged_letters,
+        "text-loose-bullets": loose_bullets,
         "text-blocks": partial(canvas_pdf, text_blocks.draw),
         "text-tight-kerning": partial(text_pdf, b"BT /F1 32 Tf 48 650 Td 5 Tw [(A) 110 (V A) 85 (T tide)] TJ ET", HELV),
         "pages-mixed-sizes": partial(page_boxes, "sizes"), "pages-rotated": partial(page_boxes, "rotate"),
