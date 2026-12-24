@@ -1,9 +1,11 @@
 import {
   addPageText,
+  composeCommands,
   editPageBlock,
   editPageText,
   moveBlock,
   movePageText,
+  movePageTextLines,
   type DocumentSession,
   type EditableBlock,
   type PageTextObject,
@@ -69,11 +71,19 @@ export function commitBlockDraft(
   ids: readonly string[],
   { block, delta }: { block: EditableBlock; delta: PdfPoint },
 ) {
-  const placed = delta.x || delta.y ? moveBlock(block, delta) : block;
-  session.dispatch((content) =>
-    editPageBlock(content, pageId, placed, (added) => {
+  const moving = delta.x !== 0 || delta.y !== 0;
+  const placed = moving ? moveBlock(block, delta) : block;
+  session.dispatch((content) => {
+    const edit = editPageBlock(content, pageId, placed, (added) => {
       if (placed.items.length === 1) groupText(pageId, [...ids, ...added], true);
       else regroupText(pageId, ids);
-    }),
-  );
+    });
+    if (!moving) return edit;
+    const shift = movePageTextLines(
+      content,
+      pageId,
+      ids.map((id) => ({ id, dx: delta.x, dy: delta.y })),
+    );
+    return composeCommands(edit.label, [shift, edit]);
+  });
 }

@@ -1,6 +1,5 @@
 import { beforeAll, describe, expect, it } from "bun:test";
 import { editableBlock } from "../page-text/block-items";
-import { moveBlock } from "../page-text/block-layout";
 import { detectTextBlocks } from "../page-text/text-blocks";
 import { pdfiumWasm } from "../testing/fixtures";
 import { PdfiumEngine } from "./pdfium-engine";
@@ -96,6 +95,234 @@ function value<T>(result: { ok: true; value: T } | { ok: false; error: string })
 }
 
 const cells = "BT /F1 10 Tf 1 0 0 1 40 100 Tm (Qty) Tj ET\nBT /F1 10 Tf 1 0 0 1 60 100 Tm (5) Tj ET\n";
+
+const overlappingLines =
+  [
+    "BT /F1 10 Tf 40 100 Td (A) Tj 6 0 Td (B) Tj 9 0 Td (CD) Tj ET",
+    "BT /F1 10 Tf 43 120 Td (W) Tj 6 0 Td (X) Tj 6 0 Td (YZ) Tj ET",
+  ].join("\n") + "\n";
+
+const coincidentLines = overlappingLines.replace(/43 120 Td.*ET/, "40 120 Td (A) Tj 6 0 Td (B) Tj 9 0 Td (CD) Tj ET");
+const singleObjectLines = "BT /F1 10 Tf 40 100 Td (AB CD) Tj 0 20 Td (AB CD) Tj ET\n";
+const overlaps = [
+  ["overlapping", overlappingLines, 19.5, "WXYZ"],
+  ["coincident identical", coincidentLines, 20, "AB CD"],
+  ["coincident single-object", singleObjectLines, 20, "AB CD"],
+] as const;
+
+it.each(overlaps)("keeps %s lines intact after a move onto the same baseline and back", (_, pdf, dy, other) => {
+  const { docId } = value(engine.open(textPage(pdf, 240)));
+  const at = { docId, pageIndex: 0 };
+  try {
+    const before = value(engine.getTextObjects(at));
+    expect(before.map(({ text }) => text)).toEqual(["AB CD", other]);
+    const [moving, neighbor] = before;
+    const rendered = value(engine.renderTextObject(at, moving!.id, 2));
+    value(engine.movePageText(at, moving!.id, 0, dy));
+    const after = value(engine.getTextObjects(at));
+    expect(after.map(({ id, text }) => ({ id, text }))).toEqual(before.map(({ id, text }) => ({ id, text })));
+    expect(after[1]).toEqual(neighbor);
+    expect(value(engine.renderTextObject(at, moving!.id, 2))).toEqual(rendered);
+    value(engine.movePageText(at, moving!.id, 0, -dy));
+    expect(value(engine.getTextObjects(at))).toEqual(before);
+  } finally {
+    engine.close(docId);
+  }
+});
+
+it.each(overlaps)("preserves %s ink on reopen even if the baseline is regrouped", (_, pdf, dy) => {
+  const { docId } = value(engine.open(textPage(pdf, 240)));
+  const at = { docId, pageIndex: 0 };
+  const size = { width: 320, height: 240 };
+  try {
+    const [moving] = value(engine.getTextObjects(at));
+    value(engine.movePageText(at, moving!.id, 0, dy));
+    const reopened = value(engine.open(value(engine.assemble([{ ...at, rotation: 0 }])))).docId;
+    try {
+      const savedAt = { ...at, docId: reopened };
+      expect(value(engine.getTextObjects(savedAt)).length).toBeGreaterThan(0);
+      expect(value(engine.renderPage(savedAt, size)).pixels).toEqual(value(engine.renderPage(at, size)).pixels);
+    } finally {
+      engine.close(reopened);
+    }
+  } finally {
+    engine.close(docId);
+  }
+});
+
+it("opens old leaked marks as native text and leaves them alone across a move and save", () => {
+  const leaked = "/P <</MCID 0>> BDC /TrangPDFLine <</id (leaked) /gap -1>> BDC\n";
+  const { docId } = value(engine.open(textPage(leaked + overlappingLines + "EMC EMC\n", 240)));
+  const at = { docId, pageIndex: 0 };
+  try {
+    const before = value(engine.getTextObjects(at));
+    expect(before.map(({ text }) => text)).toEqual(["AB CD", "WXYZ"]);
+    value(engine.movePageText(at, before[0]!.id, 9, -20));
+    const reopened = value(engine.open(value(engine.assemble([{ ...at, rotation: 0 }])))).docId;
+    try {
+      expect(value(engine.getTextObjects({ ...at, docId: reopened })).map(({ text }) => text)).toEqual([
+        "AB CD",
+        "WXYZ",
+      ]);
+    } finally {
+      engine.close(reopened);
+    }
+  } finally {
+    engine.close(docId);
+  }
+});
+
+it.each(["edited", "undone"] as const)("reads a line by position after an old %s edit leaked its mark", (state) => {
+  /** @param x Where it starts. @param y Its baseline. @param text What it says. @returns One text object. */
+  const word = (x: number, y: number, text: string): string => `BT /F1 10 Tf ${x} ${y} Td (${text}) Tj ET\n`;
+  const mark = "/TrangPDFLine <</id (x) /gap 6>> BDC\n";
+  // The old layout: one tagged section holds the leaked mark, and the letters it wrote hold the same id.
+  const written = mark + word(76, 100, "Y") + "EMC\n" + mark + word(88, 100, "ee") + "EMC\n";
+  const kept = state === "undone" ? word(76, 100, "Y") + word(88, 100, "ee") : "";
+  const shared = "/P <</MCID 0>> BDC " + mark + word(40, 100, "SUMMAR") + kept + word(40, 70, "Plot 27") + "EMC EMC\n";
+  const stream = shared + (state === "edited" ? written : "");
+  const { docId } = value(engine.open(textPage(stream, 240)));
+  const at = { docId, pageIndex: 0 };
+  try {
+    const before = value(engine.getTextObjects(at));
+    expect(before.map(({ text }) => text).sort()).toEqual(["Plot 27", "SUMMARY ee"]);
+    const line = before.find(({ text }) => text.startsWith("SUMMARY"))!;
+    value(engine.movePageText(at, line.id, 9, -5));
+    const after = value(engine.getTextObjects(at));
+    expect(after.filter(({ id }) => id !== line.id)).toEqual(before.filter(({ id }) => id !== line.id));
+    const reopened = value(engine.open(value(engine.assemble([{ ...at, rotation: 0 }])))).docId;
+    try {
+      const texts = value(engine.getTextObjects({ ...at, docId: reopened })).map(({ text }) => text);
+      expect(texts.sort()).toEqual(["Plot 27", "SUMMARY ee"]);
+    } finally {
+      engine.close(reopened);
+    }
+  } finally {
+    engine.close(docId);
+  }
+});
+
+it("keeps a rotated line whole, blanks included, when it is moved onto its own twin", () => {
+  /** @param x The baseline's x. @returns A line of three objects that reads upwards, its last one a blank. */
+  const upwards = (x: number): string =>
+    ["(AB)", "( CD)", "( )"]
+      .map((text, index) => `BT /F1 10 Tf 0 1 -1 0 ${x} ${[40, 52, 70][index]} Tm ${text} Tj ET\n`)
+      .join("");
+  const { docId } = value(engine.open(textPage(upwards(100) + upwards(200), 240)));
+  const at = { docId, pageIndex: 0 };
+  try {
+    const [moving, twin] = value(engine.getTextObjects(at));
+    const dx = twin!.bounds.x - moving!.bounds.x;
+    value(engine.movePageText(at, moving!.id, dx, 0));
+    /** @param point A place on the line before the move. @returns Where it is after. */
+    const over = (point: { x: number; y: number }) => ({ x: expect.closeTo(point.x + dx, 3), y: point.y });
+    const [onTop, under] = value(engine.getTextObjects(at));
+    expect(under).toEqual(twin);
+    expect(onTop).toEqual({
+      ...moving!,
+      bounds: { ...moving!.bounds, x: expect.closeTo(twin!.bounds.x, 3) },
+      runs: moving!.runs!.map((run) => ({
+        ...run,
+        ...(run.baseline && { baseline: over(run.baseline) }),
+        ...(run.textStart && { textStart: over(run.textStart) }),
+      })),
+    });
+    value(engine.movePageText(at, moving!.id, moving!.bounds.x - twin!.bounds.x, 0));
+    expect(value(engine.getTextObjects(at))).toEqual([moving!, twin!]);
+  } finally {
+    engine.close(docId);
+  }
+});
+
+it("keeps marked lines independent on duplicated and imported pages", async () => {
+  const { docId } = value(engine.open(textPage(overlappingLines, 240)));
+  const at = { docId, pageIndex: 0 };
+  try {
+    const [moving] = value(engine.getTextObjects(at));
+    const runs = [...moving!.runs!];
+    runs[0] = { ...runs[0]!, text: "E" };
+    value(await engine.editPageText(at, moving!.id, "marked", runs));
+    value(engine.movePageText(at, moving!.id, 0, 19.5));
+    const part = { ...at, rotation: 0 as const };
+    const bytes = value(engine.assemble([part]));
+    const imported = value(engine.open(bytes)).docId;
+    try {
+      const copy = { ...part, docId: imported };
+      const copies = value(engine.assemble([part, copy, copy]));
+      const reopened = value(engine.open(copies)).docId;
+      try {
+        const firstPage = { ...at, docId: reopened };
+        const secondPage = { ...firstPage, pageIndex: 1 };
+        const thirdPage = { ...firstPage, pageIndex: 2 };
+        const before = value(engine.getTextObjects(firstPage));
+        for (const page of [secondPage, thirdPage]) {
+          expect(value(engine.getTextObjects(page)).map(({ text }) => text)).toEqual(["EB CD", "WXYZ"]);
+        }
+        value(engine.movePageText(firstPage, before[0]!.id, 0, -19.5));
+        value(engine.movePageText(firstPage, before[0]!.id, 0, 19.5));
+        expect(value(engine.getTextObjects(firstPage))).toEqual(before);
+      } finally {
+        engine.close(reopened);
+      }
+    } finally {
+      engine.close(imported);
+    }
+  } finally {
+    engine.close(docId);
+  }
+});
+
+it.each(["block", "single-line"])("keeps neighbor bounds through %s edit, undo and redo", async (writer) => {
+  const row =
+    [
+      "BT /F1 10 Tf 40 99.25 Td (left text) Tj ET",
+      "BT /F1 10 Tf 94 100 Td ( ) Tj 6 0 Td ( ) Tj 6 0 Td ( ) Tj ET",
+      "BT /F1 10 Tf 114 100.5 Td (right text) Tj ET",
+    ].join("\n") + "\n";
+  const { docId } = value(engine.open(textPage(row, 240)));
+  const at = { docId, pageIndex: 0 };
+  try {
+    const before = value(engine.getTextObjects(at));
+    expect(before.map(({ text }) => text.trim())).toEqual(["left text", "right text"]);
+    const [left, right] = before;
+    const runs = [{ ...left!.runs![0]!, text: "updated" }];
+    let toggle: (applied: boolean) => void;
+    if (writer === "block") {
+      const block = editableBlock(detectTextBlocks([left!])[0]!, [left!]);
+      const { added, hidden } = value(
+        await engine.rewritePageBlock(
+          at,
+          {
+            ...block,
+            items: [{ ...block.items[0]!, runs }],
+          },
+          "block-edit",
+        ),
+      );
+      expect(added).toHaveLength(1);
+      expect(hidden).toEqual([left!.id]);
+      /** @param applied Whether to show the changed line. @returns Nothing. */
+      toggle = (applied) => {
+        value(engine.showPageText(at, applied ? added : hidden, applied ? hidden : added));
+      };
+    } else {
+      value(await engine.editPageText(at, left!.id, "row-edit", runs));
+      /** @param applied Whether to show the changed line. @returns Nothing. */
+      toggle = (applied) => {
+        value(engine.togglePageTextEdit(at, "row-edit", applied));
+      };
+    }
+    const edited = value(engine.getTextObjects(at));
+    expect(edited.map(({ text }) => text.trim()).sort()).toEqual(["right text", "updated"]);
+    expect(edited).toContainEqual(right!);
+    toggle(false);
+    expect(value(engine.getTextObjects(at))).toEqual(before);
+    toggle(true);
+    expect(value(engine.getTextObjects(at))).toEqual(edited);
+  } finally {
+    engine.close(docId);
+  }
+});
 
 it("edits a cell across a 2 pt gap and preserves its neighbor and divider through save", async () => {
   const divider = "0.5 w 59 80 m 59 110 l S\n";
@@ -367,12 +594,11 @@ describe("text written after a blank in the same string", () => {
   it.each([
     ["a paragraph", "( Simon Cao) Tj", 50 + LETTER],
     ["a bulleted line", "(\\267) Tj ( Simon Cao) Tj", 50 + 2 * LETTER],
-  ])("keeps the letters of %s in place when it is moved", async (_name, text, left) => {
+  ])("keeps the leading blank of %s when it is moved", (_name, text, left) => {
     const { at, objects } = read(`BT /F1 12 Tf 50 100 Td ${text} ET\n`);
     const block = editableBlock(detectTextBlocks(objects())[0]!, objects());
     expect(block.items[0]!.firstLeft).toBeCloseTo(left, 2);
-    const moved = await engine.rewritePageBlock(at, moveBlock(block, { x: 10, y: 0 }), "moved");
-    expect(moved.ok).toBe(true);
+    for (const { id } of objects()) value(engine.movePageText(at, id, 10, 0));
     const name = objects()
       .flatMap(({ runs }) => runs!)
       .find((run) => run.text.includes("Simon"))!;

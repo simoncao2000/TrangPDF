@@ -244,6 +244,43 @@ def unicode_map(chars, digits):
 endbfchar endcmap CMapName currentdict /CMap defineresource pop end end""")
 
 
+def tagged_letters():
+    """Write separate letters in one shared marked-content section."""
+    content = ["/P <</MCID 0>> BDC"]
+
+    def letters(text, x, y, font="F1"):
+        """Place each character on its own Courier text object."""
+        for char in text:
+            code = {"•": "95", "\u200b": "20"}.get(char, f"{ord(char):02X}")
+            face = "F3" if char == "\u200b" else font
+            content.append(f"BT /{face} 12 Tf {x:.2f} {y} Td <{code}> Tj ET")
+            if char != "\u200b":
+                x += 7.2
+
+    letters("Orchard survey", 48, 720, "F2")
+    letters("North ridge  ", 48, 675)
+    letters("Plot 27", 250, 675)
+    letters("•\u200b", 48, 630)
+    letters("Watch for young sprouts", 76, 630)
+    letters("Count stems beside the gate", 48, 580)
+    letters("and note the leaf color.", 48, 565)
+    content.append("EMC")
+    return write_pdf_objects([
+        "<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> /StructTreeRoot 9 0 R >>",
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /StructParents 0 "
+        "/Resources << /Font << /F1 5 0 R /F2 6 0 R /F3 7 0 R >> >> /Contents 4 0 R >>",
+        stream("\n".join(content)),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold /Encoding /WinAnsiEncoding >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Courier /FirstChar 32 /LastChar 32 "
+        "/Widths [0] /ToUnicode 8 0 R >>",
+        unicode_map("\u200b", 2).replace(b"<01> <200B>", b"<20> <200B>"),
+        "<< /Type /StructTreeRoot /K [10 0 R] /ParentTree << /Nums [0 [10 0 R]] >> >>",
+        "<< /Type /StructElem /S /P /P 9 0 R /Pg 3 0 R /K 0 >>",
+    ])
+
+
 def cid_font(label="Tiếng Việt ở Huế · café déjà vu", gap=None):
     """Embed a Lora subset. When gap is set, omit space and encode gaps as TJ offsets."""
     from reportlab.pdfbase.ttfonts import TTFont
@@ -545,6 +582,7 @@ def main():
         "fonts-cid-unicode": cid_font, "fonts-subset-edit": subset_edit,
         "fonts-type3": type3, "text-in-form-xobject": form_xobject,
         "text-rotated-and-scaled": transforms, "text-rtl-arabic": arabic,
+        "text-tagged-letters": tagged_letters,
         "text-blocks": partial(canvas_pdf, text_blocks.draw),
         "text-tight-kerning": partial(text_pdf, b"BT /F1 32 Tf 48 650 Td 5 Tw [(A) 110 (V A) 85 (T tide)] TJ ET", HELV),
         "pages-mixed-sizes": partial(page_boxes, "sizes"), "pages-rotated": partial(page_boxes, "rotate"),

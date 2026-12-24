@@ -118,10 +118,9 @@ it("leaves the block alone when a word cannot be written", () => {
   expect(layoutBlock(edited, { ...METRICS, width: () => null })).toBeNull();
 });
 
-it("moves every line by the same distance", () => {
+it("keeps shifted source lines as they were", () => {
   const moved = layoutBlock(moveBlock(blockOf(PARAGRAPH, 13), { x: 7, y: -3 }), METRICS);
-  expect(moved?.hide).toEqual(["0", "1", "2"]);
-  expect(written(moved)).toEqual(PARAGRAPH.map(([text, x, y]) => [text, x + 7, y - 3]));
+  expect(moved).toEqual({ hide: [], write: [] });
 });
 
 it("starts a bullet's text at its first letter, past invisible characters", () => {

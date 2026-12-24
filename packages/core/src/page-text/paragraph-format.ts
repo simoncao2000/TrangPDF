@@ -93,7 +93,8 @@ function inOrder(steps: readonly (() => Promise<unknown>)[]): Promise<unknown> {
 }
 
 /**
- * Combines commands into one history step: applied in order, undone in reverse order.
+ * Combines commands into one history step: applied in order, undone in reverse order. When a part fails
+ * in the engine, the parts the engine did apply are undone in reverse order and the first error is thrown.
  * @param label Shown in toasts and the undo tooltip.
  * @param commands The commands.
  * @returns The combined command.
@@ -104,10 +105,23 @@ export function composeCommands(label: string, commands: readonly Command[]): Co
     label,
     apply: (content) => commands.reduce((state, command) => command.apply(state), content),
     undo: (content) => backwards.reduce((state, command) => command.undo(state), content),
-    applyInEngine: (engine) => inOrder(commands.map((c) => () => c.applyInEngine?.(engine) ?? Promise.resolve())),
+    /**
+     * @param engine The serialized engine requests.
+     * @returns Completion of every part, after all were sent in order.
+     */
+    async applyInEngine(engine) {
+      const results = await Promise.allSettled(commands.map(async (c) => c.applyInEngine?.(engine)));
+      const failed = results.find((result) => result.status === "rejected");
+      if (!failed) return;
+      const applied = backwards.filter((c) => results[commands.indexOf(c)]!.status === "fulfilled");
+      // The first failure is the one to report, whatever taking the others back does.
+      await Promise.allSettled(applied.map(async (c) => c.undoInEngine?.(engine)));
+      throw failed.reason;
+    },
     undoInEngine: (engine) => inOrder(backwards.map((c) => () => c.undoInEngine?.(engine) ?? Promise.resolve())),
     dropInEngine: (engine) => inOrder(commands.map((c) => () => c.dropInEngine?.(engine) ?? Promise.resolve())),
-    discardOnApplyFailure: commands.some((command) => command.discardOnApplyFailure),
+    // Nothing of a failed command stays applied, so keeping its history entry would undo what never happened.
+    discardOnApplyFailure: true,
   };
 }
 

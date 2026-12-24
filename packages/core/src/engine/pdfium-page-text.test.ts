@@ -23,6 +23,23 @@ it("allocates a fresh id for a recycled font handle and keeps ids for remaining 
   expect(reopened).not.toBe(recycled);
 });
 
+it("removes destroyed runs from their line without transferring the id to recycled handles", () => {
+  const ids = new TextObjectIds();
+  const line = ids.newLineId();
+  ids.register(line, [10, 20]);
+
+  ids.forget(10);
+  expect(ids.lineOf(10)).toBeUndefined();
+  expect(ids.lineOf(20)).toBe(line);
+  expect(ids.handlesOf(line)).toEqual([20]);
+
+  const recycled = ids.newLineId();
+  ids.register(recycled, [10]);
+  ids.forget(20);
+  expect(ids.handlesOf(line)).toEqual([]);
+  expect(ids.lineOf(10)).toBe(recycled);
+});
+
 it("stages text and underlines atomically and toggles both kinds of object together", async () => {
   const pdfium = await init({ wasmBinary: pdfiumWasm() });
   pdfium.PDFiumExt_Init();
@@ -69,6 +86,47 @@ it("stages text and underlines atomically and toggles both kinds of object toget
     expect(heap.withBuffer(INT_BYTES, (ptr) => pdfium.FPDFPageObj_GetIsActive(path, ptr) && heap.int(ptr))).toBe(0);
     expect(writer.show(at, ids, [])).toBe(true);
     expect(heap.withBuffer(INT_BYTES, (ptr) => pdfium.FPDFPageObj_GetIsActive(path, ptr) && heap.int(ptr))).toBe(1);
+  } finally {
+    pdfium.FPDF_ClosePage(page);
+    pdfium.FPDF_CloseDocument(doc);
+  }
+});
+
+it("recovers several coincident native objects with one extra text page", async () => {
+  const pdfium = await init({ wasmBinary: pdfiumWasm() });
+  pdfium.PDFiumExt_Init();
+  const doc = pdfium.FPDF_CreateNewDocument();
+  const page = pdfium.FPDFPage_New(doc, 0, 612, 792);
+  const at = { doc, page, ids: new TextObjectIds() };
+  const writer = new PageTextObjects(pdfium);
+  const heap = new PdfiumHeap(pdfium);
+
+  try {
+    for (const y of [500, 520]) {
+      for (const [index, letter] of [..."A B "].entries()) {
+        const object = pdfium.FPDFPageObj_NewTextObj(doc, "Courier", 12);
+        expect(heap.withWideString(letter, (ptr) => pdfium.FPDFText_SetText(object, ptr))).toBe(true);
+        pdfium.FPDFPageObj_Transform(object, 1, 0, 0, 1, 72 + index * 7.2, y);
+        pdfium.FPDFPage_InsertObject(page, object);
+      }
+    }
+    const original = writer.list(at);
+    expect(original.map(({ text }) => text)).toEqual(["A B", "A B"]);
+    const load = spyOn(pdfium, "FPDFText_LoadPage");
+    try {
+      expect(writer.list(at)).toEqual(original);
+      expect(load).toHaveBeenCalledTimes(1);
+      load.mockClear();
+      expect(writer.move(at, original[0]!.id, 0, 20)).toBe(true);
+      expect(writer.list(at).map(({ id, text }) => [id, text])).toEqual(original.map(({ id, text }) => [id, text]));
+      expect(load).toHaveBeenCalledTimes(2);
+      load.mockClear();
+      expect(writer.move(at, original[0]!.id, 0, -20)).toBe(true);
+      expect(writer.list(at)).toEqual(original);
+      expect(load).toHaveBeenCalledTimes(1);
+    } finally {
+      load.mockRestore();
+    }
   } finally {
     pdfium.FPDF_ClosePage(page);
     pdfium.FPDF_CloseDocument(doc);

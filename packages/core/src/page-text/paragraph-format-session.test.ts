@@ -1,5 +1,6 @@
 /** Formatting and arranging a paragraph through a real session and engine. */
 import { beforeAll, describe, expect, it } from "bun:test";
+import type { Command } from "../document/commands";
 import { createDocumentSession } from "../document/document-session";
 import type { EngineClient } from "../engine/engine-client";
 import { corpusFile, createTestEngine } from "../testing/fixtures";
@@ -131,4 +132,38 @@ describe("arranging a bullet block", () => {
     expect(detectSpacing(await read()).lineSpacing).toBeCloseTo(current.lineSpacing!, 1);
     await session.close();
   });
+});
+
+it("takes back the applied parts, last first, when one part fails in the engine", async () => {
+  const calls: string[] = [];
+  /**
+   * @param name The command's name.
+   * @param error What its engine work throws, if anything.
+   * @returns A command that records its engine work.
+   */
+  const part = (name: string, error?: Error): Command => ({
+    label: name,
+    apply: (content) => content,
+    undo: (content) => content,
+    /** @returns Completion, or the given error. */
+    async applyInEngine() {
+      calls.push(`apply ${name}`);
+      if (error) throw error;
+    },
+    /** @returns Completion. */
+    async undoInEngine() {
+      calls.push(`undo ${name}`);
+    },
+  });
+  const first = new Error("first");
+  const command = composeCommands("Both", [
+    part("a"),
+    part("b"),
+    part("c", first),
+    part("d", new Error("second")),
+    part("e"),
+  ]);
+  expect(command.discardOnApplyFailure).toBe(true);
+  await expect(command.applyInEngine!(undefined as never)).rejects.toBe(first);
+  expect(calls.slice(5)).toEqual(["undo e", "undo b", "undo a"]);
 });

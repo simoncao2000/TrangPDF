@@ -53,8 +53,6 @@ export interface EditableBlock {
   readonly right: number;
   /** The first item's first baseline. */
   readonly baseline: number;
-  /** Set once the block was dragged: every line is then written anew. */
-  readonly moved?: boolean;
 }
 
 /** One object to write: a run and where its baseline starts. */
@@ -286,7 +284,7 @@ export function layoutBlock(block: EditableBlock, metrics: TextMetrics): BlockRe
     const lines = hasText(item) ? wrapItem(item, block.right, metrics) : [];
     if (!lines) return null;
     const baselines = baselinesOf(item, first, lines.length);
-    const still = !block.moved && Math.abs((item.source[0]?.baseline ?? first) - first) <= SAME_BASELINE;
+    const still = Math.abs((item.source[0]?.baseline ?? first) - first) <= SAME_BASELINE;
     const kept = new Set(still ? lines.flatMap(({ same }) => same ?? []) : []);
     const marked = item.marker && (!still || !item.source.length || !lines.length);
     const rewritten = marked || (item.marker && item.marker.id === undefined && !kept.has(item.source[0]!));
@@ -332,7 +330,6 @@ export function moveBlock(block: EditableBlock, delta: PdfPoint): EditableBlock 
   return {
     right: block.right + delta.x,
     baseline: block.baseline + delta.y,
-    moved: true,
     items: block.items.map((item) => ({
       ...item,
       firstLeft: item.firstLeft + delta.x,

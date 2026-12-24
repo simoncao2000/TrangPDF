@@ -40,6 +40,37 @@ export class LineMarks {
   }
 
   /**
+   * Foreign marked content can share its mark record with other page objects.
+   * @param object A page object.
+   * @returns Whether the editor can safely change its line marks.
+   */
+  canChange(object: number): boolean {
+    const count = this.pdfium.FPDFPageObj_CountMarks(object);
+    for (let index = 0; index < count; index++) {
+      if (this.nameOf(this.pdfium.FPDFPageObj_GetMark(object, index)) !== LINE_MARK) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Removes an editor mark from an object whose marks are private.
+   * @param object The marked object.
+   * @param mark The mark to remove.
+   * @returns Nothing.
+   */
+  remove(object: number, mark: number): void {
+    if (this.canChange(object)) this.pdfium.FPDFPageObj_RemoveMark(object, mark);
+  }
+
+  /**
+   * @param mark A PDFium marked-content handle.
+   * @returns The marked-content tag name.
+   */
+  private nameOf(mark: number): string {
+    return mark ? this.read((ptr, bytes, out) => this.pdfium.FPDFPageObjMark_GetName(mark, ptr, bytes, out)) : "";
+  }
+
+  /**
    * Marks a page object as a word of a line.
    * @param doc The document handle.
    * @param object The page object.
@@ -58,6 +89,7 @@ export class LineMarks {
    * @returns The new mark, or zero on failure.
    */
   add(doc: number, object: number, line: LineMark): number {
+    if (!this.canChange(object)) return 0;
     const mark = this.pdfium.FPDFPageObj_AddMark(object, LINE_MARK);
     if (!mark) return 0;
     if (
@@ -66,25 +98,38 @@ export class LineMarks {
       (line.order === undefined || this.pdfium.FPDFPageObjMark_SetIntParam(doc, object, mark, ORDER_KEY, line.order))
     )
       return mark;
-    this.pdfium.FPDFPageObj_RemoveMark(object, mark);
+    this.remove(object, mark);
     return 0;
   }
 
   /**
    * The line a page object belongs to.
    * @param object A page object.
-   * @returns Its line mark, or `null` if it has none.
+   * @returns Its line mark, or `null` if it has none it can call its own.
    */
   lineOf(object: number): AttachedLineMark | null {
-    if (!object) return null;
+    // Older versions could leak one editor mark across an entire tagged section.
+    return object && this.canChange(object) ? this.find(object) : null;
+  }
+
+  /**
+   * A line id found on a record that other objects can share says nothing about which objects form the line.
+   * @param object A page object.
+   * @returns The leaked id, or `null` if the object carries none.
+   */
+  leakedIdOf(object: number): string | null {
+    return this.canChange(object) ? null : (this.find(object)?.id ?? null);
+  }
+
+  /**
+   * @param object A page object.
+   * @returns The first line mark on its record, or `null` if there is none.
+   */
+  private find(object: number): AttachedLineMark | null {
     const count = this.pdfium.FPDFPageObj_CountMarks(object);
     for (let index = 0; index < count; index++) {
       const mark = this.pdfium.FPDFPageObj_GetMark(object, index);
-      if (
-        !mark ||
-        this.read((ptr, bytes, out) => this.pdfium.FPDFPageObjMark_GetName(mark, ptr, bytes, out)) !== LINE_MARK
-      )
-        continue;
+      if (this.nameOf(mark) !== LINE_MARK) continue;
       const id = this.read((ptr, bytes, out) =>
         this.pdfium.FPDFPageObjMark_GetParamStringValue(mark, ID_KEY, ptr, bytes, out),
       );

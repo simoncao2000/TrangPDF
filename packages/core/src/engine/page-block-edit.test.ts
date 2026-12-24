@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "bun:test";
 import { editableBlock } from "../page-text/block-items";
-import { moveBlock, type BlockItem, type EditableBlock } from "../page-text/block-layout";
+import type { BlockItem, EditableBlock } from "../page-text/block-layout";
 import type { PageTextObject } from "../page-text/page-text";
 import { detectTextBlocks } from "../page-text/text-blocks";
 import { textOf } from "../page-text/wrap-text";
@@ -136,15 +136,14 @@ describe.each(PAGES.map((name, index) => [name, index] as const))("blocks of the
     }
   });
 
-  it("looks the same after a move away and back", async () => {
+  it("looks the same after a move away and back", () => {
     const at = open(pageIndex);
     const before = pixels(at);
-    let ink = 0;
-    for (const [number, block] of paragraphs(at).entries()) {
-      await rewrite(at, moveBlock(moveBlock(block, { x: 40, y: 9 }), { x: -40, y: -9 }), `move${number}`);
-      ink += 1;
+    const groups = detectTextBlocks(objectsOf(at)).filter(({ lines }) => lines.length > 1);
+    for (const { lineIds } of groups) {
+      for (const id of lineIds) expect(engine.movePageText(at, id, 40, 9).ok).toBe(true);
+      for (const id of lineIds) expect(engine.movePageText(at, id, -40, -9).ok).toBe(true);
     }
-    const share = differences(before, pixels(at)) / before.filter((value) => value < 128).length;
-    if (ink) expect(share).toBeLessThan(0.02);
+    expect(differences(before, pixels(at))).toBe(0);
   });
 });

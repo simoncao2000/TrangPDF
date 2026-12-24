@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { createDocumentSession } from "@pdf-editor/core";
+import { createDocumentSession, detectTextBlocks, editableBlock } from "@pdf-editor/core";
 import { corpusFile, createTestEngine } from "../../../../core/src/testing/fixtures";
-import { commitAddedText, commitPageDraft } from "./draft-commands";
+import { commitAddedText, commitBlockDraft, commitPageDraft } from "./draft-commands";
 import { mark, textObject } from "../../../stories/sample-data";
 import { annotationTakesHit, pageHit } from "./page-hit";
 import { selectWord } from "./select-word";
@@ -58,4 +58,29 @@ test("Edit text reaches a line through highlight markup while Select targets the
   expect(annotationTakesHit("select", mark, textObject)).toBe(true);
   expect(annotationTakesHit("highlight", mark, textObject)).toBe(true);
   expect(annotationTakesHit("editText", mark, null)).toBe(true);
+});
+
+test("shifts an untouched line when typing and dragging a paragraph", async () => {
+  const { session, page } = await openPage("text-tagged-letters.pdf");
+  try {
+    const before = await session.readTextObjects(page);
+    const group = detectTextBlocks(before).find(({ lines }) => lines.length === 2)!;
+    const block = editableBlock(group, before);
+    const item = block.items.at(-1)!;
+    const runs = [...item.runs];
+    runs[runs.length - 1] = { ...runs.at(-1)!, text: runs.at(-1)!.text + " again" };
+    const edited = { ...block, items: [...block.items.slice(0, -1), { ...item, runs }] };
+    const delta = { x: 9, y: 14 };
+    const first = before.find(({ id }) => id === group.lineIds[0])!;
+    commitBlockDraft(session, page, group.lineIds, { block: edited, delta });
+    const after = await session.readTextObjects(page);
+    expect(after.find(({ id }) => id === first.id)?.text).toBe(first.text);
+    session.undo();
+    expect(session.store.getState().undoLabel).toBeNull();
+    expect(await session.readTextObjects(page)).toEqual(before);
+    session.redo();
+    expect(await session.readTextObjects(page)).toEqual(after);
+  } finally {
+    await session.close();
+  }
 });
