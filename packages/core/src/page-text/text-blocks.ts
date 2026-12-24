@@ -91,6 +91,10 @@ interface Open {
   right: number;
   /** Whether more than one line reaches the right edge. */
   readonly shared: boolean;
+  /** How far (in points) its first line sits below the line above it; Infinity when nothing is near. */
+  readonly gapAbove: number;
+  /** Whether lines joined it as a labelled entry, whose column is only known to be as wide as its own lines. */
+  entry: boolean;
 }
 
 /**
@@ -306,6 +310,41 @@ function pitchScore(lines: readonly Line[], b: Line, pagePitch: number | undefin
 }
 
 /**
+ * Whether nothing rules out that two lines are one text: neither is turned or carries scripts, the lower one starts
+ * nothing new, their sizes match and no rule separates them.
+ * @param a The upper line.
+ * @param b The lower line.
+ * @returns True when they may be weighed.
+ */
+function mayJoin(a: Line, b: Line): boolean {
+  if (a.rotated || b.rotated || a.scripted || b.scripted) return false;
+  if (b.markerId !== undefined || b.labelled) return false;
+  if (Math.max(a.em, b.em) / Math.min(a.em, b.em) > SIZE_RATIO) return false;
+  return Math.max(...a.fragments.map(({ walls }) => walls?.below ?? -Infinity)) <= b.baseline;
+}
+
+/**
+ * Whether a line continues an entry that opens with a bold label ("Languages: English, ..."). Beside another column
+ * such an entry looks like table cells, so the text itself must run on, and the line must sit closer to its entry than
+ * the entry sits to the text above, which evenly spaced rows do not.
+ * @param open The block so far.
+ * @param b The candidate next line.
+ * @returns True for the wrapped rest of a long labelled entry.
+ */
+function continuesEntry({ lines, gapAbove }: Open, b: Line): boolean {
+  const first = lines[0]!;
+  const a = lines.at(-1)!;
+  const pitch = a.baseline - b.baseline;
+  if (!first.labelled || first.text.length < CELL_LENGTH || !mayJoin(a, b)) return false;
+  if (pitch > USUAL_PITCH_EM[1] * b.em || gapAbove - pitch <= PITCH_TOLERANCE_EM * b.em) return false;
+  if (Math.abs(a.left - b.left) > EDGE_TOLERANCE_EM * b.em) return false;
+  // A long label can outweigh the text after it, so the line is matched with the entry's regular text.
+  const regular = a.fragments.flatMap(runsOf).some((run) => !run.bold && fontName(run) === b.face);
+  if (!regular || b.bold || a.color !== b.color) return false;
+  return /,$/.test(a.text) || /^[\p{Ll}(]/u.test(b.text);
+}
+
+/**
  * Weighs whether a line continues a block.
  * @param lines The block so far.
  * @param b The candidate next line.
@@ -314,11 +353,7 @@ function pitchScore(lines: readonly Line[], b: Line, pagePitch: number | undefin
  */
 function continuation(lines: readonly Line[], b: Line, setting: Setting): number {
   const a = lines.at(-1)!;
-  if (a.rotated || b.rotated || a.scripted || b.scripted) return -Infinity;
-  if (b.markerId !== undefined || b.labelled) return -Infinity;
-  if (Math.max(a.em, b.em) / Math.min(a.em, b.em) > SIZE_RATIO) return -Infinity;
-  const wall = Math.max(...a.fragments.map(({ walls }) => walls?.below ?? -Infinity));
-  if (wall > b.baseline || areCells(a, b)) return -Infinity;
+  if (!mayJoin(a, b) || areCells(a, b)) return -Infinity;
   let score = pitchScore(lines, b, setting.pagePitch) + edgeScore(lines, b);
   score += a.face === b.face ? 0.5 : -1.5;
   // A bold label is the start of its own regular text, so only the line's main weight counts.
@@ -457,33 +492,40 @@ export function detectTextBlocks(objects: readonly PageTextObject[], choices?: B
   const all: Open[] = [];
   for (const [index, line] of body.entries()) {
     const edge = columnEdge(body, index);
+    const over = nearestAbove(body, index);
+    const gapAbove = over ? over.baseline - line.baseline : Infinity;
     /** @returns A new block that starts with this line. */
     const start = () => {
-      const open: Open = { lines: [line], ...edge };
+      const open: Open = { lines: [line], ...edge, gapAbove, entry: false };
       all.push(open);
       return open;
     };
     const group = line.fragments.map(({ id }) => groups.get(id)).find((value) => value !== undefined);
-    const above = group === undefined ? nearestAbove(body, index) : undefined;
+    const above = group === undefined ? over : undefined;
     const candidate = above && openOf.get(above);
     const apart = [line, above].some((side) => side?.fragments.some(({ id }) => choices?.apart.has(id)));
-    const follows =
-      candidate?.lines.at(-1) === above &&
-      !apart &&
-      !!candidate &&
-      continuation(candidate.lines, line, { right: candidate.right, shared: candidate.shared, pagePitch }) >=
-        JOIN_SCORE;
-    const existing = group === undefined ? (follows ? candidate : undefined) : joined.get(group);
+    const near = candidate?.lines.at(-1) === above && !apart ? candidate : undefined;
+    const target = group === undefined ? near : joined.get(group);
+    const prose =
+      !!target &&
+      continuation(target.lines, line, { right: target.right, shared: target.shared, pagePitch }) >= JOIN_SCORE;
+    const entry = !!target && !prose && continuesEntry(target, line);
+    const existing = group !== undefined || prose || entry ? target : undefined;
     const open = existing ?? start();
-    if (existing) existing.lines.push(line);
-    if (existing) existing.right = Math.max(existing.right, edge.right);
+    if (existing) {
+      existing.lines.push(line);
+      existing.entry ||= entry;
+      existing.right = existing.entry
+        ? Math.max(...existing.lines.map(({ right }) => right))
+        : Math.max(existing.right, edge.right);
+    }
     if (group === undefined) openOf.set(line, open);
     else joined.set(group, open);
   }
   const kept = new Set(body);
   const scripts = lines
     .filter((line) => !kept.has(line))
-    .map((line): Open => ({ lines: [line], right: line.right, shared: false }));
+    .map((line): Open => ({ lines: [line], right: line.right, shared: false, gapAbove: Infinity, entry: false }));
   return [...all, ...scripts]
     .map(toBlock)
     .sort((a, b) => b.bounds.y + b.bounds.height - a.bounds.y - a.bounds.height || a.bounds.x - b.bounds.x);
