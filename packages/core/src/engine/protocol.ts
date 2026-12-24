@@ -5,7 +5,7 @@
  * which PDF engine runs behind the protocol.
  */
 import type { EditableBlock } from "../page-text/block-layout";
-import type { PdfPoint, PdfRect, TextRunFontCheck } from "@pdf-editor/shared";
+import type { PageSize, PdfPoint, PdfRect, TextRunFontCheck } from "@pdf-editor/shared";
 import type { Annotation, EditableAnnotation } from "../annotations/annotation";
 import type { CommentReply } from "../annotations/comment";
 export type { CommentInk, CommentReply, CommentSegment } from "../annotations/comment";
@@ -96,8 +96,15 @@ export interface EngineMethods {
     params: PageAddress & { annotation: EditableAnnotation; editComment?: boolean };
     result: Annotation;
   };
+  /** Moves an annotation to another page, with its picture, comment and replies. `annotation` has fresh ids. */
+  moveAnnotation: {
+    params: PageAddress & { ids: readonly string[]; to: PageAddress; annotation: EditableAnnotation };
+    result: null;
+  };
   /** Creates or updates a reply to an annotation. Remove and restore it like an annotation. */
   putReply: { params: PageAddress & { parentId: string; reply: CommentReply }; result: null };
+  /** Draws an image annotation's picture on its own, on a transparent background (for the annotation layer). */
+  renderAnnotationImage: { params: PageAddress & { id: string; size: PageSize }; result: RenderedPage };
   removeAnnotation: { params: PageAddress & { id: string }; result: null };
   restoreAnnotation: { params: PageAddress & { id: string }; result: null };
   /** The text between two points, one rectangle per line (for highlights). */

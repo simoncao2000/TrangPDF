@@ -12,6 +12,7 @@ import {
   type PdfRect,
   type Result,
   type SavedFile,
+  type PageSize,
 } from "@pdf-editor/shared";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { Annotation } from "../annotations/annotation";
@@ -209,6 +210,14 @@ export interface DocumentSession {
    * @returns A transparent bitmap cropped to the text (the caller closes it), or `null`.
    */
   renderTextObject(pageId: string, id: string, scale: number): Promise<ImageBitmap | null>;
+  /**
+   * Draws an image annotation's picture on its own, for the annotation layer.
+   * @param pageId A page id.
+   * @param id The annotation's id.
+   * @param size The size to draw it at, in pixels.
+   * @returns A transparent bitmap (the caller closes it), or `null`.
+   */
+  renderAnnotationImage(pageId: string, id: string, size: PageSize): Promise<ImageBitmap | null>;
   /**
    * Sets the selected pages.
    * @param pageIds Page ids; unknown ids are dropped and the rest are put in page order.
@@ -614,6 +623,12 @@ export function createDocumentSession(engine: SessionEngine): DocumentSession {
       const at = pageAddressOf(store.getState(), pageId);
       if (!at) return null;
       return (await engine.call("renderTextObject", { ...at, id, scale }).promise).bitmap;
+    },
+
+    async renderAnnotationImage(pageId, id, size) {
+      const at = pageAddressOf(store.getState(), pageId);
+      if (!at) return null;
+      return (await engine.call("renderAnnotationImage", { ...at, id, size }).promise).bitmap;
     },
 
     async findText(query, limit) {

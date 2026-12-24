@@ -1,15 +1,15 @@
 import { CSS_PIXELS_PER_POINT, type ScreenPoint } from "@pdf-editor/core";
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
-import { useAnnotationUi } from "../../state/annotation-store";
+import { DEFAULT_STYLES, useAnnotationUi } from "../../state/annotation-store";
 import { cssColor } from "../annotations/annotation-display";
 import { useToast } from "../../state/toast-store";
 import { useViewer } from "../../state/viewer-store";
 import { useSignatures, type SavedSignature } from "../../state/signature-store";
-import { acceptsDrop, placeSignature, signatureBounds, SIGNATURE_WIDTH, startedDrag } from "./signature-geometry";
+import { acceptsDrop, placeSignature, signatureBounds, signatureWidth, startedDrag } from "./signature-geometry";
 import { signaturePages, signatureTarget, useSignatureDrag } from "./signature-pages";
 import { SignaturePreview } from "./SignaturePreview";
-import { renderTypedSignature } from "./typed-signature";
+import { renderTypedSignature, SIGNATURE_INKS } from "./typed-signature";
 
 interface Gesture {
   id: number;
@@ -17,6 +17,8 @@ interface Gesture {
   point: ScreenPoint;
   tile: DOMRect;
   dragging: boolean;
+  /** Picked up with a click: it follows the pointer with no button held. */
+  carried: boolean;
 }
 
 type Target = ReturnType<typeof signatureTarget>;
@@ -24,10 +26,15 @@ type Target = ReturnType<typeof signatureTarget>;
 /** @param props The library entry and its selection state. @returns A draggable signature button and its portal. */
 export function SignatureTile({ signature, selected }: { signature: SavedSignature; selected: boolean }) {
   const style = useAnnotationUi((state) => state.styles.sign);
-  const color = cssColor(style.color);
+  // A typed signature keeps its own ink until another colour is picked for the tool.
+  const color =
+    signature.kind === "typed" && style.color === DEFAULT_STYLES.sign.color
+      ? SIGNATURE_INKS[signature.ink]
+      : cssColor(style.color);
   const gesture = useRef<Gesture | null>(null);
   const ghost = useRef<HTMLDivElement>(null);
   const suppressClick = useRef(false);
+  const pressedWithMouse = useRef(false);
   const [dragging, setDragging] = useState(false);
   const rendering = useRef<ReturnType<typeof renderTypedSignature> | null>(null);
   const [raster, setImage] = useState<{ url: string; aspect: number; color: string; signature: SavedSignature }>();
@@ -153,7 +160,7 @@ export function SignatureTile({ signature, selected }: { signature: SavedSignatu
         target && aspect !== undefined
           ? signatureBounds(target.point, target.frame, aspect, signature.kind === "drawn" ? style.lineWidth / 2 : 0)
               .width
-          : SIGNATURE_WIDTH;
+          : signatureWidth(aspect ?? 1);
       node.style.setProperty("--signature-stroke", String(style.lineWidth / width));
       node.style.width = `${width * scale}px`;
       node.style.transform = `translate3d(${point.x}px,${point.y}px,0) translate(-50%,-50%)`;
@@ -166,6 +173,44 @@ export function SignatureTile({ signature, selected }: { signature: SavedSignatu
       outlined?.removeAttribute("data-drop");
     };
   }, [dragging, aspect, signature.kind, style.lineWidth]);
+
+  useEffect(() => {
+    if (!dragging) return;
+    /** @param event Any pointer move. @returns Nothing. */
+    function follow(event: globalThis.PointerEvent) {
+      if (gesture.current?.carried) gesture.current.point = { x: event.clientX, y: event.clientY };
+    }
+    /** @param event A press: on a page it will place the signature, elsewhere it puts it back. @returns Nothing. */
+    function press(event: globalThis.PointerEvent) {
+      if (!gesture.current?.carried) return;
+      follow(event);
+      if (event.button === 0 && signatureTarget(gesture.current.point)) event.stopPropagation();
+      else finish(true);
+    }
+    /** @param event The end of the press. @returns Nothing. */
+    function release(event: globalThis.PointerEvent) {
+      if (!gesture.current?.carried) return;
+      follow(event);
+      finish(false);
+    }
+    window.addEventListener("pointermove", follow, true);
+    window.addEventListener("pointerdown", press, true);
+    window.addEventListener("pointerup", release, true);
+    return () => {
+      window.removeEventListener("pointermove", follow, true);
+      window.removeEventListener("pointerdown", press, true);
+      window.removeEventListener("pointerup", release, true);
+    };
+  });
+
+  /** @param event The tile's click. @returns Nothing. */
+  function pickUp(event: MouseEvent<HTMLButtonElement>) {
+    const point = { x: event.clientX, y: event.clientY };
+    const tile = event.currentTarget.getBoundingClientRect();
+    gesture.current = { id: -1, start: point, point, tile, dragging: true, carried: true };
+    setDragging(true);
+    useSignatureDrag.setState({ dragging: true });
+  }
 
   /** @param event Captured tile pointer. @returns Nothing. */
   function move(event: PointerEvent<HTMLButtonElement>) {
@@ -189,6 +234,7 @@ export function SignatureTile({ signature, selected }: { signature: SavedSignatu
         onPointerDown={(event) => {
           if (!event.isPrimary || event.button !== 0 || gesture.current) return;
           suppressClick.current = false;
+          pressedWithMouse.current = event.pointerType === "mouse";
           const start = { x: event.clientX, y: event.clientY };
           gesture.current = {
             id: event.pointerId,
@@ -196,6 +242,7 @@ export function SignatureTile({ signature, selected }: { signature: SavedSignatu
             point: start,
             tile: event.currentTarget.getBoundingClientRect(),
             dragging: false,
+            carried: false,
           };
           event.currentTarget.setPointerCapture(event.pointerId);
         }}
@@ -214,7 +261,9 @@ export function SignatureTile({ signature, selected }: { signature: SavedSignatu
         onClick={(event) => {
           if (!suppressClick.current || event.detail === 0) {
             if (signature !== useSignatures.getState().temporary) useSignatures.getState().choose(signature.id);
-            void place(signatureTarget());
+            // Touch and the keyboard have no pointer to follow: the signature goes to the middle of the page.
+            if (pressedWithMouse.current && event.detail !== 0) pickUp(event);
+            else void place(signatureTarget());
           }
           suppressClick.current = false;
         }}

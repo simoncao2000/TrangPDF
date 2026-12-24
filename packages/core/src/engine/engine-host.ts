@@ -29,6 +29,8 @@ type EngineApi = Pick<
   | "getFormFields"
   | "setFormField"
   | "putAnnotation"
+  | "moveAnnotation"
+  | "renderAnnotationImage"
   | "putReply"
   | "removeAnnotation"
   | "restoreAnnotation"
@@ -354,6 +356,22 @@ export function createEngineHost(deps: EngineHostDeps): { receive(request: Engin
     async putAnnotation({ annotation, editComment, ...at }) {
       return [unwrap(requireEngine().putAnnotation(at, annotation, editComment))];
     },
+    /**
+     * @param params The annotation as it lands, the ids it and its replies have now, its page and the page it goes to.
+     * @returns Null in the response payload.
+     */
+    async moveAnnotation({ ids, to, annotation, ...at }) {
+      return [unwrap(requireEngine().moveAnnotation(at, ids, to, annotation))];
+    },
+    /**
+     * @param params The annotation's id, its page and the size to draw it at.
+     * @returns The picture as a bitmap, transferred.
+     */
+    async renderAnnotationImage({ id, size, ...at }) {
+      const rendered = unwrap(requireEngine().renderAnnotationImage(at, id, size));
+      const bitmap = await deps.toBitmap(rendered);
+      return [{ bitmap, width: rendered.width, height: rendered.height }, [bitmap]];
+    },
     async putReply({ parentId, reply, ...at }) {
       return [unwrap(requireEngine().putReply(at, parentId, reply))];
     },
@@ -456,7 +474,9 @@ export function createEngineHost(deps: EngineHostDeps): { receive(request: Engin
       const handler = handlers[request.method] as (params: unknown) => Promise<[unknown, Transferable[]?]>;
       const [result, transfer] = await handler(request.params);
       if (
-        (request.method === "renderPage" || request.method === "renderTextObject") &&
+        (request.method === "renderPage" ||
+          request.method === "renderTextObject" ||
+          request.method === "renderAnnotationImage") &&
         cancelled.delete(request.requestId)
       ) {
         (result as { bitmap: ImageBitmap }).bitmap.close();

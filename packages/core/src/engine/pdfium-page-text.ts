@@ -29,11 +29,11 @@ import {
   type TextRunPlacement,
 } from "../page-text/page-text";
 import { canSubsetFont, fontTable, missingFontCharacter } from "../page-text/sfnt";
-import { FLOAT_BYTES, PdfiumHeap } from "./pdfium-heap";
+import { FLOAT_BYTES, PdfiumHeap, type BitmapPixels } from "./pdfium-heap";
 import { LineMarks, type LineMark } from "./pdfium-line-marks";
 import { FontOutlines, TYPED_CHARACTERS } from "./pdfium-font-outlines";
 import { MATRIX_BYTES, MIN_SPACE_EM, TextMeasure } from "./pdfium-text-measure";
-import { TextObjectAccess, type TextPixels, type TextPlacement } from "./pdfium-text-object";
+import { TextObjectAccess, type TextPlacement } from "./pdfium-text-object";
 import { readTextSeparators } from "./pdfium-text-separators";
 import { readTextWalls, wallsAround } from "./pdfium-text-walls";
 import { WideTextSplitter } from "./pdfium-text-split";
@@ -1548,7 +1548,7 @@ export class PageTextObjects {
    * @param scale Device pixels per point.
    * @returns RGBA pixels, or `null` if `id` is not on this page.
    */
-  render(page: PageContext, id: string, scale: number): TextPixels | null {
+  render(page: PageContext, id: string, scale: number): BitmapPixels | null {
     if (!this.onPage(page, id)) return null;
     const handles = page.ids.handlesOf(id);
     if (handles.length === 1) return this.objects.render(page.doc, page.page, handles[0]!, scale);
@@ -1850,7 +1850,11 @@ function unionOf(boxes: readonly PdfRect[]): PdfRect {
  * @param source The picture to copy.
  * @param at Where the source's top-left corner goes, in the target's pixels.
  */
-function copyInto(target: TextPixels, source: TextPixels, at: { readonly left: number; readonly top: number }): void {
+function copyInto(
+  target: BitmapPixels,
+  source: BitmapPixels,
+  at: { readonly left: number; readonly top: number },
+): void {
   for (let y = 0; y < source.height; y++) {
     const row = at.top + y;
     if (row < 0 || row >= target.height) continue;

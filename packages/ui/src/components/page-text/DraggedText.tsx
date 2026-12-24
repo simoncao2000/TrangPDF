@@ -5,8 +5,9 @@ import {
   type PageTextObject,
   type ScreenPoint,
 } from "@pdf-editor/core";
-import { useEffect, useRef } from "react";
+import { useCallback } from "react";
 import { useEditorServices } from "../../editor/hooks";
+import { PagePicture } from "../viewer/PagePicture";
 
 interface DraggedTextProps {
   readonly pageId: string;
@@ -70,43 +71,10 @@ interface DraggedLineProps {
  */
 function DraggedLine({ pageId, object, offset, frame }: DraggedLineProps) {
   const { session } = useEditorServices();
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const scale = frame.zoom * CSS_PIXELS_PER_POINT;
-  const box = pdfRectToScreen(object.bounds, frame);
-  // The picture is drawn unrotated; it is turned with the page about the box's centre.
-  const width = object.bounds.width * scale;
-  const height = object.bounds.height * scale;
-
-  useEffect(() => {
-    let active = true;
-    let bitmap: ImageBitmap | null = null;
-    void session.renderTextObject(pageId, object.id, scale * (window.devicePixelRatio || 1)).then((rendered) => {
-      bitmap = rendered;
-      const canvas = canvasRef.current;
-      const context = canvas?.getContext("2d");
-      if (!active || !rendered || !canvas || !context) return;
-      canvas.width = rendered.width;
-      canvas.height = rendered.height;
-      context.drawImage(rendered, 0, 0);
-    });
-    return () => {
-      active = false;
-      bitmap?.close();
-    };
-  }, [session, pageId, object.id, scale]);
-
-  return (
-    <canvas
-      ref={canvasRef}
-      aria-hidden="true"
-      className="pointer-events-none absolute drop-shadow-sm"
-      style={{
-        left: box.left + offset.x + (box.width - width) / 2,
-        top: box.top + offset.y + (box.height - height) / 2,
-        width,
-        height,
-        transform: frame.rotation ? `rotate(${frame.rotation}deg)` : undefined,
-      }}
-    />
+  const scale = frame.zoom * CSS_PIXELS_PER_POINT * (window.devicePixelRatio || 1);
+  const draw = useCallback(
+    () => session.renderTextObject(pageId, object.id, scale),
+    [session, pageId, object.id, scale],
   );
+  return <PagePicture draw={draw} bounds={object.bounds} offset={offset} frame={frame} lifted />;
 }

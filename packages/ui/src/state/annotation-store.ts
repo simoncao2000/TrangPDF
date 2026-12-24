@@ -52,6 +52,10 @@ export const SWATCHES: readonly { readonly name: string; readonly color: Rgb }[]
   { name: "Ink", color: { r: 41, g: 77, b: 119 } },
 ];
 
+/** Signatures also come in black, their default: the same black as a typed signature's ink. */
+const BLACK: Rgb = { r: 29, g: 29, b: 27 };
+export const SIGNATURE_SWATCHES: typeof SWATCHES = [{ name: "Black", color: BLACK }, ...SWATCHES];
+
 const [BUTTER, MINT, SKY, LILAC, INK] = SWATCHES.map((swatch) => swatch.color) as [Rgb, Rgb, Rgb, Rgb, Rgb];
 
 export const DEFAULT_STYLES: Readonly<Record<DrawingTool, ToolStyle>> = {
@@ -65,7 +69,7 @@ export const DEFAULT_STYLES: Readonly<Record<DrawingTool, ToolStyle>> = {
   circle: { color: LILAC, opacity: 1, lineWidth: 2, fontSize: 14 },
   line: { color: INK, opacity: 1, lineWidth: 2, fontSize: 14 },
   arrow: { color: INK, opacity: 1, lineWidth: 2, fontSize: 14 },
-  sign: { color: INK, opacity: 1, lineWidth: 1.5, fontSize: 14 },
+  sign: { color: BLACK, opacity: 1, lineWidth: 1, fontSize: 14 },
   image: { color: INK, opacity: 1, lineWidth: 1, fontSize: 14 },
   textBox: { color: INK, opacity: 1, lineWidth: 1, fontSize: 14 },
 };

@@ -1,9 +1,16 @@
 import { ImagePicker } from "../images/ImagePicker";
 import { SignatureList } from "../signatures/SignatureList";
-import { annotationRevisionOf, editAnnotation, isEditable, type EditableAnnotation } from "@pdf-editor/core";
+import {
+  annotationRevisionOf,
+  editAnnotation,
+  isEditable,
+  isSignature,
+  type EditableAnnotation,
+} from "@pdf-editor/core";
 import { useDocument, useEditorServices } from "../../editor/hooks";
 import {
   isDrawingTool,
+  SIGNATURE_SWATCHES,
   SWATCHES,
   useAnnotationUi,
   type DrawingTool,
@@ -46,7 +53,7 @@ const TOOL_HINTS: Record<DrawingTool, string> = {
   circle: "Drag on the page to draw an ellipse.",
   line: "Drag on the page to draw a line.",
   arrow: "Drag from where the arrow starts to where it points.",
-  sign: "Drag a signature onto the page, or activate its tile to place it in the centre.",
+  sign: "Click a signature to pick it up, then click on the page to place it.",
   image: "Choose a picture, then drag a box on the page for it, or click to place it at its own size.",
   textBox:
     "Click on the page and type. The text becomes part of the page, like its other text: change it later with Edit text. Enter starts a new line; click away to finish.",
@@ -146,6 +153,7 @@ export function ToolProperties({
       {tool === "image" && <ImagePicker phone={phone} />}
       <StyleControls
         phone={phone}
+        signature={tool === "sign"}
         fields={TOOL_FIELDS[tool]}
         style={style}
         onChange={(patch) => setStyle(tool, patch)}
@@ -201,13 +209,21 @@ export function SelectedProperties({
   return (
     <section className="grid gap-4" aria-labelledby={hideHeading ? undefined : "selected-properties-title"}>
       {title}
-      <StyleControls phone={phone} fields={FIELDS[annotation.kind]} style={style} onChange={change} />
+      <StyleControls
+        phone={phone}
+        signature={isSignature(annotation)}
+        fields={FIELDS[annotation.kind]}
+        style={style}
+        onChange={change}
+      />
     </section>
   );
 }
 
 interface StyleControlsProps {
   readonly phone: boolean;
+  /** Offers black as well. */
+  readonly signature: boolean;
   readonly fields: readonly StyleField[];
   readonly style: ToolStyle;
   onChange(patch: Partial<ToolStyle>): void;
@@ -218,7 +234,7 @@ interface StyleControlsProps {
  * @param props Which fields to show, the current style and the change callback.
  * @returns The controls.
  */
-function StyleControls({ phone, fields, style, onChange }: StyleControlsProps) {
+function StyleControls({ phone, signature, fields, style, onChange }: StyleControlsProps) {
   return (
     <div className={phone ? "grid gap-x-3 gap-y-4 min-[360px]:grid-cols-2" : "contents"}>
       {fields.includes("color") && (
@@ -229,7 +245,7 @@ function StyleControls({ phone, fields, style, onChange }: StyleControlsProps) {
           <ColorSwatches
             phone={phone}
             label="Colour"
-            swatches={SWATCHES}
+            swatches={signature ? SIGNATURE_SWATCHES : SWATCHES}
             value={style.color}
             onChange={(color) => onChange({ color })}
           />

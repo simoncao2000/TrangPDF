@@ -6,7 +6,7 @@ import type { WrappedPdfiumModule } from "@embedpdf/pdfium";
 import type { PdfRect } from "@pdf-editor/shared";
 import { fontStyleOf, type FontStyle, type PageTextObject } from "../page-text/page-text";
 import type { Rgb } from "../annotations/annotation";
-import { FLOAT_BYTES, INT_BYTES, PdfiumHeap } from "./pdfium-heap";
+import { FLOAT_BYTES, INT_BYTES, PdfiumHeap, type BitmapPixels } from "./pdfium-heap";
 import { MATRIX_BYTES, TextMeasure } from "./pdfium-text-measure";
 
 /** FPDF_PAGEOBJ_TEXT. */
@@ -29,13 +29,6 @@ export interface TextPlacement {
   readonly model: TextModel;
   /** How far along the model's baseline to move it, in text space units. */
   readonly shift?: number;
-}
-
-/** RGBA pixels of a drawn text object. */
-export interface TextPixels {
-  readonly width: number;
-  readonly height: number;
-  readonly pixels: Uint8ClampedArray<ArrayBuffer>;
 }
 
 export class TextObjectAccess {
@@ -237,28 +230,11 @@ export class TextObjectAccess {
    * @param scale Device pixels per point.
    * @returns RGBA pixels, or `null` if PDFium could not draw it.
    */
-  render(doc: number, page: number, object: number, scale: number): TextPixels | null {
+  render(doc: number, page: number, object: number, scale: number): BitmapPixels | null {
     const bitmap = this.pdfium.FPDFTextObj_GetRenderedBitmap(doc, page, object, scale);
     if (!bitmap) return null;
     try {
-      const width = this.pdfium.FPDFBitmap_GetWidth(bitmap);
-      const height = this.pdfium.FPDFBitmap_GetHeight(bitmap);
-      const stride = this.pdfium.FPDFBitmap_GetStride(bitmap);
-      const start = this.pdfium.FPDFBitmap_GetBuffer(bitmap);
-      const source = this.pdfium.pdfium.HEAPU8.subarray(start, start + stride * height);
-      // PDFium writes BGRA rows padded to `stride`; the page renderer wants tight RGBA.
-      const pixels = new Uint8ClampedArray(width * height * 4);
-      for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-          const from = y * stride + x * 4;
-          const to = (y * width + x) * 4;
-          pixels[to] = source[from + 2]!;
-          pixels[to + 1] = source[from + 1]!;
-          pixels[to + 2] = source[from]!;
-          pixels[to + 3] = source[from + 3]!;
-        }
-      }
-      return { width, height, pixels };
+      return this.heap.readBitmap(bitmap);
     } finally {
       this.pdfium.FPDFBitmap_Destroy(bitmap);
     }

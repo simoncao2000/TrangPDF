@@ -1,21 +1,26 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useProfile } from "../../state/profile-store";
 import type { SignatureStyle, TypedSignature } from "../../state/signature-store";
 import { Button } from "../primitives/Button";
 import { SIGNATURE_INKS, SIGNATURE_STYLES } from "./typed-signature";
 
 const STYLES = Object.keys(SIGNATURE_STYLES) as SignatureStyle[];
+/** Shrinks a long name to fit the box: its width in percent over the widest style's average letter, in em. */
+const NAME_FIT = 82 / 0.6;
+
 interface TypeSignatureProps {
+  /** Whether this mode is showing, so the name takes the cursor. */
+  readonly active: boolean;
   readonly onCancel: () => void;
   readonly onUse: (signature: TypedSignature, save: boolean) => void;
 }
 
 /**
  * Edits and previews a typed signature before accepting it.
- * @param props Cancel and use handlers.
+ * @param props Whether it is showing, and the cancel and use handlers.
  * @returns The typed signature editor.
  */
-export function TypeSignature({ onCancel, onUse }: TypeSignatureProps) {
+export function TypeSignature({ active, onCancel, onUse }: TypeSignatureProps) {
   const profileName = useProfile((state) => state.name);
   const [name, setName] = useState(profileName);
   const [style, setStyle] = useState<SignatureStyle>("flowing");
@@ -24,6 +29,12 @@ export function TypeSignature({ onCancel, onUse }: TypeSignatureProps) {
   const group = useId();
   const input = useRef<HTMLInputElement>(null);
   const text = name.trim();
+
+  useEffect(() => {
+    if (!active || !input.current) return;
+    input.current.focus();
+    input.current.setSelectionRange(input.current.value.length, input.current.value.length);
+  }, [active]);
 
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -39,20 +50,20 @@ export function TypeSignature({ onCancel, onUse }: TypeSignatureProps) {
     if (input.current === document.activeElement) input.current?.scrollIntoView({ block: "nearest" });
   }
 
+  /**
+   * Sends typing to the name after a style or ink was picked, so it never needs a click first.
+   * @param event A key pressed anywhere in the editor.
+   * @returns Nothing.
+   */
+  function typeAnywhere(event: KeyboardEvent) {
+    const typing = event.key.length === 1 && event.key !== " " && !event.metaKey && !event.ctrlKey && !event.altKey;
+    // The key still lands in the input, because the focus moves before the browser inserts it.
+    if (typing) input.current?.focus();
+  }
+
   return (
-    <div className="grid gap-3">
-      <input
-        ref={input}
-        type="text"
-        aria-label="Your name"
-        placeholder="Your name"
-        autoComplete="name"
-        value={name}
-        onFocus={revealName}
-        onChange={(event) => setName(event.target.value)}
-        className="h-11 min-w-0 rounded-xs border border-line bg-surface px-3 text-base text-ink placeholder:text-muted focus-visible:ring-2 focus-visible:ring-focus focus-visible:outline-none"
-      />
-      <div className="relative grid h-42 min-w-0 place-items-center rounded-lg bg-paper-field ring-1 ring-paper-rule">
+    <div className="grid gap-3" onKeyDown={typeAnywhere}>
+      <label className="[container-type:inline-size] relative grid h-42 min-w-0 cursor-text place-items-center rounded-lg bg-paper-field ring-1 ring-paper-rule">
         <span
           aria-hidden="true"
           className="absolute bottom-10.5 left-7 font-serif text-lg leading-none text-paper-muted"
@@ -60,14 +71,25 @@ export function TypeSignature({ onCancel, onUse }: TypeSignatureProps) {
           ×
         </span>
         <span aria-hidden="true" className="absolute inset-x-7 bottom-9.5 h-px bg-paper-line" />
-        <span
-          aria-hidden="true"
-          className="z-10 max-w-[82%] -translate-y-1.5 truncate px-1 text-[2.5rem] leading-[1.1] sm:text-[3.25rem]"
-          style={{ fontFamily: SIGNATURE_STYLES[style].family, color: SIGNATURE_INKS[ink] }}
-        >
-          {text}
-        </span>
-      </div>
+        <input
+          ref={input}
+          type="text"
+          aria-label="Your name"
+          placeholder="Type your name"
+          autoComplete="name"
+          autoCapitalize="words"
+          spellCheck={false}
+          value={name}
+          onFocus={revealName}
+          onChange={(event) => setName(event.target.value)}
+          className="z-10 h-20 w-[82%] -translate-y-1.5 bg-transparent text-center outline-none placeholder:text-paper-muted placeholder:opacity-60"
+          style={{
+            fontFamily: SIGNATURE_STYLES[style].family,
+            color: SIGNATURE_INKS[ink],
+            fontSize: `clamp(1.25rem, ${NAME_FIT / Math.max(1, name.length)}cqw, 3.25rem)`,
+          }}
+        />
+      </label>
       <div
         role="radiogroup"
         aria-label="Signature style"
@@ -89,7 +111,10 @@ export function TypeSignature({ onCancel, onUse }: TypeSignatureProps) {
               className="flex h-14.5 items-center justify-center rounded-md bg-paper-field px-2 text-[1.1875rem] text-paper-ink ring-1 ring-paper-rule transition-transform peer-checked:ring-2 peer-checked:ring-signal peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-focus active:scale-[0.97]"
               style={{ fontFamily: SIGNATURE_STYLES[option].family }}
             >
-              <span className="min-w-0 px-1" style={{ fontSize: "min(1.1875rem, calc((100cqw - 1rem) / 8))" }}>
+              <span
+                className="min-w-0 truncate px-1 py-2"
+                style={{ fontSize: "min(1.1875rem, calc((100cqw - 1rem) / 8))" }}
+              >
                 {text || SIGNATURE_STYLES[option].label}
               </span>
             </span>

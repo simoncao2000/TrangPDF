@@ -151,7 +151,7 @@ export function AnnotationShape({ annotation, frame }: AnnotationShapeProps) {
       );
     }
     case "image":
-      // PDFium draws images in the page picture; only their outline is drawn here when selected.
+      // The layer shows PDFium's picture of it under the shapes.
       return null;
     case "textBox":
       return <TextBoxShape annotation={annotation} frame={frame} scale={scale} color={color} />;
