@@ -14,6 +14,7 @@ import {
   connectTextStyleDraft,
   displayTextSize,
   getNextTextStyle,
+  parseTextSize,
   setTextStyle,
   stepTextSize,
 } from "./use-text-style";
@@ -92,9 +93,18 @@ it("routes shared changes to a saved selection or to the next text typed", () =>
   }
 });
 
-it("displays and steps from the nearest tenth of a point", () => {
+it("displays the nearest half point and steps to whole sizes within limits", () => {
   expect([9.962599754333496, 10.3, 10.25, 10.24, 8.5].map(displayTextSize)).toEqual([10, 10.5, 10.5, 10, 8.5]);
-  expect(stepTextSize(9.962599754333496, -1)).toBe(9.5);
-  expect(stepTextSize(10.95, 1)).toBe(11.5);
-  expect(stepTextSize(8.5, 1)).toBe(9);
+  expect([9.962599754333496, 10, 10.5].map((size) => stepTextSize(size, 1))).toEqual([11, 11, 11]);
+  expect([9.962599754333496, 10, 10.5].map((size) => stepTextSize(size, -1))).toEqual([9, 9, 10]);
+  expect([stepTextSize(6, -1), stepTextSize(96, 1)]).toEqual([6, 96]);
+  expect(stepTextSize(null, 1)).toBe(Math.floor(displayTextSize(getNextTextStyle().fontSize)) + 1);
+});
+
+it("parses typed sizes, rounding and clamping, and ignores text with nothing to change", () => {
+  expect(["18", " 18.4 ", "17.5", "2", "500"].map((text) => parseTextSize(text, 12))).toEqual([18, 18, 18, 6, 96]);
+  expect(["", "  ", "abc", "12pt", "12", "12.2"].map((text) => parseTextSize(text, 12))).toEqual(Array(6).fill(null));
+  expect(parseTextSize("10.5", 10.5)).toBeNull();
+  expect(parseTextSize("11", 10.5)).toBe(11);
+  expect(parseTextSize("14", null)).toBe(14);
 });

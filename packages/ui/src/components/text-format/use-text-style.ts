@@ -281,8 +281,38 @@ export function displayTextSize(size: number): number {
  * Steps a point size within the supported range, starting at the tool size for mixed text.
  * @param size The current point size, if uniform.
  * @param delta The step direction.
- * @returns A size between 6 and 96 points.
+ * @returns The next whole size from the shown one, between 6 and 96 points.
  */
 export function stepTextSize(size: number | null, delta: -1 | 1): number {
-  return Math.max(6, Math.min(96, displayTextSize(size ?? getNextTextStyle().fontSize) + delta * 0.5));
+  const shown = displayTextSize(size ?? getNextTextStyle().fontSize);
+  return clampTextSize(delta > 0 ? Math.floor(shown) + 1 : Math.ceil(shown) - 1);
+}
+
+/**
+ * Reads a size typed into the size box.
+ * @param text The box's text.
+ * @param shown The size the box showed before typing, or null when mixed.
+ * @returns The whole size to apply, or null when there is nothing to change.
+ */
+export function parseTextSize(text: string, shown: number | null): number | null {
+  const typed = text.trim();
+  const value = Number(typed);
+  if (!typed || typed === String(shown) || !Number.isFinite(value)) return null;
+  const size = clampTextSize(Math.round(value));
+  return size === shown ? null : size;
+}
+
+/** @param size A point size. @returns It, held between 6 and 96. */
+function clampTextSize(size: number): number {
+  return Math.max(6, Math.min(96, size));
+}
+
+/** @returns The apply function of the open draft or, without one, of the tool defaults. */
+export function useStyleApply(): DraftStyle["apply"] {
+  return useStyleStore((state) => state.draft?.apply ?? setNextStyle);
+}
+
+/** @returns Nothing. */
+export function focusTextDraft(): void {
+  useStyleStore.getState().draft?.focus();
 }

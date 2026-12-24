@@ -1,5 +1,6 @@
 import { AlignLeft, ChevronDown, Minus, Plus } from "lucide-react";
 import { useState, type KeyboardEvent } from "react";
+import { FontSizeInput } from "./FontSizeInput";
 import { colorHex, displayFont } from "./text-runs";
 import { displayTextSize, stepTextSize, TEXT_STYLE_TOGGLES, type FormatToggle, type TextStyle } from "./use-text-style";
 
@@ -40,6 +41,7 @@ export function FormatBar({
   const size = style.fontSize === null ? null : displayTextSize(style.fontSize);
   /** @param event The toolbar keyboard event. @returns Nothing. */
   const navigate = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.target instanceof HTMLInputElement) return;
     const buttons = Array.from(event.currentTarget.querySelectorAll("button"));
     const directions: Record<string, number> = {
       ArrowLeft: (active + buttons.length - 1) % buttons.length,
@@ -92,13 +94,7 @@ export function FormatBar({
         >
           <Minus className="size-4" aria-hidden="true" />
         </button>
-        <span
-          className="min-w-7 text-center font-semibold whitespace-nowrap tabular-nums max-lg:text-xs"
-          aria-label={size === null ? "Mixed sizes" : `${size} points`}
-        >
-          {size ?? "Mixed"}
-          {size !== null && <span className="hidden max-lg:inline"> pt</span>}
-        </span>
+        <FontSizeInput size={size} className="font-semibold max-lg:text-xs" unitClassName="hidden max-lg:inline" />
         <button
           type="button"
           {...focus(2)}

@@ -1,4 +1,5 @@
 import { Check, ChevronDown, List, Minus, Plus } from "lucide-react";
+import { FontSizeInput } from "./FontSizeInput";
 import type { FormatPanel } from "./FormatBar";
 import { colorHex, displayFont, type RunStyle } from "./text-runs";
 import { displayTextSize, stepTextSize, TEXT_STYLE_TOGGLES, type TextStyle } from "./use-text-style";
@@ -63,12 +64,7 @@ export function PhoneFormatStrip({
         >
           <Minus aria-hidden="true" className="size-4" />
         </button>
-        <output
-          aria-label={size === null ? "Mixed sizes" : `Font size ${size} points`}
-          className="grid h-11 place-items-center text-xs font-semibold whitespace-nowrap tabular-nums"
-        >
-          {size === null ? "Mixed" : `${size} pt`}
-        </output>
+        <FontSizeInput size={size} className="text-xs font-semibold" />
         <button
           type="button"
           className={BUTTON}
