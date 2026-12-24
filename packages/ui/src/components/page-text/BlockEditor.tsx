@@ -42,7 +42,8 @@ import { screenBoxOf } from "../text-format/snap-guides";
 import { penOffset, useFrameMove } from "../text-format/FrameEdges";
 import { PageTextCover } from "../text-format/PageTextCover";
 import { registerEditFonts } from "../text-format/register-edit-fonts";
-import { runFamily, type RunStyle } from "../text-format/text-runs";
+import { fitEditorRuns, measurePdfRuns } from "../text-format/run-fit";
+import { editedPageTextRuns, runFamily, type RunStyle } from "../text-format/text-runs";
 import { useTextStyleDraft } from "../text-format/use-text-style";
 import { blockLeft, inkEdge, localRect, type EditorView } from "./block-geometry";
 import { $loadBlock, blockPieces, editedItems, keepOriginalLines } from "./block-lexical";
@@ -83,7 +84,7 @@ interface BlockEditorProps {
 export function BlockEditor(props: BlockEditorProps) {
   const { block, objects, pageId } = props;
   const { session } = useEditorServices();
-  const [editable] = useState(() => editableBlock(block, objects));
+  const [editable] = useState(() => editableBlock(block, objects, props.frame.cropBox));
   const [pieces] = useState(() => blockPieces(editable));
   const [source] = useState(() => pieces.map(({ run }) => run));
   const [defaults] = useState<RunStyle>(() => {
@@ -112,9 +113,10 @@ export function BlockEditor(props: BlockEditorProps) {
 /**
  * Makes Enter and pasted line breaks start a new paragraph, and pastes plain text only.
  * @param editor The editor.
+ * @param commitLine Commits an independently opened line on Enter.
  * @returns Nothing.
  */
-function usePlainParagraphs(editor: LexicalEditor): void {
+function usePlainParagraphs(editor: LexicalEditor, commitLine?: () => void): void {
   useEffect(
     () =>
       mergeRegister(
@@ -124,16 +126,26 @@ function usePlainParagraphs(editor: LexicalEditor): void {
           COMMAND_PRIORITY_HIGH,
         ),
         editor.registerCommand(
+          INSERT_PARAGRAPH_COMMAND,
+          () => {
+            if (!commitLine) return false;
+            queueMicrotask(commitLine);
+            return true;
+          },
+          COMMAND_PRIORITY_HIGH,
+        ),
+        editor.registerCommand(
           PASTE_COMMAND,
           (event) => {
             if (!$isRangeSelection($getSelection()) || !("clipboardData" in event) || !event.clipboardData)
               return false;
             event.preventDefault();
-            const lines = event.clipboardData
-              .getData("text/plain")
-              .replaceAll("\0", "")
-              .trimEnd()
-              .split(/\r\n?|\n/);
+            const value = event.clipboardData.getData("text/plain").replaceAll("\0", "");
+            if (commitLine) {
+              $getSelection()!.insertText(value.replace(/\r\n?|\n/g, " "));
+              return true;
+            }
+            const lines = value.trimEnd().split(/\r\n?|\n/);
             for (const [index, line] of lines.entries()) {
               // Inserting a paragraph replaces the selection.
               const selection = $getSelection();
@@ -147,7 +159,7 @@ function usePlainParagraphs(editor: LexicalEditor): void {
           COMMAND_PRIORITY_HIGH,
         ),
       ),
-    [editor],
+    [editor, commitLine],
   );
 }
 
@@ -183,6 +195,7 @@ function Draft({
   const probe = useRef<HTMLSpanElement>(null);
   const finished = useRef(false);
   const outline = textFrameRect(block.bounds, frame);
+  const loneLine = block.lines.length === 1;
   const first = editable.items[0]?.source[0];
   const firstLine = objects.find(({ id }) => id === first?.ids[0]);
   const movement = useFrameMove({
@@ -205,16 +218,32 @@ function Draft({
   ]);
   const facesReady = useSourceFaces(session, pageId, faceRuns);
   const moved = movement.offset.x !== 0 || movement.offset.y !== 0;
-  const view = useMemo<EditorView>(
-    // Fonts that finish loading change every width, so they lay the text out again.
-    () => ({ scale, inflate, rotation: frame.rotation, facesReady, moved, tracking: new Map() }),
-    [scale, inflate, frame.rotation, facesReady, moved],
-  );
+  const view = useMemo<EditorView>(() => {
+    const geometry = { scale, inflate, rotation: frame.rotation, facesReady, moved, tracking: new Map() };
+    const runs = firstLine?.runs;
+    if (
+      !facesReady ||
+      !loneLine ||
+      !firstLine ||
+      !runs?.length ||
+      runs.length !== source.length ||
+      runs.some(({ text }, index) => text !== source[index]!.text)
+    )
+      return geometry;
+    const ctx = document.createElement("canvas").getContext("2d");
+    if (!ctx) return geometry;
+    const metrics = measurePdfRuns(ctx, runs, scale, faceId);
+    return {
+      ...geometry,
+      lineFit: {
+        inkLeft: firstLine.bounds.x,
+        /** @param paragraph The draft line. @returns Nothing. */
+        fit: (paragraph) => fitEditorRuns(paragraph, ctx, metrics, firstLine.bounds.width * scale),
+      },
+    };
+  }, [scale, inflate, frame.rotation, facesReady, moved, loneLine, firstLine, source, faceId]);
   useEffect(() => keepOriginalLines(editor), [editor]);
-  usePlainParagraphs(editor);
   const { items, latest, tops, growth, change } = useBlockItems(editor, editable, view);
-  const markInteracted = usePlacedCaret(editor, clickPoint, facesReady);
-  useRevealOnTouch(editor, touch);
   const background = usePaperColour(
     overlay,
     {
@@ -232,9 +261,18 @@ function Draft({
 
   useLayoutEffect(() => {
     if (!text.current || !probe.current) return;
-    const mark = localRect(probe.current, text.current, view);
+    const paragraph = loneLine && editor.getRootElement()?.firstElementChild;
+    const inlineProbe = paragraph ? document.createElement("span") : undefined;
+    if (inlineProbe && paragraph) {
+      inlineProbe.style.display = "inline-block";
+      paragraph.prepend(inlineProbe);
+    }
+    const mark = localRect(inlineProbe ?? probe.current, text.current, view);
+    inlineProbe?.remove();
     text.current.style.top = `${baseline - mark.y - mark.height}px`;
-  }, [baseline, view]);
+  }, [baseline, editor, loneLine, view]);
+  const markInteracted = usePlacedCaret(editor, clickPoint, facesReady);
+  useRevealOnTouch(editor, touch);
 
   /** @param keep Whether to commit the draft. @returns Nothing. */
   const finish = useCallback(
@@ -245,7 +283,10 @@ function Draft({
         onDone(null);
         return;
       }
-      const edited = editedItems(editor.getEditorState(), latest.current, { source, defaults });
+      const state = editor.getEditorState();
+      const edited = loneLine
+        ? [{ ...editable.items[0]!, runs: editedPageTextRuns(state, source, defaults) }]
+        : editedItems(state, latest.current, { source, defaults });
       const same =
         edited.length === editable.items.length &&
         edited.every(({ runs }, index) => runsSignature(runs) === runsSignature(editable.items[index]!.runs));
@@ -265,9 +306,24 @@ function Draft({
       );
       onPendingCommit?.(commit);
     },
-    [defaults, editable, editor, latest, movement.offsetRef, onDone, onPendingCommit, pageId, session, source],
+    [
+      defaults,
+      editable,
+      editor,
+      latest,
+      loneLine,
+      movement.offsetRef,
+      onDone,
+      onPendingCommit,
+      pageId,
+      session,
+      source,
+    ],
   );
 
+  /** @returns Nothing. */
+  const commitLine = useCallback(() => finish(true), [finish]);
+  usePlainParagraphs(editor, loneLine ? commitLine : undefined);
   const { offset } = movement;
   const edge = change && inkEdge(editable, change);
   const coverTop = edge === undefined || edge === null ? 0 : (bounds.y + bounds.height - edge) * scale + gap;
@@ -301,6 +357,8 @@ function Draft({
         style={
           {
             "--pdf-text-scale": `${scale}px`,
+            // Keep the PDF ink visible while the draft waits for its source faces.
+            opacity: facesReady ? undefined : 0,
             left: (outline.width - width) / 2,
             top: (outline.height - height) / 2,
             width: width * inflate,
@@ -312,7 +370,7 @@ function Draft({
         onPointerDownCapture={markInteracted}
         onKeyDownCapture={(event) => {
           markInteracted();
-          const commit = event.key === "Enter" && (event.metaKey || event.ctrlKey);
+          const commit = event.key === "Enter" && (loneLine || event.metaKey || event.ctrlKey);
           if (event.nativeEvent.isComposing || (event.key !== "Escape" && !commit)) return;
           event.preventDefault();
           event.stopPropagation();
@@ -346,8 +404,6 @@ function Draft({
           style={{
             left: (left - bounds.x) * scale + gap,
             width: (editable.right - left) * scale,
-            // Keep the PDF ink visible while the draft waits for its source faces.
-            opacity: facesReady ? undefined : 0,
           }}
         >
           <div
@@ -360,12 +416,14 @@ function Draft({
           <RichTextPlugin
             contentEditable={
               <ContentEditable
-                aria-label="Paragraph text"
-                aria-multiline
+                aria-label={loneLine ? "Page text" : "Paragraph text"}
+                aria-multiline={!loneLine}
+                enterKeyHint={loneLine ? "done" : undefined}
                 spellCheck
                 className={
                   "relative min-w-full whitespace-pre-wrap antialiased caret-paper-focus outline-none " +
-                  "[overflow-wrap:normal] [&_[data-lexical-text]]:leading-[0]"
+                  "[&_[data-lexical-text]]:leading-[0] " +
+                  (editable.items[0]!.fitWidth ? "[overflow-wrap:anywhere]" : "[overflow-wrap:normal]")
                 }
               />
             }

@@ -61,17 +61,17 @@ function footerTop(items: readonly PushItem[], page: PdfRect): number | undefine
 
 /**
  * Finds the content to translate along the page's text flow (negative PDF y).
- * @param block The old bounds and the new ink bounds, with dragging included.
+ * @param block The old bounds and the new ink bounds, the baseline growth, and whether it was dragged.
  * @param items Other page objects and annotations.
  * @param page The visible PDF page box.
  * @returns The keys and common distance, and whether the new block still covers content.
  */
 export function planPushDown(
-  block: { readonly old: PdfRect; readonly next: PdfRect; readonly moved?: boolean },
+  block: { readonly old: PdfRect; readonly next: PdfRect; readonly growth: number; readonly moved?: boolean },
   items: readonly PushItem[],
   page: PdfRect,
 ): PagePush & { readonly covered: boolean } {
-  const growth = block.old.y - block.next.y;
+  const { growth } = block;
   if (growth <= 0 && !block.moved) return { keys: [], distance: 0, covered: false };
 
   const visible = items.filter(
@@ -93,7 +93,8 @@ export function planPushDown(
     .sort((a, b) => top(b.bounds) - top(a.bounds));
 
   const moving = new Set<string>();
-  let span = block.old;
+  const left = Math.min(block.old.x, block.next.x);
+  let span = { ...block.old, x: left, width: Math.max(right(block.old), right(block.next)) - left };
   let lowest = Infinity;
   if (!block.moved) {
     for (const { bounds, key } of candidates) {

@@ -48,8 +48,21 @@ export class BlockFaces {
    */
   resolve(run: TextRun): TextRun | null {
     const key = faceKey(run);
-    const face = run.text.trim() ? this.words.get(key + run.text) : this.blanks.get(key)?.face;
+    const face = run.text.trim()
+      ? (this.words.get(key + run.text) ?? this.within(key, run.text))
+      : this.blanks.get(key)?.face;
     return face ? { ...run, ...face } : null;
+  }
+
+  /**
+   * @param key The style's face key.
+   * @param text A piece of a longer word, such as one cut to fit a narrow column.
+   * @returns The face of a known word of that style that holds the piece.
+   */
+  private within(key: string, text: string): Face | undefined {
+    for (const [known, face] of this.words)
+      if (known.startsWith(key) && known.slice(key.length).includes(text)) return face;
+    return undefined;
   }
 
   /**

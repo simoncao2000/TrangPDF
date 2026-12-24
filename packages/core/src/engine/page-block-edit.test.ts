@@ -145,6 +145,20 @@ describe.each(PAGES.map((name, index) => [name, index] as const))("blocks of the
     }
   });
 
+  it("does not push when replacing the last letter with a descender", async () => {
+    const at = open(pageIndex);
+    for (const [index, block] of paragraphs(at).entries()) {
+      const item = block.items.at(-1)!;
+      const run = item.runs.at(-1)!;
+      if (!/[a-z]$/i.test(run.text) || /[gjpqy]$/i.test(run.text)) continue;
+      const runs = [...item.runs.slice(0, -1), { ...run, text: run.text.slice(0, -1) + "g" }];
+      const items = [...block.items.slice(0, -1), { ...item, runs }];
+      const result = await rewrite(at, { ...block, items }, `descender${index}`);
+      expect(result.push).toEqual({ keys: [], distance: 0 });
+      expect(engine.showPageText(at, result.hidden, result.added, { ...result.push, undo: true }).ok).toBe(true);
+    }
+  });
+
   it("looks the same after a move away and back", async () => {
     const at = open(pageIndex);
     const before = pixels(at);

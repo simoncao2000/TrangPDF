@@ -13,6 +13,8 @@ const ID_KEY = "id";
 /** The gap between words, in text space units (points before the text matrix). */
 const GAP_KEY = "gap";
 const ORDER_KEY = "order";
+const FLOW_KEY = "flow";
+const CONTINUED_KEY = "continued";
 const UTF16_BYTES = 2;
 
 /** What a line mark records. */
@@ -23,6 +25,8 @@ export interface LineMark {
   readonly gap: number;
   /** The one-based reading position, when present. */
   readonly order?: number;
+  readonly flow?: string;
+  readonly continuesWord?: true;
 }
 
 type AttachedLineMark = LineMark & { readonly handle: number };
@@ -63,7 +67,9 @@ export class LineMarks {
     if (
       this.pdfium.FPDFPageObjMark_SetStringParam(doc, object, mark, ID_KEY, line.id) &&
       this.pdfium.FPDFPageObjMark_SetFloatParam(doc, object, mark, GAP_KEY, line.gap) &&
-      (line.order === undefined || this.pdfium.FPDFPageObjMark_SetIntParam(doc, object, mark, ORDER_KEY, line.order))
+      (line.order === undefined || this.pdfium.FPDFPageObjMark_SetIntParam(doc, object, mark, ORDER_KEY, line.order)) &&
+      (!line.flow || this.pdfium.FPDFPageObjMark_SetStringParam(doc, object, mark, FLOW_KEY, line.flow)) &&
+      (!line.continuesWord || this.pdfium.FPDFPageObjMark_SetIntParam(doc, object, mark, CONTINUED_KEY, 1))
     )
       return mark;
     this.pdfium.FPDFPageObj_RemoveMark(object, mark);
@@ -95,7 +101,16 @@ export class LineMarks {
       const order = this.heap.withBuffer(INT_BYTES, (ptr) =>
         this.pdfium.FPDFPageObjMark_GetParamIntValue(mark, ORDER_KEY, ptr) ? this.heap.int(ptr) : undefined,
       );
-      return { id, gap, order, handle: mark };
+      const flow = this.read((ptr, bytes, out) =>
+        this.pdfium.FPDFPageObjMark_GetParamStringValue(mark, FLOW_KEY, ptr, bytes, out),
+      );
+      const continuesWord =
+        flow &&
+        this.heap.withBuffer(
+          INT_BYTES,
+          (ptr) => this.pdfium.FPDFPageObjMark_GetParamIntValue(mark, CONTINUED_KEY, ptr) && this.heap.int(ptr) === 1,
+        );
+      return { id, gap, order, handle: mark, ...(flow && { flow }), ...(continuesWord && { continuesWord: true }) };
     }
     return null;
   }

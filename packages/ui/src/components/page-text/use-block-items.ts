@@ -93,7 +93,10 @@ export function useBlockItems(editor: LexicalEditor, block: EditableBlock, view:
       setLayout((before) => (JSON.stringify(plain(before)) === JSON.stringify(plain(next)) ? before : next));
     };
     reconcile(editor.getEditorState());
-    return editor.registerUpdateListener(({ editorState }) => reconcile(editorState));
+    // A selection move changes no text, so it must not touch the DOM the browser is selecting in.
+    return editor.registerUpdateListener(({ editorState, dirtyElements, dirtyLeaves }) => {
+      if (dirtyElements.size || dirtyLeaves.size) reconcile(editorState);
+    });
   }, [editor, block, view]);
   return { items, latest, ...layout };
 }

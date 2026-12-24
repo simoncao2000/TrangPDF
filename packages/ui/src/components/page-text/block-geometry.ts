@@ -23,6 +23,11 @@ export interface EditorView {
   readonly tracking: Map<BlockItem, number>;
   /** Whether the block was dragged away from its place. */
   readonly moved: boolean;
+  readonly lineFit?: {
+    readonly inkLeft: number;
+    /** @param paragraph The lone line's DOM. @returns Nothing. */
+    fit(paragraph: HTMLElement): void;
+  };
 }
 
 interface LocalRect {
@@ -95,11 +100,11 @@ interface ItemColumn {
  * @returns Where the item's lines start and how wide they may be, in points.
  */
 function columnOf(item: BlockItem, right: number): ItemColumn {
-  const slack = item.align === "justify" ? 0 : WRAP_SLACK_EM * (item.runs[0]?.fontSize ?? 0);
+  const slack = item.align === "justify" || item.fitWidth ? 0 : WRAP_SLACK_EM * (item.runs[0]?.fontSize ?? 0);
   const width = right - item.restLeft + slack;
   if (item.align === "right") return { left: right - width, width };
   const [line] = item.source;
-  if (item.align === "center" && line) return { left: (line.left + line.right - width) / 2, width };
+  if (item.align === "center" && line && !item.fitWidth) return { left: (line.left + line.right - width) / 2, width };
   return { left: item.restLeft, width };
 }
 
@@ -182,6 +187,17 @@ export function fitOriginalLines(
     const words = own.filter(({ style }) => !style.getPropertyValue(LINE_END));
     return words.length ? [{ line, index, words, end: own.find((element) => !words.includes(element)) }] : [];
   });
+  if (view.lineFit) {
+    if (lines.length) paragraph.style.textAlign = "left";
+    view.lineFit.fit(paragraph);
+    if (lines.length) {
+      for (const { style } of elements) {
+        style.position = "relative";
+        style.left = `${(view.lineFit.inkLeft - column.left) * scale}px`;
+      }
+    }
+    return lines.map(({ words }) => words);
+  }
   const widths = lines.map(({ words }) =>
     words.reduce((sum, element) => sum + localRect(element, paragraph, view).width, 0),
   );

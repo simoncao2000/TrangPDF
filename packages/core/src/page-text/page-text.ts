@@ -29,6 +29,11 @@ export interface PageTextObject {
   /** Styles of the individual objects that make up this line. */
   readonly runs?: readonly TextRun[];
   readonly walls?: TextWalls;
+  /** The original text matrix requires the line writer. */
+  readonly lineWriterOnly?: true;
+  /** The saved paragraph and whether this line ends midway through a word. */
+  readonly flow?: string;
+  readonly continuesWord?: true;
 }
 
 /** Drawn edges close to a line that its paragraph cannot reach across, in PDF space. */
@@ -37,6 +42,9 @@ export interface TextWalls {
   readonly below?: number;
   /** The position of the nearest vertical edge right of the line. */
   readonly right?: number;
+  /** Row obstacles at any distance, used only when editing a lone line. */
+  readonly rowLeft?: number;
+  readonly rowRight?: number;
 }
 
 /** One new line of page text. */

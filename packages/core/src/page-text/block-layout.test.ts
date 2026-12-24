@@ -91,7 +91,7 @@ const PARAGRAPH = [
 ] as const;
 
 it("writes nothing for an unchanged paragraph", () => {
-  expect(layoutBlock(blockOf(PARAGRAPH, 13), METRICS)).toEqual({ write: [], hide: [] });
+  expect(layoutBlock(blockOf(PARAGRAPH, 13), METRICS)).toEqual({ write: [], hide: [], lastBaseline: 76 });
 });
 
 it("rewraps from the edited line down and keeps the lines above it", () => {
@@ -155,4 +155,19 @@ it("gives a split-off paragraph the next number and the same column", () => {
   const items = [...itemsForKeys(new Map([["a", numbered]]), ["a", "b"]).values()];
   expect(items[0]).toBe(numbered);
   expect(items[1]).toMatchObject({ marker: { run: { text: "5." }, x: 0 }, restLeft: numbered.restLeft, source: [] });
+});
+
+it("fits a long word inside a bounded line without inserting spaces between its pieces", () => {
+  const original = blockOf([["label", 0, 100]], 8);
+  const edited = retyped(
+    { ...original, items: original.items.map((item) => ({ ...item, fitWidth: true })) },
+    () => "extraordinary",
+  );
+  const result = layoutBlock(edited, METRICS);
+  expect(written(result)).toEqual([
+    ["extraord", 0, 100],
+    ["inary", 0, 88.5],
+  ]);
+  expect(result?.write.map(({ continuesWord }) => continuesWord)).toEqual([true, undefined]);
+  expect(result?.lastBaseline).toBe(88.5);
 });

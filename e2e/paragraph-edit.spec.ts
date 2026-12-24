@@ -204,3 +204,101 @@ test("desktop: growing a paragraph pushes the next text down and one undo restor
     .poll(async () => (await bounds(field)).y - (await bounds(paragraph)).y)
     .toBeGreaterThan(oldFieldGap + 25);
 });
+
+/** @param info The test output directory. @returns A page with isolated lines and a same-row neighbour. */
+async function loneLines(info: TestInfo): Promise<string> {
+  await mkdir(info.outputDir, { recursive: true });
+  const path = info.outputPath("lone-lines.pdf");
+  const script = [
+    "import sys",
+    "from pypdf import PdfWriter",
+    "from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject",
+    "pdf = PdfWriter()",
+    "page = pdf.add_blank_page(width=320, height=240)",
+    "name = NameObject",
+    "font = DictionaryObject({name('/Type'): name('/Font'), name('/Subtype'): name('/Type1'), name('/BaseFont'): name('/Courier')})",
+    "page[name('/Resources')] = DictionaryObject({name('/Font'): DictionaryObject({name('/F1'): font})})",
+    "contents = DecodedStreamObject()",
+    "rows = [(40, 200, 'Diploma'), (148, 200, 'Vancouver, BC'), (40, 160, 'Next row'), (40, 85, 'A short heading')]",
+    "contents.set_data('\\n'.join(f'BT /F1 12 Tf {x} {y} Td ({value}) Tj ET' for x, y, value in rows).encode())",
+    "page.replace_contents(contents)",
+    "pdf.write(sys.argv[1])",
+  ].join("\n");
+  execFileSync("python3", ["-c", script, path]);
+  return path;
+}
+
+/** @param page The browser tab. @param root The line frame. @returns Its focused editor. */
+async function openLine(page: Page, root: Locator) {
+  await root.scrollIntoViewIfNeeded();
+  const at = await bounds(root);
+  if (await page.evaluate(() => matchMedia("(pointer: coarse)").matches)) {
+    await page.touchscreen.tap(at.x + 8, at.y + at.height / 2);
+  } else {
+    await root.click();
+  }
+  const editor = page.getByRole("textbox", { name: "Page text", exact: true });
+  await expect(editor).toBeFocused();
+  return editor;
+}
+
+for (const where of ["desktop", "phone gestures"]) {
+  test(`${where}: a lone line uses free space without wrapping`, async ({ page }, info) => {
+    await openForEditing(page, await loneLines(info));
+    const original = frameOf(page, /^Edit text: A short heading$/);
+    const canvas = await rendered(page);
+    const originalPixels = await canvas.evaluate((node) => (node as HTMLCanvasElement).toDataURL());
+    const unchanged = await openLine(page, original);
+    await page.keyboard.press("Enter");
+    await expect(unchanged).toHaveCount(0);
+    expect(await canvas.evaluate((node) => (node as HTMLCanvasElement).toDataURL())).toEqual(originalPixels);
+    const before = await bounds(original);
+    const edit = "A short heading with more text";
+    const editor = await openLine(page, original);
+    await editor.fill(edit);
+    await page.keyboard.press("Enter");
+    await expect(editor).toHaveCount(0);
+    const grown = frameOf(page, /^Edit text: A short heading with more text$/);
+    await expect(grown).toBeVisible();
+    const after = await bounds(grown);
+    expect(after.width).toBeGreaterThan(before.width);
+    expect(after.height).toBeCloseTo(before.height, 0);
+    await palette(page, ">Undo");
+    await expect(original).toBeVisible();
+  });
+
+  test(`${where}: a lone line wraps before its neighbour and pushes the next row`, async ({ page }, info) => {
+    await openForEditing(page, await loneLines(info));
+    const label = frameOf(page, /^Edit text: Diploma$/);
+    const neighbour = frameOf(page, /^Edit text: Vancouver, BC$/);
+    const below = frameOf(page, /^Edit text: Next row$/);
+    const sibling = await bounds(neighbour);
+    const oldY = (await bounds(below)).y;
+    const editor = await openLine(page, label);
+    const replacement = "Diploma in applied science";
+    await editor.fill(replacement);
+    await page.keyboard.press("Enter");
+    const wrapped = frameOf(page, /^Edit text: Diploma in applied science$/);
+    await expect(wrapped).toBeVisible();
+    const column = await bounds(wrapped);
+    expect(column.x + column.width).toBeLessThanOrEqual(sibling.x + 3);
+    expect((await bounds(neighbour)).x).toBeCloseTo(sibling.x, 0);
+    expect((await bounds(below)).y).toBeGreaterThan(oldY + 10);
+    await palette(page, ">Undo");
+    await expect(label).toBeVisible();
+    expect((await bounds(below)).y).toBeCloseTo(oldY, 0);
+    await palette(page, ">Redo");
+    await expect(wrapped).toBeVisible();
+    const again = await openFrame(page, wrapped);
+    await expect(again).toHaveText(replacement);
+    await caretAt(again, 0);
+    await page.keyboard.insertText("Extraordinarily ");
+    await commit(page);
+    await expect(frameOf(page, /^Edit text: Extraordinarily Diploma in applied science$/)).toBeVisible();
+    const saved = info.outputPath("wrapped.pdf");
+    await download(page, saved);
+    await openForEditing(page, saved);
+    const reopened = frameOf(page, /^Edit text: Extraordinarily Diploma in applied science$/);
+    await expect(await openFrame(page, reopened)).toHaveText("Extraordinarily Diploma in applied science");
+  });
+}

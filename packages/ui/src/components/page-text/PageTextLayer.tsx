@@ -6,7 +6,6 @@ import {
   annotationRevisionOf,
   composeCommands,
   isRotated,
-  lineAsBlock,
   movePageText,
   pageFrame,
   screenDeltaToPdf,
@@ -173,7 +172,20 @@ export function PageTextLayer({ page, zoom, width, height, onEmptyDoubleTap }: P
     if (editingRef.current?.unit.id === unit.id) return;
     blocks.select([]);
     setEditPoint(point);
-    setEditing({ unit, objects: text });
+    const [line] = unit.members;
+    const { id, bounds } = line;
+    const block =
+      unit.block ??
+      (!line.lineWriterOnly && !isRotated(line)
+        ? {
+            id,
+            bounds,
+            lineIds: [id],
+            lines: [{ lineIds: [id], bounds, hardBreakAfter: true }],
+            right: bounds.x + bounds.width,
+          }
+        : undefined);
+    setEditing({ unit: { ...unit, block }, objects: text });
   };
 
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
@@ -349,18 +361,15 @@ export function PageTextLayer({ page, zoom, width, height, onEmptyDoubleTap }: P
   /**
    * @param runs The changed runs.
    * @param offset The committed translation in screen pixels.
-   * @param byWords Whether the line's words must be placed one by one.
    * @returns Nothing.
    */
-  const finish = (runs: readonly TextRun[] | null, offset?: { x: number; y: number }, byWords = false) => {
+  const finish = (runs: readonly TextRun[] | null, offset?: { x: number; y: number }) => {
     const open = editing;
     setEditing((current) => (current === open ? null : current));
     const delta = screenDeltaToPdf(offset ?? { x: 0, y: 0 }, frame);
     if (open) {
       const [line] = open.unit.members;
-      if (runs && byWords && !isRotated(line)) {
-        commitBlockDraft(session, page.id, [line.id], { block: lineAsBlock(line, runs), delta });
-      } else commitPageDraft(session, page.id, line, { runs, delta });
+      commitPageDraft(session, page.id, line, { runs, delta });
       pendingCommit.current = session.settled();
     }
   };

@@ -1,4 +1,5 @@
-import { FIT_RUN } from "./text-runs";
+import type { TextRun } from "@pdf-editor/core";
+import { FIT_RUN, runFamily } from "./text-runs";
 
 /**
  * Fits browser glyphs to a width from the PDF, including at fractional zoom levels.
@@ -144,6 +145,42 @@ export function measureSource(
 }
 
 /**
+ * @param ctx Browser text measurement context.
+ * @param source The original PDF runs.
+ * @param scale Layout pixels per point.
+ * @param faceId Resolves a PDF font id to its browser family.
+ * @returns The source metrics used to keep the PDF's glyph widths and word gaps.
+ */
+export function measurePdfRuns(
+  ctx: CanvasRenderingContext2D,
+  source: readonly TextRun[],
+  scale: number,
+  faceId: (id: string) => string,
+) {
+  const loaded = new Set<string>();
+  document.fonts.forEach((face) => {
+    if (face.status === "loaded") loaded.add(face.family);
+  });
+  return measureSource(
+    ctx,
+    source.map((run, index) => {
+      const next = source[index + 1]?.baseline;
+      const family = runFamily(run, faceId);
+      const face = family.split(",")[0]!;
+      const style = run.italic ? "italic" : "normal";
+      return {
+        text: run.text,
+        font: `${style} ${run.bold ? 700 : 400} ${run.fontSize * scale}px ${family}`,
+        originalWidth: run.originalWidth,
+        advance: next && run.baseline && Math.hypot(next.x - run.baseline.x, next.y - run.baseline.y),
+        loadedFace: loaded.has(face) ? face : undefined,
+      };
+    }),
+    scale,
+  );
+}
+
+/**
  * Fits the live DOM without writing presentation attributes back to the Lexical state.
  * @param root The editable line.
  * @param ctx Browser text measurement context.
@@ -191,6 +228,7 @@ export function fitEditorRuns(
     const outsideSpaces = countSpaces(text) - fittedSpaces(text, fromInk, last) - leading;
     // A transform changes painting and selection rectangles, but the next run needs the fitted advance too.
     element.style.display = "inline-block";
+    element.style.lineHeight = "1";
     element.style.transformOrigin = "left center";
     element.style.transform = `scaleX(${ratio})`;
     element.style.wordSpacing = spacing ? `${spacing}px` : "";

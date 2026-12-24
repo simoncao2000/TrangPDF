@@ -3,6 +3,7 @@ import type { PdfPoint } from "@pdf-editor/shared";
 import { sameRunStyle, type TextRun } from "./page-text";
 import {
   cutRuns,
+  fitLongWords,
   joinLines,
   mergeRuns,
   runsSignature,
@@ -26,6 +27,7 @@ export interface SourceLine {
   readonly left: number;
   readonly right: number;
   readonly baseline: number;
+  readonly continuesWord?: true;
 }
 
 /** A paragraph of the block: text that wraps as one flow. */
@@ -36,6 +38,9 @@ export interface BlockItem {
   readonly firstLeft: number;
   readonly restLeft: number;
   readonly align: ItemAlign;
+  /** Fit edits inside a column bounded by neighbouring ink. */
+  readonly fitWidth?: true;
+  readonly flow?: string;
   /** The distance between this item's own baselines. */
   readonly pitch: number;
   /** The distance from the previous item's last baseline to this item's first (unused for the first item). */
@@ -55,8 +60,6 @@ export interface EditableBlock {
   readonly baseline: number;
   /** Set once the block was dragged: every line is then written anew. */
   readonly moved?: boolean;
-  /** An independently edited line, without paragraph reflow. */
-  readonly singleLine?: true;
 }
 
 /** One object to write: a run and where its baseline starts. */
@@ -71,6 +74,8 @@ export interface PlacedPiece {
 export interface PlacedLine {
   readonly pieces: readonly PlacedPiece[];
   readonly baseline: number;
+  readonly flow?: string | number;
+  readonly continuesWord?: true;
 }
 
 /** What writing a block changes on the page. */
@@ -78,6 +83,7 @@ export interface BlockRewrite {
   readonly write: readonly PlacedLine[];
   /** The original fragments to switch off. */
   readonly hide: readonly string[];
+  readonly lastBaseline?: number;
 }
 
 /** Extra width, in ems, a line may use before it wraps: the page's box is ink, wrapping uses advances. */
@@ -186,6 +192,7 @@ interface WrappedLine {
   readonly same?: SourceLine;
   /** Missing for a line kept from the original. */
   readonly words?: readonly Word[];
+  readonly continuesWord?: true;
 }
 
 /**
@@ -196,10 +203,14 @@ interface WrappedLine {
  * @returns The lines, or null when a face cannot write the text.
  */
 function wrapItem(item: BlockItem, right: number, metrics: TextMetrics): WrappedLine[] | null {
-  const original = joinLines(item.source.map(({ runs }) => runs));
+  const original = joinLines(
+    item.source.map(({ runs }) => runs),
+    item.source.map(({ continuesWord }) => continuesWord),
+  );
   const shared = sharedStart(original.runs, item.runs);
   const same = shared === textOf(original.runs).length && shared === textOf(item.runs).length;
-  if (same && item.source.length) return item.source.map((line) => ({ runs: line.runs, same: line }));
+  if (same && item.source.length)
+    return item.source.map((line) => ({ runs: line.runs, same: line, continuesWord: line.continuesWord }));
   // The line the change starts in, and none after it, is wrapped again.
   const kept = Math.max(0, original.starts.filter((start) => start <= shared).length - 1);
   const [, rest] = cutRuns(item.runs, original.starts[kept] ?? 0);
@@ -207,15 +218,22 @@ function wrapItem(item: BlockItem, right: number, metrics: TextMetrics): Wrapped
   if (!words) return null;
   // A line that was set a little tighter than its face must still fit once it is measured by it.
   const tighter = item.source.map((line) => advanceOf(line, metrics) - (line.right - line.left));
-  const edge = right + Math.max(WRAP_SLACK_EM * (item.runs[0]?.fontSize ?? 0), ...tighter);
+  const edge = item.fitWidth ? right : right + Math.max(WRAP_SLACK_EM * (item.runs[0]?.fontSize ?? 0), ...tighter);
   const width = edge - item.restLeft;
-  const wrapped = wrapWords(words, kept ? width : edge - item.firstLeft, width).map((line, index) => {
+  const fitted = item.fitWidth ? fitLongWords(words, Math.min(width, edge - item.firstLeft), metrics) : words;
+  if (!fitted) return null;
+  const wrapped = wrapWords(fitted, kept ? width : edge - item.firstLeft, width).map((line, index) => {
     const source = item.source[kept + index];
     const runs = line.flatMap((word) => [...word.parts.map(({ run }) => run), ...word.blanks]);
-    const repeats = source && lineSignature(source.runs) === lineSignature(runs);
-    return { runs, words: line, ...(repeats && { same: source }) };
+    const continuesWord = line.at(-1)?.continuesWord;
+    const repeats =
+      source && source.continuesWord === continuesWord && lineSignature(source.runs) === lineSignature(runs);
+    return { runs, words: line, continuesWord, ...(repeats && { same: source }) };
   });
-  return [...item.source.slice(0, kept).map((line) => ({ runs: line.runs, same: line })), ...wrapped];
+  return [
+    ...item.source.slice(0, kept).map((line) => ({ runs: line.runs, same: line, continuesWord: line.continuesWord })),
+    ...wrapped,
+  ];
 }
 
 /**
@@ -260,12 +278,12 @@ function alignLine(
   const room = right - left - width;
   if (item.align === "center") {
     const [source] = item.source;
-    const middle = source ? source.left + advanceOf(source, metrics) / 2 : (left + right) / 2;
+    const middle = source && !item.fitWidth ? source.left + advanceOf(source, metrics) / 2 : (left + right) / 2;
     return { start: middle - width / 2, stretch: 0 };
   }
   if (item.align === "right") {
     const [source] = item.source;
-    return { start: (source ? source.left + advanceOf(source, metrics) : right) - width, stretch: 0 };
+    return { start: (source && !item.fitWidth ? source.left + advanceOf(source, metrics) : right) - width, stretch: 0 };
   }
   const gaps = words.slice(0, -1).filter(({ blanks }) => blanks.length).length;
   const stretch = item.align === "justify" && !line.last && gaps ? room / gaps : 0;
@@ -283,15 +301,17 @@ export function layoutBlock(block: EditableBlock, metrics: TextMetrics): BlockRe
   const write: PlacedLine[] = [];
   const hide: string[] = [];
   let last: number | undefined;
-  for (const item of block.items) {
+  for (const [index, item] of block.items.entries()) {
     const first: number = last === undefined ? block.baseline : last - item.spacing;
     const lines = hasText(item) ? wrapItem(item, block.right, metrics) : [];
     if (!lines) return null;
     const baselines = baselinesOf(item, first, lines.length);
     const still = !block.moved && Math.abs((item.source[0]?.baseline ?? first) - first) <= SAME_BASELINE;
-    const kept = new Set(still ? lines.flatMap(({ same }) => same ?? []) : []);
+    const newFlow = item.fitWidth && !item.flow && lines.length > 1;
+    const kept = new Set(still && !newFlow ? lines.flatMap(({ same }) => same ?? []) : []);
     const marked = item.marker && (!still || !item.source.length || !lines.length);
     const rewritten = marked || (item.marker && item.marker.id === undefined && !kept.has(item.source[0]!));
+    const flow = item.flow ?? (newFlow ? index : undefined);
     for (const [row, line] of lines.entries()) {
       if (line.same && kept.has(line.same)) continue;
       const words = line.words ?? wordsOf(line.runs, metrics, sourceSpace(item, metrics));
@@ -302,13 +322,18 @@ export function layoutBlock(block: EditableBlock, metrics: TextMetrics): BlockRe
         rewritten && row === 0
           ? [{ run: metrics.face(withoutOrigin(item.marker!.run)), x: item.marker!.x, spaceAfter: true }]
           : [];
-      write.push({ pieces: [...marker, ...placeWords(words, start, stretch, metrics)], baseline: baselines[row]! });
+      write.push({
+        pieces: [...marker, ...placeWords(words, start, stretch, metrics)],
+        baseline: baselines[row]!,
+        flow,
+        continuesWord: line.continuesWord,
+      });
     }
     hide.push(...item.source.filter((line) => !kept.has(line)).flatMap(({ ids }) => ids));
     if (marked && item.marker!.id !== undefined && item.source.length) hide.push(item.marker!.id);
     if (lines.length) last = baselines.at(-1)!;
   }
-  return { write, hide };
+  return { write, hide, lastBaseline: last };
 }
 
 /**

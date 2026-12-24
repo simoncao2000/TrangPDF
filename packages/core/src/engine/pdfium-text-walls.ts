@@ -26,10 +26,11 @@ const MAX_WALLS = 4000;
  * @param page The loaded page.
  * @returns The walls in PDF space, or none when the page is mostly drawing.
  */
-export function readTextWalls(pdfium: WrappedPdfiumModule, page: number): PdfRect[] {
+export function readTextWalls(pdfium: WrappedPdfiumModule, page: number): { grouping: PdfRect[]; row: PdfRect[] } {
   const heap = new PdfiumHeap(pdfium);
   const objects = new TextObjectAccess(pdfium);
-  const walls: PdfRect[] = [];
+  const grouping: PdfRect[] = [];
+  const row: PdfRect[] = [];
   const count = pdfium.FPDFPage_CountObjects(page);
   for (let index = 0; index < count; index++) {
     const object = pdfium.FPDFPage_GetObject(page, index);
@@ -51,10 +52,13 @@ export function readTextWalls(pdfium: WrappedPdfiumModule, page: number): PdfRec
                 height: top - bottom,
               })),
             );
-    for (const edge of edges) if (Math.max(edge.width, edge.height) >= MIN_RULE_LENGTH) walls.push(edge);
-    if (walls.length > MAX_WALLS) return [];
+    for (const edge of edges) {
+      if (Math.max(edge.width, edge.height) >= MIN_RULE_LENGTH) grouping.push(edge);
+      if (edge.height > edge.width) row.push(edge);
+    }
+    if (grouping.length > MAX_WALLS && row.length > MAX_WALLS) break;
   }
-  return walls;
+  return { grouping: grouping.length > MAX_WALLS ? [] : grouping, row: row.length > MAX_WALLS ? [] : row };
 }
 
 /**
@@ -87,14 +91,18 @@ function edgesOf(bounds: PdfRect): PdfRect[] {
  * @param bounds The line's bounds.
  * @param em Its font size.
  * @param walls The page's walls.
- * @returns The height of the nearest rule below and the nearest edge to the right, where there are any close by.
+ * @returns The nearby grouping walls and the nearest row obstacles on both sides.
  */
-export function wallsAround(bounds: PdfRect, em: number, walls: readonly PdfRect[]): TextWalls | undefined {
+export function wallsAround(
+  bounds: PdfRect,
+  em: number,
+  walls: ReturnType<typeof readTextWalls>,
+): TextWalls | undefined {
   const right = bounds.x + bounds.width;
   const middle = bounds.y + bounds.height / 2;
   let below: number | undefined;
   let beside: number | undefined;
-  for (const wall of walls) {
+  for (const wall of walls.grouping) {
     const end = wall.x + wall.width;
     if (wall.width > wall.height) {
       const shared = Math.min(end, right) - Math.max(wall.x, bounds.x);
@@ -107,6 +115,18 @@ export function wallsAround(bounds: PdfRect, em: number, walls: readonly PdfRect
       if (wall.x < right + REACH_EM * em) beside = Math.min(beside ?? Infinity, wall.x);
     }
   }
-  if (below === undefined && beside === undefined) return undefined;
-  return { ...(below !== undefined && { below }), ...(beside !== undefined && { right: beside }) };
+  let rowLeft: number | undefined;
+  let rowRight: number | undefined;
+  for (const wall of walls.row) {
+    if (wall.y >= bounds.y + bounds.height || wall.y + wall.height <= bounds.y) continue;
+    if (wall.x >= bounds.x + bounds.width / 2) rowRight = Math.min(rowRight ?? Infinity, wall.x);
+    else rowLeft = Math.max(rowLeft ?? -Infinity, wall.x + wall.width);
+  }
+  if ([below, beside, rowLeft, rowRight].every((edge) => edge === undefined)) return undefined;
+  return {
+    ...(below !== undefined && { below }),
+    ...(beside !== undefined && { right: beside }),
+    ...(rowLeft !== undefined && { rowLeft }),
+    ...(rowRight !== undefined && { rowRight }),
+  };
 }

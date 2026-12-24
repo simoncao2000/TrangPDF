@@ -37,8 +37,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { useEditorServices } from "../../editor/hooks";
 import { useMediaQuery } from "../../hooks/use-media-query";
 import { documentChoiceId } from "../text-format/font-model";
-import { needsWords, registerEditFonts } from "../text-format/register-edit-fonts";
-import { fitEditorRuns, measureSource } from "../text-format/run-fit";
+import { registerEditFonts } from "../text-format/register-edit-fonts";
+import { fitEditorRuns, measurePdfRuns } from "../text-format/run-fit";
 import { PageTextCover } from "../text-format/PageTextCover";
 import {
   $loadPageTextRuns,
@@ -65,10 +65,9 @@ interface PageTextEditorProps {
   /**
    * @param runs The edited line, or null on cancel.
    * @param offset How far it was dragged, in screen pixels.
-   * @param byWords Whether its face draws no space, so its words must be placed one by one.
    * @returns Nothing.
    */
-  onDone(runs: readonly TextRun[] | null, offset?: { x: number; y: number }, byWords?: boolean): void;
+  onDone(runs: readonly TextRun[] | null, offset?: { x: number; y: number }): void;
 }
 
 /**
@@ -162,29 +161,7 @@ function Draft({
   useLayoutEffect(() => {
     const ctx = document.createElement("canvas").getContext("2d");
     if (!ctx) return;
-    const loadedFamilies = new Set<string>();
-    document.fonts.forEach((face) => {
-      if (face.status === "loaded") loadedFamilies.add(face.family);
-    });
-    const metrics = measureSource(
-      ctx,
-      source.map((run, index) => {
-        const next = source[index + 1]?.baseline;
-        const id = run.font?.kind === "embedded" && run.font.documentFontId;
-        const face = id ? `pdf-face-${documentChoiceId(session, pageId, id)}` : "";
-        const family = FAMILIES[run.fontFamily ?? defaults.fontFamily].css;
-        const style = run.italic ? "italic" : "normal";
-        const font = `${style} ${run.bold ? 700 : 400} ${run.fontSize * scale * inflate}px ${face ? `${face}, ` : ""}${family}`;
-        return {
-          text: run.text,
-          font,
-          originalWidth: run.originalWidth,
-          advance: next && run.baseline && Math.hypot(next.x - run.baseline.x, next.y - run.baseline.y),
-          loadedFace: loadedFamilies.has(face) ? face : undefined,
-        };
-      }),
-      scale * inflate,
-    );
+    const metrics = measurePdfRuns(ctx, source, scale * inflate, (id) => documentChoiceId(session, pageId, id));
     const baselinePoint = source[0]?.baseline;
     const baseline = (baselinePoint ? pdfToScreen(baselinePoint, frame).y - outline.y : height / 2) * inflate;
 
@@ -230,10 +207,7 @@ function Draft({
       }
       const changed = runs.filter((run) => !source.some((old) => old.text === run.text && sameRunStyle(old, run)));
       if (changed.length) {
-        const commit = Promise.all([
-          needsWords(session, pageId, changed),
-          registerEditFonts(session, pageId, changed),
-        ]).then(([byWords]) => onDone(runs, movement.offsetRef.current, byWords));
+        const commit = registerEditFonts(session, pageId, changed).then(() => onDone(runs, movement.offsetRef.current));
         onPendingCommit?.(commit);
       } else onDone(runs, movement.offsetRef.current);
     },

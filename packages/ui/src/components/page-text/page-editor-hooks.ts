@@ -103,6 +103,7 @@ export function usePlacedCaret(
 ): () => void {
   const placed = useRef(false);
   const interacted = useRef(false);
+  const origin = useRef<{ left: number; top: number }>(null);
   useLayoutEffect(() => {
     if (!clickPoint) return;
     // The caret goes to the click once. When the page fonts finish loading it moves again only if the user has not
@@ -111,7 +112,11 @@ export function usePlacedCaret(
     placed.current = true;
     const root = editor.getRootElement();
     if (!root) return;
-    const caret = caretAtPoint(document, root, clickPoint);
+    // Scrolling to reveal the editor moves the click's place with it.
+    const { left, top } = root.getBoundingClientRect();
+    origin.current ??= { left, top };
+    const at = { x: clickPoint.x + left - origin.current.left, y: clickPoint.y + top - origin.current.top };
+    const caret = caretAtPoint(document, root, at);
     editor.update(() => {
       if (!caret || caret.kind === "start" || caret.kind === "end") {
         if (caret?.kind === "start") $getRoot().selectStart();

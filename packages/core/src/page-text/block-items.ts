@@ -1,4 +1,6 @@
 /** Reads a detected block back into items: each paragraph or list item with its own indent, spacing and marker. */
+import type { PdfRect } from "@pdf-editor/shared";
+import { lineClearance } from "./line-clearance";
 import { TEXT_RUN_LINE_HEIGHT, type PageTextObject, type TextRun } from "./page-text";
 import type { BlockItem, EditableBlock, ItemAlign, SourceLine } from "./block-layout";
 import type { TextBlock, TextBlockLine } from "./text-blocks";
@@ -94,6 +96,7 @@ function readRow(line: TextBlockLine, byId: ReadonlyMap<string, PageTextObject>)
     right: line.bounds.x + line.bounds.width,
     baseline: baselineOf(body[0]!),
     em,
+    continuesWord: body.at(-1)?.continuesWord,
     ...(marker && { marker }),
   };
 }
@@ -126,9 +129,10 @@ function median(values: readonly number[]): number | undefined {
  * Reads a block of text as editable items.
  * @param block The detected block.
  * @param objects The page's text fragments.
+ * @param page The visible box when opening a lone line for reflow.
  * @returns The items, the column's right edge and the first baseline.
  */
-export function editableBlock(block: TextBlock, objects: readonly PageTextObject[]): EditableBlock {
+export function editableBlock(block: TextBlock, objects: readonly PageTextObject[], page?: PdfRect): EditableBlock {
   const byId = new Map(objects.map((object) => [object.id, object]));
   const groups: Row[][] = [[]];
   for (const line of block.lines) {
@@ -147,33 +151,34 @@ export function editableBlock(block: TextBlock, objects: readonly PageTextObject
     const edge = middle ? Math.min(...rows.map(({ left }) => left)) : undefined;
     const firstLeft = edge ?? head!.left;
     return {
-      runs: joinLines(rows.map(({ runs }) => runs)).runs,
+      runs: joinLines(
+        rows.map(({ runs }) => runs),
+        rows.map(({ continuesWord }) => continuesWord),
+      ).runs,
       firstLeft,
       restLeft: edge ?? second?.left ?? firstLeft,
       align,
       pitch: pitches[index] ?? usual ?? head!.em * TEXT_RUN_LINE_HEIGHT,
       spacing: index ? paragraphs[index - 1]!.at(-1)!.baseline - head!.baseline : 0,
       ...(head!.marker && { marker: head!.marker }),
-      source: rows.map(({ ids, runs, left, right, baseline }) => ({ ids, runs, left, right, baseline })),
+      flow: byId.get(head!.ids[0]!)?.flow,
+      ...(byId.get(head!.ids[0]!)?.flow && { fitWidth: true }),
+      source: rows.map(({ ids, runs, left, right, baseline, continuesWord }) => ({
+        ids,
+        runs,
+        left,
+        right,
+        baseline,
+        continuesWord,
+      })),
     };
   });
-  return { items, right: block.right, baseline: paragraphs[0]![0]!.baseline };
-}
-
-/** Wider than any page: a line edited by itself never wraps. */
-const NO_WRAP = 100_000;
-
-/**
- * Makes a line that is edited by itself a block, so its words can be placed one by one.
- * @param object The line.
- * @param runs Its new text.
- * @returns The block.
- */
-export function lineAsBlock(object: PageTextObject, runs: readonly TextRun[]): EditableBlock {
-  const { id, bounds } = object;
-  const line = { lineIds: [id], bounds, hardBreakAfter: true };
-  const block = editableBlock({ id, lineIds: [id], bounds, lines: [line], right: bounds.x + NO_WRAP }, [object]);
-  return { ...block, singleLine: true, items: [{ ...block.items[0]!, runs }] };
+  const baseline = paragraphs[0]![0]!.baseline;
+  if (!page || block.lines.length !== 1) return { items, right: block.right, baseline };
+  const item = items[0]!;
+  const { left, right, align } = lineClearance(block, objects, page);
+  const placed = align === "left" ? item : { ...item, firstLeft: left, restLeft: left };
+  return { items: [{ ...placed, align, fitWidth: true }], right, baseline };
 }
 
 /**
@@ -185,7 +190,10 @@ export function itemLines(item: BlockItem): TextRun[][] {
   const lines: TextRun[][] = [];
   let rest: TextRun[] = [...item.runs];
   let from = 0;
-  for (const start of joinLines(item.source.map(({ runs }) => runs)).starts.slice(1)) {
+  for (const start of joinLines(
+    item.source.map(({ runs }) => runs),
+    item.source.map(({ continuesWord }) => continuesWord),
+  ).starts.slice(1)) {
     const [line, after] = cutRuns(rest, start - from);
     lines.push(line);
     [rest, from] = [after, start];
@@ -224,6 +232,7 @@ export function itemsForKeys(
         ...previous,
         runs: [],
         source: [],
+        flow: undefined,
         spacing: spacing ?? previous.pitch,
         ...(marker && { marker }),
       });

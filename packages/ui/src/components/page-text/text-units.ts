@@ -25,11 +25,14 @@ export function textUnits(objects: readonly PageTextObject[], choices: BlockChoi
     const [first, ...rest] = members;
     if (!first) return [];
     // A bullet drawn apart from its one line of text still belongs to it.
-    const bulleted = members.length > 1 && block.lines[0]?.marker !== undefined;
+    const bulleted = block.lines[0]?.marker !== undefined;
     if (block.lines.length < 2 && !bulleted) {
       return members.map((object) => ({ id: object.id, members: [object], bounds: object.bounds, text: object.text }));
     }
-    const text = members.map((object) => object.text.trim()).join(" ");
+    const text = members.reduce(
+      (value, object, index) => value + (index && !members[index - 1]!.continuesWord ? " " : "") + object.text.trim(),
+      "",
+    );
     return [{ id: first.id, members: [first, ...rest], bounds: block.bounds, text, block }];
   });
 }

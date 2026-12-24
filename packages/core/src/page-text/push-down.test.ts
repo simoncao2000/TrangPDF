@@ -18,7 +18,7 @@ function item(key: string, x: number, y: number, width = 100): PushItem {
 
 test("pushes all content below a full-width block", () => {
   const items = [item("left", 30, 400), item("right", 350, 370)];
-  expect(planPushDown({ old, next }, items, page)).toEqual({
+  expect(planPushDown({ old, next, growth: 50 }, items, page)).toEqual({
     keys: ["left", "right"],
     distance: 50,
     covered: false,
@@ -33,7 +33,7 @@ test("widens the column only from the first overlapping wider item down", () => 
     item("wide", 30, 350, 370),
     item("after-wide", 275, 300),
   ];
-  expect(planPushDown({ old, next }, items, page).keys).toEqual(["own-column", "wide", "after-wide"]);
+  expect(planPushDown({ old, next, growth: 50 }, items, page).keys).toEqual(["own-column", "wide", "after-wide"]);
 });
 
 test("leaves the frame and footer and stops the rest above the footer", () => {
@@ -43,7 +43,7 @@ test("leaves the frame and footer and stops the rest above the footer", () => {
     item("footer", 30, 20),
     { ...item("frame", 5, 5, 485), bounds: { x: 5, y: 5, width: 485, height: 550 } },
   ];
-  expect(planPushDown({ old, next }, items, page)).toEqual({
+  expect(planPushDown({ old, next, growth: 50 }, items, page)).toEqual({
     keys: ["left", "ends"],
     distance: 35,
     covered: false,
@@ -53,13 +53,13 @@ test("leaves the frame and footer and stops the rest above the footer", () => {
 test("reports coverage when the visible crop edge leaves no room", () => {
   const crop = { ...page, y: 350, height: 250 };
   const items = [item("upper", 30, 388), item("middle", 30, 380), item("bottom", 30, 360)];
-  expect(planPushDown({ old, next }, items, crop)).toEqual({ keys: [], distance: 0, covered: true });
+  expect(planPushDown({ old, next, growth: 50 }, items, crop)).toEqual({ keys: [], distance: 0, covered: true });
 });
 
 test("leaves content alone when the block gets shorter or stays the same height", () => {
   const items = [item("below", 30, 400)];
   for (const y of [430, 450]) {
-    expect(planPushDown({ old, next: { ...next, y } }, items, page)).toEqual({
+    expect(planPushDown({ old, next: { ...next, y }, growth: old.y - y }, items, page)).toEqual({
       keys: [],
       distance: 0,
       covered: false,
@@ -69,7 +69,7 @@ test("leaves content alone when the block gets shorter or stays the same height"
 
 test("checks covering at the destination of a drag without pushing", () => {
   const items = [item("below", 30, 400)];
-  expect(planPushDown({ old, next, moved: true }, items, page)).toEqual({
+  expect(planPushDown({ old, next, growth: 0, moved: true }, items, page)).toEqual({
     keys: [],
     distance: 0,
     covered: true,

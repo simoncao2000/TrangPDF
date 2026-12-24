@@ -16,7 +16,8 @@ export const Default: Story = {
     docs: {
       description: {
         story:
-          "Click or tap a line to edit it at that point. Drag a line to move it. " +
+          "Click or tap a line to edit it. It grows into free space on its row and wraps at the next obstacle. " +
+          "Drag a line to move it. " +
           "To format without opening the editor, Shift-click a line or toggle it with Shift+Space when focused. " +
           "On a phone, hold a line to select it for formatting.",
       },

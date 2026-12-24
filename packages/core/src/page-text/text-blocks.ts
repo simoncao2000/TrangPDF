@@ -405,7 +405,9 @@ function columnEdge(lines: readonly Line[], index: number): { readonly right: nu
  * @returns Whether the text ends for good at the line's end rather than wrapping.
  */
 function breaksAfter(line: Line, next: Line | undefined, right: number): boolean {
-  return !next || next.markerId !== undefined || !wasFull(line, next, right);
+  if (!next || next.markerId !== undefined) return true;
+  const flow = line.fragments[0]?.flow;
+  return flow && next.fragments[0]?.flow === flow ? false : !wasFull(line, next, right);
 }
 
 /**
@@ -439,6 +441,12 @@ function toBlock({ lines, right }: Open): TextBlock {
 export function detectTextBlocks(objects: readonly PageTextObject[], choices?: BlockChoices): TextBlock[] {
   const groups = new Map<string, number>();
   for (const [index, ids] of (choices?.joined ?? []).entries()) for (const id of ids) groups.set(id, index);
+  const flows = new Map<string, number>();
+  for (const object of objects) {
+    if (!object.flow || groups.has(object.id) || choices?.apart.has(object.id)) continue;
+    if (!flows.has(object.flow)) flows.set(object.flow, (choices?.joined.length ?? 0) + flows.size);
+    groups.set(object.id, flows.get(object.flow)!);
+  }
   // A block dragged over another keeps its own lines, so rows are only looked for within a group.
   const parts = new Map<number | undefined, PageTextObject[]>();
   for (const object of objects) {

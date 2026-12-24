@@ -22,6 +22,7 @@ export interface Word {
   readonly gap: number;
   /** The blanks themselves, in the style they were typed in; none when a line may only break here, at a hyphen. */
   readonly blanks: readonly TextRun[];
+  readonly continuesWord?: true;
 }
 
 const HYPHENATED_END = /\p{L}[-\u00ad]$/u;
@@ -68,15 +69,19 @@ export function runsSignature(runs: readonly TextRun[]): string {
  * Joins the runs of wrapped lines into one flow: a line break becomes a space, except after a hyphen that ends a
  * word, which joins the halves without one.
  * @param lines The runs of each line.
+ * @param continued Whether each line ends midway through a word.
  * @returns The flow, and the character offset at which each line starts in it.
  */
-export function joinLines(lines: readonly (readonly TextRun[])[]): { runs: TextRun[]; starts: number[] } {
+export function joinLines(
+  lines: readonly (readonly TextRun[])[],
+  continued: readonly (true | undefined)[] = [],
+): { runs: TextRun[]; starts: number[] } {
   const runs: TextRun[] = [];
   const starts: number[] = [];
   let length = 0;
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
     const last = runs.at(-1);
-    if (last && !/\s$/.test(last.text) && !HYPHENATED_END.test(last.text)) {
+    if (last && !continued[index - 1] && !/\s$/.test(last.text) && !HYPHENATED_END.test(last.text)) {
       runs[runs.length - 1] = { ...last, text: `${last.text} ` };
       length += 1;
     }
@@ -177,6 +182,51 @@ export function wordsOf(runs: readonly TextRun[], metrics: TextMetrics, emptySpa
   return words;
 }
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/**
+ * Breaks words that cannot fit on an empty line at grapheme boundaries.
+ * @param words The measured words.
+ * @param width The available width.
+ * @param metrics The faces' widths.
+ * @returns Words and their continuations, or null if even one grapheme cannot fit.
+ */
+export function fitLongWords(words: readonly Word[], width: number, metrics: TextMetrics): Word[] | null {
+  const fitted: Word[] = [];
+  for (const word of words) {
+    if (word.width <= width) {
+      fitted.push(word);
+      continue;
+    }
+    let parts: Word["parts"][number][] = [];
+    let used = 0;
+    for (const { run } of word.parts) {
+      for (const { segment } of graphemes.segment(run.text)) {
+        const last = parts.at(-1);
+        const same = last && sameRunStyle(last.run, run);
+        const piece = { ...run, text: same ? last.run.text + segment : segment };
+        const length = metrics.width(piece);
+        if (length === null) return null;
+        const total = used + length - (same ? last.width : 0);
+        if (total <= width) {
+          if (same) parts.pop();
+          parts.push({ run: piece, width: length });
+          used = total;
+          continue;
+        }
+        if (parts.length) fitted.push({ parts, width: used, gap: 0, blanks: [], continuesWord: true });
+        const next = { ...run, text: segment };
+        const advance = same ? metrics.width(next) : length;
+        if (advance === null || advance > width) return null;
+        parts = [{ run: next, width: advance }];
+        used = advance;
+      }
+    }
+    fitted.push({ ...word, parts, width: used });
+  }
+  return fitted;
+}
+
 /**
  * Breaks words into lines at blanks. A word wider than a line sits alone and overflows; words are never split.
  * @param words The words.
@@ -190,7 +240,7 @@ export function wrapWords(words: readonly Word[], firstWidth: number, restWidth:
   for (const word of words) {
     const current = lines.at(-1);
     const limit = lines.length === 1 ? firstWidth : restWidth;
-    if (current && used + current.at(-1)!.gap + word.width <= limit) {
+    if (current && !current.at(-1)!.continuesWord && used + current.at(-1)!.gap + word.width <= limit) {
       used += current.at(-1)!.gap + word.width;
       current.push(word);
     } else {
