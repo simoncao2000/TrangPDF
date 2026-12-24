@@ -334,21 +334,28 @@ export class PageAnnotations {
   }
 
   /**
-   * Hides or shows every annotation the editor draws itself, so a page can be rendered without
-   * them while the annotation layer draws them on top.
+   * Hides every annotation the editor draws itself, so a page can be rendered without them while
+   * the annotation layer draws them on top.
    * @param page A loaded page.
-   * @param hidden True to hide, false to undo an earlier `setEditableHidden(page, true)`.
+   * @returns Shows them again. Annotations the file itself hides stay hidden.
    */
-  setEditableHidden(page: number, hidden: boolean): void {
+  hideEditable(page: number): () => void {
+    const shown = new Map<number, number>();
     const editable = new Set(Object.values(SUBTYPE_OF));
-    this.forEach(page, (annot) => {
+    this.forEach(page, (annot, index) => {
       const subtype = this.pdfium.FPDFAnnot_GetSubtype(annot);
-      if (!editable.has(subtype) || this.isRemoved(annot)) return;
+      if (!editable.has(subtype) || this.isHidden(annot)) return;
       // Stamps from other apps, and any without a picture to draw, stay in the page picture.
       if (subtype === SUBTYPE.stamp && !(this.isPlacedImage(annot) && this.images.has(annot))) return;
       const flags = this.pdfium.FPDFAnnot_GetFlags(annot);
-      this.pdfium.FPDFAnnot_SetFlags(annot, hidden ? flags | FLAG_HIDDEN : flags & ~FLAG_HIDDEN);
+      shown.set(index, flags);
+      this.pdfium.FPDFAnnot_SetFlags(annot, flags | FLAG_HIDDEN);
     });
+    return () =>
+      this.forEach(page, (annot, index) => {
+        const flags = shown.get(index);
+        if (flags !== undefined) this.pdfium.FPDFAnnot_SetFlags(annot, flags);
+      });
   }
 
   /**
@@ -363,15 +370,15 @@ export class PageAnnotations {
   /**
    * Calls `visit` with every annotation on a page, closing each handle afterwards.
    * @param page A loaded page.
-   * @param visit Receives each annotation handle.
+   * @param visit Receives each annotation handle and its index on the page.
    */
-  private forEach(page: number, visit: (annot: number) => void): void {
+  private forEach(page: number, visit: (annot: number, index: number) => void): void {
     const count = this.pdfium.FPDFPage_GetAnnotCount(page);
     for (let index = 0; index < count; index++) {
       const annot = this.pdfium.FPDFPage_GetAnnot(page, index);
       if (!annot) continue;
       try {
-        visit(annot);
+        visit(annot, index);
       } finally {
         this.pdfium.FPDFPage_CloseAnnot(annot);
       }

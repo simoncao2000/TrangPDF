@@ -260,7 +260,7 @@ export class PdfiumEngine {
     const { width, height } = size;
     const quarterTurns = rotation / QUARTER_TURN;
     const bitmap = this.pdfium.FPDFBitmap_CreateEx(width, height, BITMAP_FORMAT_BGRA, 0, 0);
-    if (hideEditable) this.annotations.setEditableHidden(page, true);
+    const showEditable = hideEditable ? this.annotations.hideEditable(page) : undefined;
     try {
       this.pdfium.FPDFBitmap_FillRect(bitmap, 0, 0, width, height, WHITE);
       this.pdfium.FPDF_RenderPageBitmap(bitmap, page, 0, 0, width, height, quarterTurns, RENDER_FLAGS);
@@ -270,7 +270,7 @@ export class PdfiumEngine {
       const pixels = new Uint8ClampedArray(this.pdfium.pdfium.HEAPU8.buffer, start, length).slice();
       return ok({ width, height, pixels });
     } finally {
-      if (hideEditable) this.annotations.setEditableHidden(page, false);
+      showEditable?.();
       this.pdfium.FPDFBitmap_Destroy(bitmap);
       opened.release();
     }
