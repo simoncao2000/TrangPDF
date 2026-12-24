@@ -120,6 +120,15 @@ export function isEditable(annotation: Annotation): annotation is EditableAnnota
 }
 
 /**
+ * An annotation's id and the ids of its replies, which are added and removed with it.
+ * @param annotation The annotation.
+ * @returns Its id first, then its replies' ids.
+ */
+export function annotationIds(annotation: Annotation): string[] {
+  return [annotation.id, ...(annotation.replies ?? []).map((reply) => reply.id)];
+}
+
+/**
  * Reports whether the annotation is a signature.
  * @param annotation The annotation to check.
  * @returns Whether the annotation is a signature.

@@ -5,7 +5,9 @@ import { pageAddressOf } from "../document/document-state";
 import type { EngineClient } from "../engine/engine-client";
 import { corpusFile, createTestEngine } from "../testing/fixtures";
 import { moveAnnotation, resizeAnnotation, type SquareAnnotation } from "./annotation";
-import { addAnnotation, deleteAnnotations, editAnnotation } from "./annotation-commands";
+import { addAnnotation, deleteAnnotations, editAnnotation, moveAnnotationToPage } from "./annotation-commands";
+import { plainComment } from "./comment";
+import { replyTo } from "./comment-commands";
 
 let engine: EngineClient;
 
@@ -196,5 +198,64 @@ describe("annotations in a session", () => {
     const lines = await session.textRects(firstPage, { x: 73, y: 708 }, { x: 150, y: 678 });
     expect(lines).toHaveLength(2);
     expect(await session.textRects("nope", { x: 0, y: 0 }, { x: 1, y: 1 })).toEqual([]);
+  });
+
+  it("moves an annotation between pages with its comment and replies, through undo and redo", async () => {
+    const { session, firstPage } = await openSession("three-pages.pdf");
+    const secondPage = session.store.getState().pages[1]!.id;
+    const read = async (pageId: string) =>
+      (await engine.call("getAnnotations", pageAddressOf(session.store.getState(), pageId)!).promise)[0];
+    const note = { body: plainComment("Sign here"), author: "Ada", modified: null };
+    const reply = { id: "reply", body: plainComment("Done"), author: "Bo", modified: null };
+    session.dispatch((content) => addAnnotation(content, firstPage, { ...square, comment: note }));
+    session.dispatch((content) => replyTo(content, firstPage, "sq", reply));
+
+    const placed = (await read(firstPage)) as SquareAnnotation;
+    const there = { ...moveAnnotation(placed, 30, 40), id: "there" };
+    session.dispatch((content) =>
+      moveAnnotationToPage(
+        content,
+        { pageId: firstPage, annotation: placed },
+        { pageId: secondPage, annotation: there },
+      ),
+    );
+    const landed = (await read(secondPage)) as SquareAnnotation;
+    expect(await idsOn(session, firstPage)).toEqual([]);
+    expect(landed).toMatchObject({ id: "there", rect: there.rect, comment: { author: "Ada" } });
+    expect(landed.replies).toMatchObject([{ author: "Bo" }]);
+
+    // And back again: the original left behind for undo does not get in the way.
+    const back = { ...moveAnnotation(landed, 5, 5), id: "back" };
+    session.dispatch((content) =>
+      moveAnnotationToPage(
+        content,
+        { pageId: secondPage, annotation: landed },
+        { pageId: firstPage, annotation: back },
+      ),
+    );
+    expect(await idsOn(session, secondPage)).toEqual([]);
+    expect(await read(firstPage)).toMatchObject({ rect: back.rect, comment: { author: "Ada" } });
+
+    session.undo();
+    session.undo();
+    expect(session.store.getState().undoLabel).toBe("Reply");
+    expect(await read(firstPage)).toEqual(placed);
+    expect(await idsOn(session, secondPage)).toEqual([]);
+    session.redo();
+    expect(await idsOn(session, firstPage)).toEqual([]);
+    expect(await read(secondPage)).toEqual(landed);
+  });
+
+  it("keeps the annotation where it was when the move fails", async () => {
+    const { session, firstPage } = await openSession("three-pages.pdf");
+    const at = pageAddressOf(session.store.getState(), firstPage)!;
+    session.dispatch((content) => addAnnotation(content, firstPage, square));
+    const to = { ...at, pageIndex: 1 };
+    const missingPicture = { ...square, kind: "image", id: "there" } as const;
+    const move = engine.call("moveAnnotation", { ...at, ids: ["sq"], to, annotation: missingPicture });
+    expect(move.promise).rejects.toThrow();
+    await move.promise.catch(() => {});
+    expect(await idsOn(session, firstPage)).toEqual(["sq"]);
+    expect(await engine.call("getAnnotations", to).promise).toEqual([]);
   });
 });

@@ -131,7 +131,7 @@ export function PageViewport({ narrow }: PageViewportProps) {
               role="group"
               data-page=""
               aria-label={`Page ${box.index + 1}`}
-              className="absolute border border-paper-line"
+              className="absolute border border-paper-line has-[[data-dragging]]:z-10"
               style={{ top: box.top, left: Math.max(spacing.padding, (contentWidth - box.width) / 2) }}
             >
               <PageCanvas

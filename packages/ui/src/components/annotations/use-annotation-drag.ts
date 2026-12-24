@@ -7,6 +7,7 @@ import {
   type Annotation,
   type EditableAnnotation,
   type PageFrame,
+  type ScreenPoint,
   type ScreenRect,
 } from "@pdf-editor/core";
 import { useCallback, useRef, useState, type PointerEvent } from "react";
@@ -50,12 +51,12 @@ export interface AnnotationDrag {
  * Drag to move an annotation, or drag a corner to resize it. The annotation follows the pointer
  * at once; `commit` runs once when the pointer is released.
  * @param frame How the page is shown, to turn screen distances into PDF distances.
- * @param commit Records the change (dispatches an edit command).
+ * @param commit Records the change (dispatches an edit command); `droppedAt` is the pointer, for a move.
  * @returns The preview, a start function and the layer's pointer handlers.
  */
 export function useAnnotationDrag(
   frame: PageFrame,
-  commit: (before: EditableAnnotation, after: EditableAnnotation) => void,
+  commit: (before: EditableAnnotation, after: EditableAnnotation, droppedAt?: ScreenPoint) => void,
 ): AnnotationDrag {
   const drag = useRef<DragState | null>(null);
   const [preview, setPreview] = useState<Annotation | null>(null);
@@ -106,7 +107,7 @@ export function useAnnotationDrag(
     if (!state.moved) return;
     const after = dragged(state, event);
     setPreview(after); // shown until the engine's copy arrives
-    commit(state.original, after);
+    commit(state.original, after, state.mode === "move" ? { x: event.clientX, y: event.clientY } : undefined);
   };
 
   const onPointerCancel = (event: PointerEvent<Element>) => {

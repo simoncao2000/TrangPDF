@@ -8,7 +8,15 @@ import { BlockFaces } from "./block-faces";
 import type { WrappedPdfiumModule } from "@embedpdf/pdfium";
 import { loadPdfium } from "./pdfium-loader";
 import { stripForm } from "./strip-form";
-import { err, ok, type PdfPoint, type PdfRect, type Result, type TextRunFontCheck } from "@pdf-editor/shared";
+import {
+  err,
+  ok,
+  type PageSize,
+  type PdfPoint,
+  type PdfRect,
+  type Result,
+  type TextRunFontCheck,
+} from "@pdf-editor/shared";
 import type { Annotation, EditableAnnotation } from "../annotations/annotation";
 import type { CommentReply } from "../annotations/comment";
 import type { FormField } from "../forms/form-field";
@@ -316,6 +324,47 @@ export class PdfiumEngine {
   ): Result<Annotation, "unknown-document" | "annotation-failed" | "rich-comment-too-large"> {
     const doc = this.docs.get(at.docId)?.handle ?? 0;
     return this.withPage(at, (page) => this.annotations.put(doc, page, annotation, editComment));
+  }
+
+  /**
+   * Moves an annotation to another page, which may belong to another document. Nothing changes when it fails.
+   * @param at The page it is on.
+   * @param ids Its id there, then its replies' ids. `restoreAnnotation` brings each one back.
+   * @param to The page it goes to.
+   * @param annotation The annotation as it lands, with a fresh id (its replies too).
+   * @returns Null on success, or why it could not be moved.
+   */
+  moveAnnotation(
+    at: PageAddress,
+    ids: readonly string[],
+    to: PageAddress,
+    annotation: EditableAnnotation,
+  ): Result<null, "unknown-document" | "unknown-annotation" | "annotation-failed" | "rich-comment-too-large"> {
+    const [fromDoc, doc] = [this.docs.get(at.docId)?.handle ?? 0, this.docs.get(to.docId)?.handle ?? 0];
+    return this.withPage(at, (fromPage) =>
+      this.withPage(to, (page) =>
+        this.annotations.move({ doc: fromDoc, page: fromPage, ids }, { doc, page }, annotation),
+      ),
+    );
+  }
+
+  /**
+   * Draws an image annotation's picture on its own, for the annotation layer.
+   * @param at An open document's page.
+   * @param id The annotation's id.
+   * @param size The size to draw it at, in pixels.
+   * @returns Transparent RGBA pixels, or `unknown-annotation` if the page has no such image.
+   */
+  renderAnnotationImage(
+    at: PageAddress,
+    id: string,
+    size: PageSize,
+  ): Result<PagePixels, "unknown-document" | "unknown-annotation"> {
+    const doc = this.docs.get(at.docId)?.handle ?? 0;
+    return this.withPage(at, (page) => {
+      const drawn = this.annotations.renderImage({ doc, page }, id, size);
+      return drawn ? ok(drawn) : err("unknown-annotation");
+    });
   }
 
   /**

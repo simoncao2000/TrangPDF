@@ -65,7 +65,7 @@ function SignaturePad() {
                 onChange={() => setMode(kind)}
                 className="peer sr-only"
               />
-              <span className="peer-checked:shadow-sm flex h-8.5 items-center justify-center gap-1.5 rounded-xs px-4 text-sm text-muted peer-checked:bg-raised peer-checked:text-ink peer-focus-visible:ring-2 peer-focus-visible:ring-focus">
+              <span className="peer-checked:shadow-sm flex h-8.5 items-center justify-center gap-1.5 rounded-xs px-4 text-sm text-muted peer-checked:bg-raised peer-checked:text-ink peer-checked:ring-2 peer-checked:ring-signal peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-focus">
                 <Icon className="size-4" aria-hidden="true" />
                 {label}
               </span>
@@ -76,7 +76,7 @@ function SignaturePad() {
           <DrawSignature onCancel={close} onUse={accept} />
         </div>
         <div hidden={mode !== "typed"}>
-          <TypeSignature onCancel={close} onUse={accept} />
+          <TypeSignature active={mode === "typed"} onCancel={close} onUse={accept} />
         </div>
       </div>
     </Dialog>

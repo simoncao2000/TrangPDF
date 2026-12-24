@@ -7,8 +7,9 @@
  * are stripped when a file is built (`stripRemoved`).
  */
 import type { WrappedPdfiumModule } from "@embedpdf/pdfium";
-import { err, ok, type PdfPoint, type PdfRect, type Result } from "@pdf-editor/shared";
+import { err, ok, type PageSize, type PdfPoint, type PdfRect, type Result } from "@pdf-editor/shared";
 import {
+  annotationIds,
   isSignature,
   isTextMarkup,
   type Annotation,
@@ -20,8 +21,16 @@ import {
 import { plainComment, type CommentNote, type CommentReply } from "../annotations/comment";
 import { encodeComment, MAX_COMMENT_XHTML } from "./comment-xhtml";
 import { AnnotationComments, AnnotationStrings } from "./pdfium-comments";
-import { AnnotationImages } from "./pdfium-images";
-import { FLOAT_BYTES, INT_BYTES, POINT_BYTES, PdfiumHeap, QUAD_BYTES, RECT_BYTES } from "./pdfium-heap";
+import { AnnotationImages, type AnnotPlace } from "./pdfium-images";
+import {
+  type BitmapPixels,
+  FLOAT_BYTES,
+  INT_BYTES,
+  POINT_BYTES,
+  PdfiumHeap,
+  QUAD_BYTES,
+  RECT_BYTES,
+} from "./pdfium-heap";
 
 /** FPDF_ANNOT_* subtypes the editor maps to its own kinds. */
 const SUBTYPE = {
@@ -86,6 +95,12 @@ const REMOVED_KEY = "TrangPDFRemoved";
 const NAME_KEY = "NM";
 const CONTENTS_KEY = "Contents";
 const DEFAULT_COLOR: Rgb = { r: 0, g: 0, b: 0 };
+
+/** A loaded page and the document it belongs to. */
+interface PagePlace {
+  readonly doc: number;
+  readonly page: number;
+}
 
 export class PageAnnotations {
   private readonly pdfium: WrappedPdfiumModule;
@@ -216,6 +231,73 @@ export class PageAnnotations {
   }
 
   /**
+   * Writes an annotation, its picture and its replies to another page, then removes the original.
+   * @param from The document and loaded page it is on, and its id there followed by its replies' ids.
+   * @param to The document and loaded page it goes to.
+   * @param annotation The annotation as it lands, with a fresh id (its replies too).
+   * @returns Null on success. On failure the original stays and the copy is removed.
+   */
+  move(
+    from: PagePlace & { readonly ids: readonly string[] },
+    to: PagePlace,
+    annotation: EditableAnnotation,
+  ): Result<null, "unknown-annotation" | "annotation-failed" | "rich-comment-too-large"> {
+    const source = this.find(from.page, from.ids[0] ?? "");
+    if (!source) return err("unknown-annotation");
+    try {
+      const written = this.put(to.doc, to.page, annotation);
+      if (!written.ok) return written;
+      const finished = this.finishMove({ doc: from.doc, annot: source }, to, annotation);
+      const leftover = finished.ok ? from : { ...to, ids: annotationIds(annotation) };
+      for (const id of leftover.ids) this.remove(leftover.page, id);
+      return finished;
+    } finally {
+      this.pdfium.FPDFPage_CloseAnnot(source);
+    }
+  }
+
+  /**
+   * Gives a moved annotation what its record does not carry over: its picture and its replies.
+   * @param source The original's document and handle.
+   * @param to The document and loaded page the copy is on.
+   * @param annotation The copy.
+   * @returns Null on success, or what could not be written.
+   */
+  private finishMove(
+    source: AnnotPlace,
+    to: PagePlace,
+    annotation: EditableAnnotation,
+  ): Result<null, "unknown-annotation" | "annotation-failed" | "rich-comment-too-large"> {
+    if (annotation.kind === "image") {
+      let copied = false;
+      this.withAnnot(to.page, annotation.id, (annot) => {
+        copied = this.images.copy(source, { doc: to.doc, annot }, annotation);
+      });
+      if (!copied) return err("annotation-failed");
+    }
+    for (const reply of annotation.replies ?? []) {
+      const written = this.putReply(to.page, annotation.id, reply);
+      if (!written.ok) return written;
+    }
+    return ok(null);
+  }
+
+  /**
+   * Draws an image annotation's picture on its own.
+   * @param at The document and loaded page it is on.
+   * @param id The annotation's id.
+   * @param size The size to draw it at, in pixels.
+   * @returns Its pixels, or `null` if the page has no such image.
+   */
+  renderImage(at: PagePlace, id: string, size: PageSize): BitmapPixels | null {
+    let drawn: BitmapPixels | null = null;
+    this.withAnnot(at.page, id, (annot) => {
+      drawn = this.images.render({ doc: at.doc, annot }, size);
+    });
+    return drawn;
+  }
+
+  /**
    * Hides an annotation and marks it removed.
    * @param page A loaded page.
    * @param id The annotation's id.
@@ -258,13 +340,24 @@ export class PageAnnotations {
    * @param hidden True to hide, false to undo an earlier `setEditableHidden(page, true)`.
    */
   setEditableHidden(page: number, hidden: boolean): void {
-    // Images (stamps) are drawn by PDFium, like stamps from other apps.
-    const editable = new Set(Object.values(SUBTYPE_OF).filter((subtype) => subtype !== SUBTYPE.stamp));
+    const editable = new Set(Object.values(SUBTYPE_OF));
     this.forEach(page, (annot) => {
-      if (!editable.has(this.pdfium.FPDFAnnot_GetSubtype(annot)) || this.isRemoved(annot)) return;
+      const subtype = this.pdfium.FPDFAnnot_GetSubtype(annot);
+      if (!editable.has(subtype) || this.isRemoved(annot)) return;
+      // Stamps from other apps, and any without a picture to draw, stay in the page picture.
+      if (subtype === SUBTYPE.stamp && !(this.isPlacedImage(annot) && this.images.has(annot))) return;
       const flags = this.pdfium.FPDFAnnot_GetFlags(annot);
       this.pdfium.FPDFAnnot_SetFlags(annot, hidden ? flags | FLAG_HIDDEN : flags & ~FLAG_HIDDEN);
     });
+  }
+
+  /**
+   * Whether a stamp is an image the editor placed.
+   * @param annot The stamp's handle.
+   * @returns False for stamps from other apps.
+   */
+  private isPlacedImage(annot: number): boolean {
+    return this.strings.get(annot, IMAGE_KEY) === "1";
   }
 
   /**
@@ -477,7 +570,7 @@ export class PageAnnotations {
       case SUBTYPE.text:
         return { ...base, kind: "note" };
       case SUBTYPE.stamp:
-        return this.strings.get(annot, IMAGE_KEY) === "1"
+        return this.isPlacedImage(annot)
           ? { ...base, ...signature, kind: "image" }
           : { ...base, kind: "other", subtype };
       case SUBTYPE.freeText:

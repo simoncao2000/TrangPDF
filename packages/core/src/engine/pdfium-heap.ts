@@ -15,6 +15,13 @@ export const RECT_BYTES = 4 * FLOAT_BYTES;
 /** FS_QUADPOINTSF: x1, y1 … x4, y4. */
 export const QUAD_BYTES = 8 * FLOAT_BYTES;
 
+/** RGBA pixels of something PDFium drew. */
+export interface BitmapPixels {
+  readonly width: number;
+  readonly height: number;
+  readonly pixels: Uint8ClampedArray<ArrayBuffer>;
+}
+
 export class PdfiumHeap {
   private readonly pdfium: WrappedPdfiumModule;
 
@@ -189,5 +196,31 @@ export class PdfiumHeap {
       x: this.float(ptr + i * POINT_BYTES),
       y: this.float(ptr + i * POINT_BYTES + FLOAT_BYTES),
     }));
+  }
+
+  /**
+   * Reads a bitmap PDFium drew with transparency.
+   * @param bitmap The bitmap handle, in BGRA order. The caller destroys it.
+   * @returns Its pixels in RGBA order.
+   */
+  readBitmap(bitmap: number): BitmapPixels {
+    const width = this.pdfium.FPDFBitmap_GetWidth(bitmap);
+    const height = this.pdfium.FPDFBitmap_GetHeight(bitmap);
+    const stride = this.pdfium.FPDFBitmap_GetStride(bitmap);
+    const start = this.pdfium.FPDFBitmap_GetBuffer(bitmap);
+    const source = this.pdfium.pdfium.HEAPU8.subarray(start, start + stride * height);
+    // PDFium writes BGRA rows padded to `stride`; the page renderer wants tight RGBA.
+    const pixels = new Uint8ClampedArray(width * height * 4);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const from = y * stride + x * 4;
+        const to = (y * width + x) * 4;
+        pixels[to] = source[from + 2]!;
+        pixels[to + 1] = source[from + 1]!;
+        pixels[to + 2] = source[from]!;
+        pixels[to + 3] = source[from + 3]!;
+      }
+    }
+    return { width, height, pixels };
   }
 }

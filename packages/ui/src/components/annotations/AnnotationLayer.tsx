@@ -1,9 +1,11 @@
 import {
   addAnnotation,
+  CSS_PIXELS_PER_POINT,
   editAnnotation,
   isEditable,
   isTextMarkup,
   moveAnnotation,
+  moveAnnotationToPage,
   pageFrame,
   pdfRectToScreen,
   screenDeltaToPdf,
@@ -28,9 +30,11 @@ import { useEditorServices } from "../../editor/hooks";
 import { isDrawingTool, useAnnotationUi } from "../../state/annotation-store";
 import type { PageDrawInfo } from "../viewer/use-page-geometry";
 import { annotationName } from "./annotation-display";
+import { annotationPages, keepInside, landOn, pageAt } from "./annotation-pages";
 import { AnnotationShape } from "./AnnotationShape";
 import { DrawingSurface } from "./DrawingSurface";
 import { TextBoxEditor } from "./TextBoxEditor";
+import { PagePicture } from "../viewer/PagePicture";
 import { CommentCard } from "../comments/CommentCard";
 import { HANDLES, handlePosition, type Handle } from "./resize-handles";
 import { useAnnotationDrag } from "./use-annotation-drag";
@@ -49,6 +53,8 @@ interface AnnotationLayerProps {
 /** Hit areas reach this far past an annotation's box, so thin ones are easy to grab. */
 const HIT_SLOP = 4;
 const HANDLE_SIZE = 9;
+/** The longest side an image is drawn at, so a big photo zoomed in does not run out of memory. */
+const MAX_IMAGE_PIXELS = 4096;
 /** Arrow keys move a selected annotation this far, in screen pixels (Shift: ten times). */
 const NUDGE = 1;
 const NUDGE_FAR = 10;
@@ -98,7 +104,23 @@ export function AnnotationLayer({ page, zoom, width, height }: AnnotationLayerPr
       session.dispatch((content) => editAnnotation(content, page.id, before, after)),
     [session, page.id],
   );
-  const { preview, clearPreview, start, handlers } = useAnnotationDrag(frame, commit);
+  const layer = useRef<SVGSVGElement>(null);
+  const drop = useCallback(
+    (before: EditableAnnotation, after: EditableAnnotation, droppedAt?: ScreenPoint) => {
+      const target = droppedAt && pageAt(droppedAt);
+      if (!droppedAt || target?.pageId === page.id) return commit(before, after);
+      if (!target) return commit(before, keepInside(after, frame.cropBox));
+      const { left, top } = layer.current!.getBoundingClientRect();
+      const landed = landOn(after, { pageId: page.id, frame, origin: { x: left, y: top } }, target);
+      const annotation = { ...landed, id: crypto.randomUUID() };
+      session.dispatch((content) =>
+        moveAnnotationToPage(content, { pageId: page.id, annotation: before }, { pageId: target.pageId, annotation }),
+      );
+      select({ pageId: target.pageId, id: annotation.id });
+    },
+    [commit, session, page.id, frame, select],
+  );
+  const { preview, clearPreview, start, handlers } = useAnnotationDrag(frame, drop);
   // A fresh list from the engine replaces whatever was shown while it loaded.
   useEffect(clearPreview, [annotations, clearPreview]);
 
@@ -145,7 +167,25 @@ export function AnnotationLayer({ page, zoom, width, height }: AnnotationLayerPr
 
   return (
     <>
+      {annotations.map(
+        (annotation) =>
+          annotation.kind === "image" && (
+            <PlacedImage
+              key={annotation.id}
+              pageId={page.id}
+              annotation={annotation}
+              dragged={preview?.id === annotation.id ? preview : null}
+              frame={frame}
+            />
+          ),
+      )}
       <svg
+        ref={(node) => {
+          layer.current = node;
+          if (node) annotationPages.set(node, { pageId: page.id, frame });
+        }}
+        data-annotation-page=""
+        data-dragging={preview ? "" : undefined}
         className="pointer-events-none absolute inset-0 overflow-visible"
         width={width}
         height={height}
@@ -223,6 +263,33 @@ export function AnnotationLayer({ page, zoom, width, height }: AnnotationLayerPr
       )}
     </>
   );
+}
+
+interface PlacedImageProps {
+  readonly pageId: string;
+  readonly annotation: Annotation;
+  /** The image as it is being moved or resized. */
+  readonly dragged: Annotation | null;
+  readonly frame: PageFrame;
+}
+
+/**
+ * An image or a typed signature on the page, drawn by PDFium at the size it is shown.
+ * @param props The page, the image, its state while dragged and the frame.
+ * @returns The picture.
+ */
+function PlacedImage({ pageId, annotation, dragged, frame }: PlacedImageProps) {
+  const { session } = useEditorServices();
+  const { id, rect } = annotation;
+  const wanted = frame.zoom * CSS_PIXELS_PER_POINT * (window.devicePixelRatio || 1);
+  const scale = Math.min(wanted, MAX_IMAGE_PIXELS / Math.max(rect.width, rect.height));
+  const width = Math.max(1, rect.width * scale);
+  const height = Math.max(1, rect.height * scale);
+  const draw = useCallback(
+    () => session.renderAnnotationImage(pageId, id, { width, height }),
+    [session, pageId, id, width, height],
+  );
+  return <PagePicture draw={draw} bounds={(dragged ?? annotation).rect} frame={frame} lifted={dragged !== null} />;
 }
 
 interface SelectionFrameProps {

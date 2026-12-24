@@ -63,7 +63,14 @@ export function placeSignature(signature: DrawnSignature, at: PdfPoint, look: Si
   };
 }
 
-export const SIGNATURE_WIDTH = 160;
+/** The box a new signature is fitted into, in points: about the size of one signed by hand. */
+const MAX_WIDTH = 120;
+const MAX_HEIGHT = 28;
+
+/** @param aspect Ink height divided by width. @returns A new signature's width in points. */
+export function signatureWidth(aspect: number) {
+  return Math.min(MAX_WIDTH, MAX_HEIGHT / aspect);
+}
 
 /** @param start Tile press position. @param point Current position. @returns Whether the drag has begun. */
 export function startedDrag(start: Point, point: Point) {
@@ -83,7 +90,10 @@ export function acceptsDrop(cancelled: boolean, overPage: boolean) {
 export function signatureBounds(point: Point, frame: PageFrame, aspect: number, margin: number) {
   const crop = frame.cropBox;
   const center = screenToPdf(point, frame);
-  const width = Math.max(0, Math.min(SIGNATURE_WIDTH, crop.width - 2 * margin, (crop.height - 2 * margin) / aspect));
+  const width = Math.max(
+    0,
+    Math.min(signatureWidth(aspect), crop.width - 2 * margin, (crop.height - 2 * margin) / aspect),
+  );
   const height = width * aspect;
   return {
     x: Math.max(crop.x + margin, Math.min(center.x - width / 2, crop.x + crop.width - width - margin)),

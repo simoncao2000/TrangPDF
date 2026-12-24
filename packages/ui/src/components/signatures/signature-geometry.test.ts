@@ -1,6 +1,13 @@
 import { pdfToScreen, type PageFrame } from "@pdf-editor/core";
 import { describe, expect, it } from "bun:test";
-import { acceptsDrop, placeSignature, signatureBounds, signatureFrom, startedDrag } from "./signature-geometry";
+import {
+  acceptsDrop,
+  placeSignature,
+  signatureBounds,
+  signatureFrom,
+  signatureWidth,
+  startedDrag,
+} from "./signature-geometry";
 
 describe("signatures", () => {
   it("keeps a drawing's shape, cropped to its ink and one unit wide", () => {
@@ -49,14 +56,18 @@ describe("signature drops", () => {
       for (const zoom of [0.5, 2]) {
         const frame: PageFrame = { rotation, zoom, cropBox: { x: 10, y: 20, width: 500, height: 700 } };
         const point = pdfToScreen({ x: 220, y: 370 }, frame);
-        expect(signatureBounds(point, frame, 0.5, 1)).toEqual({ x: 140, y: 330, width: 160, height: 80 });
+        expect(signatureBounds(point, frame, 0.5, 1)).toEqual({ x: 192, y: 356, width: 56, height: 28 });
       }
     }
   });
+  it("gives a long name more width and a short one the same height", () => {
+    expect(signatureWidth(0.2)).toBe(120);
+    expect(signatureWidth(0.4)).toBeCloseTo(70);
+  });
   it("fits a narrow page and clamps the stroke inside its crop box", () => {
-    const frame: PageFrame = { rotation: 90, zoom: 1, cropBox: { x: 10, y: 20, width: 100, height: 200 } };
-    const point = pdfToScreen({ x: 110, y: 220 }, frame);
-    expect(signatureBounds(point, frame, 0.5, 1)).toEqual({ x: 11, y: 170, width: 98, height: 49 });
+    const frame: PageFrame = { rotation: 90, zoom: 1, cropBox: { x: 10, y: 20, width: 42, height: 200 } };
+    const point = pdfToScreen({ x: 52, y: 220 }, frame);
+    expect(signatureBounds(point, frame, 0.5, 1)).toEqual({ x: 11, y: 199, width: 40, height: 20 });
   });
   it("uses six CSS pixels of movement and discards cancelled or off-page drops", () => {
     expect(startedDrag({ x: 3, y: 4 }, { x: 6, y: 8 })).toBe(false);
