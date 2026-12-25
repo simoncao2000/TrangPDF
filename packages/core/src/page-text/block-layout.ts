@@ -91,6 +91,8 @@ export interface PlacedLine {
   /** A number stands for a flow that does not have an id yet; equal numbers are one flow. */
   readonly flow?: string | number;
   readonly continuesWord?: true;
+  /** It starts its paragraph, and no list marker stays on the page beside it. */
+  readonly markerless?: true;
   readonly wrap?: LineWrap;
 }
 
@@ -431,11 +433,13 @@ function placeBlock(block: EditableBlock, metrics: TextMetrics, crowded: boolean
       // The first line is measured from its marker, whether that is written again or stays.
       const inset = ((row === 0 ? item.marker?.x : undefined) ?? pieces[0]?.x ?? start) - left;
       const align = item.align === "left" ? undefined : item.align;
+      const flow = item.flow ?? (tied ? index : undefined);
       write.push({
         pieces,
         baseline: baselines[row]!,
-        flow: item.flow ?? (tied ? index : undefined),
+        flow,
         continuesWord: line.continuesWord,
+        ...(flow !== undefined && row === 0 && (!item.marker || rewritten) && { markerless: true }),
         ...(column.fixed && { wrap: { width: block.right - left, inset, ...(align && { align }) } }),
       });
     }

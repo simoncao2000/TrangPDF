@@ -129,7 +129,7 @@ function reaches(
 /**
  * Reads one baseline's lines. Each wrapped paragraph is read by itself, so it never runs into the text beside it or
  * gets between the parts of another line. A bullet the file drew, which no other original text claims, may still be
- * the one of a paragraph that starts on this row.
+ * the one of a paragraph that starts on this row, unless that paragraph is known to have none.
  * @param row The fragments sharing a baseline.
  * @param options The tolerances.
  * @param begun The paragraphs that started on a higher row; this row's are added.
@@ -153,6 +153,7 @@ function readRow(row: readonly PageTextObject[], options: LineMergeOptions, begu
     const owner = starts.find((start) => start[0]!.bounds.x >= marker!.bounds.x);
     if (
       !owner ||
+      owner[0]!.markerless ||
       !isLoneMarker(marker!, owner[0]) ||
       !reaches(line, marker!.bounds.x + marker!.bounds.width, owner[0]!, options)
     )

@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "bun:test";
+import { beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { createDocumentSession } from "../document/document-session";
 import { editableBlock } from "../page-text/block-items";
 import { resizeBlock, type EditableBlock } from "../page-text/block-layout";
@@ -260,4 +260,85 @@ it("adds no line when the same swap is made in a reopened wrapped line", async (
   const text = textOf(widest!.runs).trim();
   value(await engine.rewritePageBlock(at, replaceWord(again, text, `${text.slice(0, -1)}z`), "swap"));
   expect(read(at)).toHaveLength(count);
+});
+
+/** @param at A page. @returns The text of each box, line by line. */
+function boxTexts(at: Address): string[][] {
+  const objects = read(at);
+  const textOfLine = (id: string) => objects.find((object) => object.id === id)!.text.trim();
+  return detectTextBlocks(objects).map(({ lineIds }) => lineIds.map(textOfLine));
+}
+
+it("leaves a number beside a box in its own box when the box is widened up to it", async () => {
+  const at = openContent(`${drawn(40, 100, "1.")}${drawn(130, 100, "Original content")}`);
+  const before = boxTexts(at);
+  expect(before).toHaveLength(2);
+  const { block } = boxOf(at, "Original content");
+  await rewrite(at, resizeBlock(block, { left: 70, right: block.right }), "wider");
+  expect(boxTexts(at)).toEqual(before);
+  expect(boxTexts(reopen(at))).toEqual(before);
+});
+
+it.each([
+  ["no width", "/wrapWidth 0 /inset 0"],
+  ["a negative width", "/wrapWidth -10 /inset 0"],
+  ["a width no page has", "/wrapWidth 1000000000 /inset 0"],
+  ["a line outside its box", "/wrapWidth 100 /inset 5000"],
+])("ignores a stored box with %s, and the text can still be edited", async (_name, box) => {
+  const mark = `/TrangPDFLine << /id (foreign) /gap -2 ${box} /align (garbage) >> BDC\n`;
+  const at = openContent(`${mark}${drawn(40, 100, "Original content")}EMC\n`);
+  expect(read(at)[0]!.wrap).toBeUndefined();
+  const { after } = await rewrite(at, replaceWord(boxOf(at, "Original").block, "Original", "Updated"), "edit");
+  expect(after.map(({ text }) => text.trim())).toEqual(["Updated content"]);
+});
+
+it("reads two texts wrapped in one line mark as two lines", () => {
+  const mark = "/TrangPDFLine << /id (shared) /gap -1 /order 1 /wrapWidth 120 /inset 0 >> BDC\n";
+  const at = openContent(`${mark}${drawn(40, 200, "First box")}${drawn(200, 100, "Second box")}EMC\n`);
+  expect(boxTexts(at)).toEqual([["First box"], ["Second box"]]);
+});
+
+it("keeps the original text when PDFium refuses part of the new one", async () => {
+  const at = openContent(drawn(40, 100, "Original content"));
+  const before = read(at);
+  const { block } = boxOf(at, "Original");
+  const [run] = block.items[0]!.runs;
+  const runs = [
+    { ...run!, text: "First " },
+    { ...run!, text: "second", color: { r: 200, g: 0, b: 0 } },
+  ];
+  const changed = { ...block, items: [{ ...block.items[0]!, runs }] };
+  const pdfium = engine["pdfium"];
+  const insert = pdfium.FPDFPage_InsertObjectAtIndex;
+  const refusing = spyOn(pdfium, "FPDFPage_InsertObjectAtIndex").mockImplementation((page, object, index) => {
+    if (refusing.mock.calls.length !== 2) return insert(page, object, index);
+    // Like PDFium, which owns the object from the moment it is offered.
+    pdfium.FPDFPageObj_Destroy(object);
+    return false;
+  });
+  try {
+    expect((await engine.rewritePageBlock(at, changed, "refused")).ok).toBe(false);
+  } finally {
+    refusing.mockRestore();
+  }
+  expect(read(at)).toEqual(before);
+  const { after } = await rewrite(at, changed, "accepted");
+  expect(after.map(({ text }) => text.trim())).toEqual(["First second"]);
+});
+
+it("does not search the page again for every line it writes", async () => {
+  /** @param count How many lines the paragraph has. @returns How often the page was asked for an object. */
+  const lookups = async (count: number) => {
+    const rows = Array.from({ length: count }, (_, row) => drawn(40, 230 - row * 14, "some text that fills this line"));
+    const at = openContent(rows.join(""));
+    const block = narrowed(boxOf(at, "some text").block, 0.5);
+    const get = spyOn(engine["pdfium"], "FPDFPage_GetObject");
+    try {
+      value(await engine.rewritePageBlock(at, block, "narrow"));
+      return get.mock.calls.length;
+    } finally {
+      get.mockRestore();
+    }
+  };
+  expect((await lookups(60)) / (await lookups(15))).toBeLessThan(6);
 });

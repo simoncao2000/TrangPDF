@@ -667,6 +667,11 @@ export class PageTextObjects {
       }
     }
 
+    // Every object of a line has its own place in it. One mark around several objects is not a line the editor wrote.
+    for (const [id, members] of marked) {
+      const orders = members.flatMap(({ order }) => order ?? []);
+      if (new Set(orders).size < orders.length) leaked.add(id);
+    }
     candidates.push(...this.voidMarks(leaked, marked, marks));
     candidates.sort((a, b) => a.index - b.index);
 
@@ -1085,7 +1090,7 @@ export class PageTextObjects {
           mark?.order !== undefined || (offset > 0 && index < plan.original[offset - 1]!.index),
       );
       const sources = new Map(plan.original.map((source) => [source.handle, source]));
-      const { flow, continuesWord, wrap } = plan.original.find(({ mark }) => mark)?.mark ?? {};
+      const { flow, continuesWord, markerless, wrap } = plan.original.find(({ mark }) => mark)?.mark ?? {};
       const privateLine = editedLine.every((handle) => this.marks.canChange(handle));
       const markTargets = changed
         ? editedLine.flatMap<EditMarkTarget>((handle, index) => {
@@ -1096,7 +1101,8 @@ export class PageTextObjects {
             if (before && before.order === order) return [];
             if (source && editedLine.length === 1 && !needsOrder) return [];
             const gap = before?.gap ?? (source?.trailingSpace ? RUN_WITH_TRAILING_SPACE : EXACT_RUN);
-            return [{ handle, before, after: { id: plan.markId, order, gap, flow, continuesWord, wrap } }];
+            const after = { id: plan.markId, order, gap, flow, continuesWord, markerless, wrap };
+            return [{ handle, before, after }];
           })
         : [];
       const edit = {
@@ -1491,7 +1497,8 @@ export class PageTextObjects {
     try {
       const metrics = this.blockMetrics(page, options.faces, fonts);
       const changes = layoutBlock(block, metrics, () => this.list(page));
-      if (!changes || !changes.hide.every((id) => this.onPage(page, id))) return null;
+      const positions = this.positionsOn(page);
+      if (!changes || !changes.hide.every((id) => this.onPage(page, id, positions))) return null;
       for (const [index, line] of changes.write.entries()) {
         const staged = { id: `${options.idBase}:${index}`, texts: [], all: [] };
         lines.push(staged);
@@ -1501,7 +1508,10 @@ export class PageTextObjects {
       }
       this.show(page, [], changes.hide);
       const placed = lines.map(({ all }, index) => ({ all, baseline: changes.write[index]!.baseline }));
-      this.insertInPlace(page, block, placed, changes.hide);
+      if (!this.insertInPlace(page, block, placed, changes.hide)) {
+        this.show(page, changes.hide, []);
+        return null;
+      }
       for (const { id, texts } of lines) {
         page.ids.register(id, texts);
         for (const handle of texts) page.ids.fontId(this.pdfium.FPDFTextObj_GetFont(handle), handle);
@@ -1519,32 +1529,45 @@ export class PageTextObjects {
    * reads in order.
    * @param page The destination page.
    * @param block The edited block.
-   * @param lines Each new line's objects and baseline, top to bottom.
+   * @param lines Each new line's objects and baseline, top to bottom; an object PDFium refused is taken out.
    * @param hide The ids of the lines being replaced.
-   * @returns Nothing.
+   * @returns False, with none of them on the page, if PDFium refused one.
    */
   private insertInPlace(
     page: PageContext,
     block: EditableBlock,
-    lines: readonly { readonly all: readonly number[]; readonly baseline: number }[],
+    lines: readonly { readonly all: number[]; readonly baseline: number }[],
     hide: readonly string[],
-  ): void {
-    /** @returns A reader of the places lines are drawn at now. */
-    const reader = () => {
-      const positions = this.positionsOn(page);
-      return (ids: readonly string[]) =>
-        ids.flatMap((id) => this.drawnBy(page, id, positions).map((handle) => positions.get(handle)!));
-    };
-    const source = block.items.flatMap(({ source }) => source);
+  ): boolean {
+    const positions = this.positionsOn(page);
+    /** @param ids Lines of the page as it was. @returns The slots they are drawn in. */
+    const slotsOf = (ids: readonly string[]) =>
+      ids.flatMap((id) => this.drawnBy(page, id, positions).map((handle) => positions.get(handle)!));
     const hidden = new Set(hide);
-    let index = Math.min(...reader()(hide));
+    const staying = block.items
+      .flatMap(({ source }) => source)
+      .filter(({ ids }) => !ids.some((id) => hidden.has(id)))
+      .map(({ ids, baseline }) => ({ baseline, end: Math.max(-1, ...slotsOf(ids)) + 1 }));
+    let slot = Math.min(...slotsOf(hide));
     // Text that was only added follows the block it was added to.
-    if (!Number.isFinite(index)) index = Math.max(-1, ...reader()(source.flatMap(({ ids }) => ids))) + 1;
+    if (!Number.isFinite(slot)) slot = Math.max(0, ...staying.map(({ end }) => end));
+    const inserted: number[] = [];
     for (const { all, baseline } of lines) {
-      const above = source.filter((line) => line.baseline > baseline + 1 && !line.ids.some((id) => hidden.has(id)));
-      index = Math.max(index, ...reader()(above.flatMap(({ ids }) => ids)).map((slot) => slot + 1));
-      for (const handle of all) this.pdfium.FPDFPage_InsertObjectAtIndex(page.page, handle, index++);
+      const above = staying.filter((line) => line.baseline > baseline + 1);
+      slot = Math.max(slot, ...above.map(({ end }) => end));
+      for (const [index, handle] of all.entries()) {
+        // Slots only grow from line to line, so everything inserted so far lies before this one.
+        if (this.pdfium.FPDFPage_InsertObjectAtIndex(page.page, handle, slot + inserted.length)) {
+          inserted.push(handle);
+          continue;
+        }
+        // PDFium has destroyed the object it refused.
+        all.splice(index, 1);
+        for (const done of inserted) this.pdfium.FPDFPage_RemoveObject(page.page, done);
+        return false;
+      }
     }
+    return true;
   }
 
   /**
@@ -1606,9 +1629,9 @@ export class PageTextObjects {
       staged.texts.push(written.handle);
       staged.all.push(written.handle);
       const matrix = [...(written.matrix ?? [1, 0, 0, 1]), x, line.baseline];
-      const { flow, continuesWord, wrap } = line;
+      const { flow, continuesWord, markerless, wrap } = line;
       const gap = spaceAfter ? RUN_WITH_TRAILING_SPACE : EXACT_RUN;
-      const mark = { id: staged.id, order: order + 1, gap, flow, continuesWord, wrap };
+      const mark = { id: staged.id, order: order + 1, gap, flow, continuesWord, markerless, wrap };
       if (!this.setMatrix(written.handle, matrix) || !this.marks.tag(page.doc, written.handle, mark)) return false;
       if (!run.underline) continue;
       const placed = { run, advance: written.advance, origin: { x, y: line.baseline } };
@@ -2017,7 +2040,7 @@ export class PageTextObjects {
         return a <= 0 || d <= 0 || Math.abs(b) > 0.001 * a || Math.abs(a - d) > SCALE_TOLERANCE * d;
       });
     const turn = quarterTurn(matrices[0]!);
-    const { flow, continuesWord, wrap } = members[0]!.mark ?? {};
+    const { flow, continuesWord, markerless, wrap } = members[0]!.mark ?? {};
     return {
       ...objects[0]!,
       text: runs.map((run) => run.text).join(""),
@@ -2026,6 +2049,7 @@ export class PageTextObjects {
       ...(turn && { turn }),
       ...(flow && { flow }),
       ...(continuesWord && { continuesWord }),
+      ...(markerless && { markerless }),
       ...(wrap && { wrap }),
     };
   }

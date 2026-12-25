@@ -18,10 +18,15 @@ const ORDER_KEY = "order";
 const FLOW_KEY = "flow";
 /** Set on a line that ends midway through a word. */
 const CONTINUED_KEY = "continued";
+/** Set on a paragraph's first line when no list marker is drawn apart from it. */
+const MARKERLESS_KEY = "markerless";
 /** The width of the box the user sized, and where in it the line starts. */
 const WIDTH_KEY = "wrapWidth";
 const INSET_KEY = "inset";
 const ALIGN_KEY = "align";
+const ALIGNMENTS: readonly (string | undefined)[] = ["center", "right", "justify"] satisfies LineWrap["align"][];
+/** The longest side a PDF page can have, in points. */
+const MAX_SIDE = 14400;
 const UTF16_BYTES = 2;
 
 /** What a line mark records. */
@@ -34,6 +39,7 @@ export interface LineMark {
   readonly order?: number;
   readonly flow?: string;
   readonly continuesWord?: true;
+  readonly markerless?: true;
   readonly wrap?: LineWrap;
 }
 
@@ -134,13 +140,14 @@ export class LineMarks {
       this.pdfium.FPDFPageObjMark_SetFloatParam(doc, object, mark, key, value);
     /** @param key A key. @param value A whole number. @returns Whether it was set. */
     const int = (key: string, value: number) => this.pdfium.FPDFPageObjMark_SetIntParam(doc, object, mark, key, value);
-    const { id, gap, order, flow, continuesWord, wrap } = line;
+    const { id, gap, order, flow, continuesWord, markerless, wrap } = line;
     return (
       text(ID_KEY, id) &&
       float(GAP_KEY, gap) &&
       (order === undefined || int(ORDER_KEY, order)) &&
       (!flow || text(FLOW_KEY, flow)) &&
       (!continuesWord || int(CONTINUED_KEY, 1)) &&
+      (!markerless || int(MARKERLESS_KEY, 1)) &&
       (!wrap || (float(WIDTH_KEY, wrap.width) && float(INSET_KEY, wrap.inset))) &&
       (!wrap?.align || text(ALIGN_KEY, wrap.align))
     );
@@ -189,15 +196,27 @@ export class LineMarks {
     const width = this.floatOf(mark, WIDTH_KEY);
     // Lines the editor never wrapped carry neither, so nothing more is asked of them.
     if (!flow && width === undefined) return line;
-    const align = this.stringOf(mark, ALIGN_KEY) as NonNullable<LineWrap["align"]> | "";
+    const wrap = width !== undefined && this.wrapOf(mark, width);
     return {
       ...line,
       ...(flow && { flow }),
       ...(this.intOf(mark, CONTINUED_KEY) === 1 && { continuesWord: true }),
-      ...(width !== undefined && {
-        wrap: { width, inset: this.floatOf(mark, INSET_KEY) ?? 0, ...(align && { align }) },
-      }),
+      ...(this.intOf(mark, MARKERLESS_KEY) === 1 && { markerless: true }),
+      ...(wrap && { wrap }),
     };
+  }
+
+  /**
+   * Reads a sized box. The file may have been damaged or written by something else, so its numbers are checked.
+   * @param mark A line mark.
+   * @param width The width it gives.
+   * @returns The box, or undefined when no page could hold it or the line would start outside it.
+   */
+  private wrapOf(mark: number, width: number): LineWrap | undefined {
+    const inset = this.floatOf(mark, INSET_KEY) ?? 0;
+    if (!(width > 0 && width <= MAX_SIDE && Math.abs(inset) <= width)) return undefined;
+    const align = this.stringOf(mark, ALIGN_KEY);
+    return { width, inset, ...(ALIGNMENTS.includes(align) && { align: align as LineWrap["align"] }) };
   }
 
   /**

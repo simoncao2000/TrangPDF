@@ -37,6 +37,8 @@ export interface PageTextObject {
   readonly flow?: string;
   /** The line ends midway through a word. */
   readonly continuesWord?: true;
+  /** The line starts a wrapped paragraph with no list marker drawn apart from it, so one beside it is not its own. */
+  readonly markerless?: true;
   /** The box the user sized around this line. */
   readonly wrap?: LineWrap;
 }
