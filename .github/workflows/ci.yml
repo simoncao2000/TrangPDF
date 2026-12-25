@@ -53,6 +53,7 @@ jobs:
         with:
           name: web-dist
           path: apps/web/dist
+      - run: bun run test-storybook
       - run: bun run e2e
         env:
           E2E_PROD: "1"

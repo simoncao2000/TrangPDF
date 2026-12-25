@@ -12,7 +12,7 @@
     "preview:prod": "bun run build && bun e2e/serve-dist.ts",
     "typecheck": "bun check",
     "lint": "eslint packages apps/web/src scripts",
-    "test": "bun test packages test-corpus e2e/serve-dist.test.ts scripts/trang",
+    "test": "bun test packages apps test-corpus e2e/serve-dist.test.ts scripts/trang",
     "format": "prettier --write . --ignore-path .gitignore --ignore-path \"$(git rev-parse --git-path info/exclude)\" --ignore-path .prettierignore",
     "format:check": "prettier --check . --ignore-path .gitignore --ignore-path \"$(git rev-parse --git-path info/exclude)\" --ignore-path .prettierignore",
     "build-storybook": "storybook build --disable-telemetry",

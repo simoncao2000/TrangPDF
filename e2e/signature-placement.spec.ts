@@ -130,7 +130,8 @@ test("a signature dragged onto the next page moves to that page, and undo brings
 
   // Bring the seam between the pages into view.
   await page.getByLabel("Document pages").evaluate((view) => (view.scrollTop += view.clientHeight / 2));
-  await page.waitForTimeout(300);
+  // Hovering waits until the mark stands still.
+  await first.locator(MARK).hover();
   const from = await bounds(first.locator(MARK));
   const to = await pointOn(page, 2);
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
@@ -219,7 +220,8 @@ test("a rectangle dragged onto the next page stays on its own", async ({ page })
   const mark = first.locator('[data-annotation][aria-label="Rectangle"]');
   await expect(mark).toHaveCount(1);
   await page.getByLabel("Document pages").evaluate((view) => (view.scrollTop += view.clientHeight / 2));
-  await page.waitForTimeout(300);
+  // Hovering waits until the mark stands still.
+  await mark.hover();
   const from = await bounds(mark);
   const to = await pointOn(page, 2);
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
