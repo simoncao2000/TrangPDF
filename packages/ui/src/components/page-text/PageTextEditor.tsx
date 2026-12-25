@@ -1,6 +1,6 @@
 import { TEXT_OUTLINE_GAP, textFrameRect } from "../text-format/frame-edge";
 import { screenBoxOf } from "../text-format/snap-guides";
-import { pageSides, scaleGrowth, textBoxRect } from "../text-format/text-box-geometry";
+import { pageSides, scaleSides, textBoxRect } from "../text-format/text-box-geometry";
 import { LeftBehind, TextBoxFrame } from "../text-format/TextBoxFrame";
 import { penOffset, useTextBox, useTextGrowth } from "../text-format/use-text-box";
 import {
@@ -32,6 +32,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useEditorServices } from "../../editor/hooks";
 import { useMediaQuery } from "../../hooks/use-media-query";
 import { documentChoiceId } from "../text-format/font-model";
+import { letterRuns, type LetterRuns } from "../text-format/letter-runs";
 import { registerEditFonts } from "../text-format/register-edit-fonts";
 import { fitEditorRuns, measurePdfRuns } from "../text-format/run-fit";
 import { PageTextCover } from "../text-format/PageTextCover";
@@ -81,20 +82,21 @@ export function PageTextEditor(props: PageTextEditorProps) {
     italic: object.style.italic,
     underline: false,
   }));
-  const [source] = useState(() => (object.runs?.length ? object.runs : [{ ...defaults, text: object.text }]));
+  const [line] = useState(() => (object.runs?.length ? object.runs : [{ ...defaults, text: object.text }]));
+  const [letters] = useState(() => letterRuns(line));
 
   return (
     <LexicalComposer
       initialConfig={{
         namespace: "ExistingPageText",
         theme: { text: { bold: "font-bold", italic: "italic", underline: "underline" } },
-        editorState: () => $loadPageTextRuns(source, (id) => documentChoiceId(session, pageId, id)),
+        editorState: () => $loadPageTextRuns(letters.runs, (id) => documentChoiceId(session, pageId, id)),
         onError: (error) => {
           throw error;
         },
       }}
     >
-      <Draft {...props} source={source} defaults={defaults} />
+      <Draft {...props} line={line} letters={letters} defaults={defaults} />
     </LexicalComposer>
   );
 }
@@ -112,12 +114,16 @@ function Draft({
   clickPoint,
   onPendingCommit,
   onDone,
-  source,
+  line,
+  letters,
   defaults,
 }: PageTextEditorProps & {
-  readonly source: readonly TextRun[];
+  /** The line as the page has it, and the part of it that is edited. */
+  readonly line: readonly TextRun[];
+  readonly letters: LetterRuns;
   readonly defaults: RunStyle;
 }) {
+  const source = letters.runs;
   const outline = textFrameRect(object.bounds, frame);
   const lines = usePageTextObjects(pageId, revision, true);
   const [edited, setEdited] = useState(false);
@@ -137,8 +143,9 @@ function Draft({
   const finished = useRef(false);
   const scale = frame.zoom * CSS_PIXELS_PER_POINT;
   const box = pdfRectToScreen(object.bounds, frame);
-  // The draft lies along the text, so on a turned page the outline's sides swap.
-  const [width, height] = frame.rotation % 180 ? [outline.height, outline.width] : [outline.width, outline.height];
+  // The draft lies along the text, so where the page or the text is turned the outline's sides swap.
+  const turn = (frame.rotation - (object.turn ?? 0) + 360) % 360;
+  const [width, height] = turn % 180 ? [outline.height, outline.width] : [outline.width, outline.height];
   const touch = useMediaQuery(TOUCH_POINTER_QUERY);
   const inflate = focusZoomFactor(defaults.fontSize * scale, touch);
   useTextStyleDraft(editor, pageId, defaults, true);
@@ -149,10 +156,7 @@ function Draft({
   const moved = offset.x !== 0 || offset.y !== 0;
   const ink = !edited && !moved;
   const opened = useRef<HTMLDivElement>(null);
-  const view = useMemo(
-    () => ({ scale: scale * inflate, inflate, rotation: frame.rotation }),
-    [scale, inflate, frame.rotation],
-  );
+  const view = useMemo(() => ({ scale: scale * inflate, inflate, rotation: turn }), [scale, inflate, turn]);
   const growth = useTextGrowth(editor, opened, view, facesReady);
   useEffect(
     () =>
@@ -167,8 +171,16 @@ function Draft({
     const ctx = document.createElement("canvas").getContext("2d");
     if (!ctx) return;
     const metrics = measurePdfRuns(ctx, source, scale * inflate, (id) => documentChoiceId(session, pageId, id));
-    const baselinePoint = source[0]?.baseline;
-    const baseline = (baselinePoint ? pdfToScreen(baselinePoint, frame).y - outline.y : height / 2) * inflate;
+    // How far the baseline lies below the top of the box, in the draft's own unturned layout.
+    let below = height / 2;
+    if (source[0]?.baseline) {
+      const point = pdfToScreen(source[0].baseline, frame);
+      const radians = (turn * Math.PI) / 180;
+      const x = point.x - outline.x - outline.width / 2;
+      const y = point.y - outline.y - outline.height / 2;
+      below += y * Math.cos(radians) - x * Math.sin(radians);
+    }
+    const baseline = below * inflate;
 
     /** @returns Nothing. */
     const fit = () => {
@@ -181,7 +193,23 @@ function Draft({
     return editor.registerUpdateListener(({ dirtyElements, dirtyLeaves }) => {
       if (dirtyElements.size || dirtyLeaves.size) fit();
     });
-  }, [outline.y, editor, facesReady, frame, height, inflate, pageId, scale, session, source, width]);
+  }, [
+    outline.x,
+    outline.y,
+    outline.width,
+    outline.height,
+    editor,
+    facesReady,
+    frame,
+    height,
+    inflate,
+    pageId,
+    scale,
+    session,
+    source,
+    turn,
+    width,
+  ]);
 
   const markInteracted = usePlacedCaret(editor, clickPoint, facesReady);
   useRevealOnTouch(editor, touch);
@@ -197,13 +225,14 @@ function Draft({
         onDone(null, keep ? offsetRef.current : undefined);
         return;
       }
-      const changed = runs.filter((run) => !source.some((old) => old.text === run.text && sameRunStyle(old, run)));
+      const whole = letters.restore(runs);
+      const changed = whole.filter((run) => !line.some((old) => old.text === run.text && sameRunStyle(old, run)));
       if (changed.length) {
-        const commit = registerEditFonts(session, pageId, changed).then(() => onDone(runs, offsetRef.current));
+        const commit = registerEditFonts(session, pageId, changed).then(() => onDone(whole, offsetRef.current));
         onPendingCommit?.(commit);
-      } else onDone(runs, offsetRef.current);
+      } else onDone(whole, offsetRef.current);
     },
-    [defaults, editor, offsetRef, onDone, onPendingCommit, pageId, session, source],
+    [defaults, editor, letters, line, offsetRef, onDone, onPendingCommit, pageId, session, source],
   );
 
   useEffect(() => {
@@ -239,9 +268,10 @@ function Draft({
 
   const rect = textBoxRect(
     { width: width * inflate, height: height * inflate },
-    scaleGrowth({ ...growth, left: 0 }, scale * inflate),
+    // The box keeps its start; only a blank typed before the first letter moves it.
+    scaleSides({ ...growth, left: Math.max(0, growth.left) }, scale * inflate),
     {
-      page: pageSides(object.bounds, frame, scale * inflate, TEXT_OUTLINE_GAP * inflate),
+      page: pageSides(object.bounds, { ...frame, turn: object.turn }, scale * inflate, TEXT_OUTLINE_GAP * inflate),
     },
   );
   return (
@@ -258,7 +288,7 @@ function Draft({
         width={width}
         height={height}
         inflate={inflate}
-        rotation={frame.rotation}
+        rotation={turn}
         style={
           {
             "--pdf-text-scale": `${scale * inflate}px`,

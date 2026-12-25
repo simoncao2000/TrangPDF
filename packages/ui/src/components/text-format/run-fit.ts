@@ -15,10 +15,6 @@ export function runFitRatio(original: number, measured: number): number {
 interface SourceMetrics {
   readonly ratio: number;
   readonly spacing?: { readonly face: string; readonly pixels: number };
-  /** Whether the line starts with a blank run, so its frame starts at that run's origin and not at the first ink. */
-  readonly blankStart?: boolean;
-  /** How wide the page draws each blank before the line's first letter, when both are in one run. */
-  readonly blank?: number;
 }
 
 /** The ink of a text measured from its origin, as canvas text metrics give it. */
@@ -97,14 +93,6 @@ function countSpaces(text: string): number {
 }
 
 /**
- * @param text The run's text.
- * @returns The blanks it starts with.
- */
-function blanksBefore(text: string): string {
-  return /^[ \u00a0]+/u.exec(text)?.[0] ?? "";
-}
-
-/**
  * Excludes spaces outside the line's ink edges from the fitted width.
  * @param text The run's text.
  * @param first Whether the run starts the line.
@@ -132,35 +120,24 @@ export function measureSource(
     originalWidth?: number;
     /** The distance from this run's start to the next one's, with any gap the page leaves between them. */
     advance?: number;
-    /** The distance from this run's start to its first letter, when blanks come before it. */
-    lead?: number;
     loadedFace?: string;
   }[],
   targetScale = 1,
 ) {
-  return runs.map(({ text: whole, font, originalWidth, advance, lead = 0, loadedFace }, index): SourceMetrics => {
+  return runs.map(({ text, font, originalWidth, advance, loadedFace }, index): SourceMetrics => {
     ctx.font = font;
+    const metrics = measureInk(ctx, text);
     const first = index === 0;
     const last = index === runs.length - 1;
-    // PDFium's box starts at the blanks, so the letters are fitted to what is left of it.
-    const blanks = first && lead > 0 ? blanksBefore(whole) : "";
-    const text = whole.slice(blanks.length);
-    const metrics = measureInk(ctx, text);
-    const measured = advance === undefined ? inkWidth(metrics, first && !blanks, last) : metrics.width;
+    const measured = advance === undefined ? inkWidth(metrics, first, last) : metrics.width;
     const box = advance ?? originalWidth;
-    const original = box === undefined || !blanks ? box : box - lead;
-    const width = original === undefined ? measured : original * targetScale;
-    const blankStart = first && advance !== undefined && !text.trim();
-    const spaces = fittedSpaces(text, first && !blankStart, last);
-    const start = {
-      ...(blankStart && { blankStart }),
-      ...(blanks && { blank: (lead * targetScale) / blanks.length }),
-    };
+    const width = box === undefined ? measured : box * targetScale;
     if (loadedFace && countSpaces(text) > 0) {
+      const spaces = fittedSpaces(text, first, last);
       const pixels = spaces > 0 ? (width - measured) / spaces : 0;
-      return { ratio: 1, spacing: { face: loadedFace, pixels }, ...start };
+      return { ratio: 1, spacing: { face: loadedFace, pixels } };
     }
-    return { ratio: runFitRatio(width, measured), ...start };
+    return { ratio: runFitRatio(width, measured) };
   });
 }
 
@@ -185,6 +162,8 @@ export function measurePdfRuns(
     ctx,
     source.map((run, index) => {
       const next = source[index + 1]?.baseline;
+      // The first run is offered without its leading blanks, so it starts where its letters do.
+      const start = (index === 0 && run.textStart) || run.baseline;
       const family = runFamily(run, faceId);
       const face = family.split(",")[0]!;
       const style = run.italic ? "italic" : "normal";
@@ -192,11 +171,7 @@ export function measurePdfRuns(
         text: run.text,
         font: `${style} ${run.bold ? 700 : 400} ${run.fontSize * scale}px ${family}`,
         originalWidth: run.originalWidth,
-        advance: next && run.baseline && Math.hypot(next.x - run.baseline.x, next.y - run.baseline.y),
-        lead:
-          run.textStart &&
-          run.baseline &&
-          Math.hypot(run.textStart.x - run.baseline.x, run.textStart.y - run.baseline.y),
+        advance: next && start && Math.hypot(next.x - start.x, next.y - start.y),
         loadedFace: loaded.has(face) ? face : undefined,
       };
     }),
@@ -239,28 +214,22 @@ export function fitEditorRuns(
       .map((candidate) => Number.parseInt(candidate.style.getPropertyValue(FIT_RUN), 10))
       .find((candidate) => Number.isInteger(candidate) && candidate >= 0);
     const nearest = previousId ?? nextId ?? 0;
-    const blankWidth = ctx.measureText(blanksBefore(text)).width;
-    return { element, id, nearest, measured, metrics, blankWidth, first, last, text, family };
+    // Blanks typed before or after the letters take their room; only the letters' own bearings are trimmed.
+    const bearing = first ? measureInk(ctx, text.trimStart()).actualBoundingBoxLeft : 0;
+    return { element, id, nearest, measured, metrics, bearing, last, text, family };
   });
-  for (const { element, id, nearest, measured, metrics, blankWidth, first, last, text, family } of pieces) {
+  for (const { element, id, nearest, measured, metrics, bearing, last, text, family } of pieces) {
     const fit = source[id] ?? source[nearest];
     const ratio = fit?.ratio ?? runFitRatio(width, measured);
     const spacing = fit?.spacing?.face === family ? (fit?.spacing?.pixels ?? 0) : 0;
-    const fromInk = first && !source[0]?.blankStart;
-    const leading = fromInk ? blanksBefore(text).length : 0;
-    // shortcut: the caret before a wide blank shows inside the gap; give the blank its own node if that matters.
-    const blank = id === 0 ? source[0]?.blank : undefined;
-    const edge = blank === undefined ? metrics.actualBoundingBoxLeft * ratio : leading * blank - blankWidth * ratio;
-    const left = fromInk ? edge - leading * spacing : 0;
-    const extent = (last ? metrics.actualBoundingBoxRight : metrics.width) * ratio;
-    const outsideSpaces = countSpaces(text) - fittedSpaces(text, fromInk, last) - leading;
+    const extent = (last && text === text.trimEnd() ? metrics.actualBoundingBoxRight : metrics.width) * ratio;
     // A transform changes painting and selection rectangles, but the next run needs the fitted advance too.
     element.style.display = "inline-block";
     element.style.lineHeight = "1";
     element.style.transformOrigin = "left center";
     element.style.transform = `scaleX(${ratio})`;
     element.style.wordSpacing = spacing ? `${spacing}px` : "";
-    element.style.marginLeft = `${left}px`;
-    element.style.marginRight = `${extent - metrics.width - outsideSpaces * spacing}px`;
+    element.style.marginLeft = `${bearing * ratio}px`;
+    element.style.marginRight = `${extent - metrics.width}px`;
   }
 }

@@ -53,8 +53,22 @@ const EXACT_RUN = -1;
 const BLANK = /[\s\u200b\u2060\ufeff]/u;
 /** A text that draws nothing at all. */
 const ONLY_BLANKS = /^[\s\u200b\u2060\ufeff]+$/u;
-/** A text with a blank at its start or end. */
-const EDGE_BLANK = /^[\s\u200b\u2060\ufeff]|[\s\u200b\u2060\ufeff]$/u;
+/**
+ * @param matrix A text object's matrix.
+ * @returns How far it is turned counterclockwise when that is a whole number of quarters, otherwise nothing.
+ */
+function quarterTurn([a = 1, b = 0]: readonly number[]): 90 | 180 | 270 | undefined {
+  const quarters = (Math.atan2(b, a) * 2) / Math.PI;
+  // shortcut: a line at a slant is edited flat; give the editor its exact angle if that matters.
+  if (Math.abs(quarters - Math.round(quarters)) > 0.001) return undefined;
+  return ([undefined, 90, 180, 270] as const)[(Math.round(quarters) + 4) % 4];
+}
+
+/** The characters a symbol font maps into Unicode's private area. */
+const PRIVATE_USE = /[\uf020-\uf0ff]/u;
+/** A text with a blank at its start, and one with a blank at its end. */
+const LEADING_BLANK = /^[\s\u200b\u2060\ufeff]/u;
+const TRAILING_BLANK = /[\s\u200b\u2060\ufeff]$/u;
 /** Edges closer than this many points are the same place. */
 const EDGE_SLACK = 0.01;
 const UNDERLINE = -2;
@@ -1587,7 +1601,7 @@ export class PageTextObjects {
   ): boolean {
     for (const [order, { run, x, spaceAfter, copyOf }] of line.pieces.entries()) {
       const written: { handle: number; advance: number; matrix?: readonly number[] } | null =
-        copyOf === undefined ? this.writeRun(page, run, fonts) : this.copyRun(page, run, copyOf);
+        copyOf === undefined ? this.writeRun(page, run, fonts) : this.copyBullet(page, run, copyOf, fonts);
       if (!written) return false;
       staged.texts.push(written.handle);
       staged.all.push(written.handle);
@@ -1602,6 +1616,19 @@ export class PageTextObjects {
         return false;
     }
     return true;
+  }
+
+  /**
+   * Draws a list marker with its own font object, or else with the face resolved for it.
+   * @param page The page.
+   * @param run The marker in its resolved face.
+   * @param sourceId The fragment holding it now.
+   * @param fonts Font handles owned by this write.
+   * @returns The detached run, or null when neither can draw it.
+   */
+  private copyBullet(page: PageContext, run: TextRun, sourceId: string, fonts: Map<string, number>) {
+    // A symbol font's private character means nothing to any other face.
+    return this.copyRun(page, run, sourceId) ?? (PRIVATE_USE.test(run.text) ? null : this.writeRun(page, run, fonts));
   }
 
   /**
@@ -1967,7 +1994,7 @@ export class PageTextObjects {
   ): PageTextObject {
     const handles = members.map(({ handle }) => handle);
     const texts = members.map(({ handle, imported }) => imported?.text ?? this.objects.readText(textPage, handle));
-    const bounds = this.frameOf(textPage, context, members, texts);
+    const { bounds, widths } = this.frameOf(textPage, context, members, texts);
     const objects = handles.map((handle, index) => this.objects.describe(handle, id, bounds, texts[index]!));
     const matrices = members.map(({ handle }) => this.measure.matrixOf(handle));
     const runs = members.map((member, index) => {
@@ -1981,7 +2008,7 @@ export class PageTextObjects {
       } else if (!mark && imported && needsTextSpace(imported, members[index + 1]?.imported)) {
         text += " ";
       }
-      return this.describeRun({ ...member, matrix: matrices[index]! }, object, text, context);
+      return this.describeRun({ ...member, matrix: matrices[index]!, width: widths[index] }, object, text, context);
     });
     // The block writer places words left to right at one scale, so it cannot redraw these.
     const lineWriterOnly =
@@ -1989,12 +2016,14 @@ export class PageTextObjects {
       matrices.some(([a = 1, b = 0, , d = 1]) => {
         return a <= 0 || d <= 0 || Math.abs(b) > 0.001 * a || Math.abs(a - d) > SCALE_TOLERANCE * d;
       });
+    const turn = quarterTurn(matrices[0]!);
     const { flow, continuesWord, wrap } = members[0]!.mark ?? {};
     return {
       ...objects[0]!,
       text: runs.map((run) => run.text).join(""),
       runs,
       ...(lineWriterOnly && { lineWriterOnly }),
+      ...(turn && { turn }),
       ...(flow && { flow }),
       ...(continuesWord && { continuesWord }),
       ...(wrap && { wrap }),
@@ -2007,44 +2036,62 @@ export class PageTextObjects {
    * @param context The cache of the text page's letters.
    * @param members The line's objects in logical order.
    * @param texts Their texts.
-   * @returns The box; all of it for a line of blanks only.
+   * @returns The box, all of it for a line of blanks only, and the width of each object whose blanks it leaves out.
    */
   private frameOf(
     textPage: number,
     context: DescribeContext,
     members: readonly RegionMember[],
     texts: readonly string[],
-  ): PdfRect {
+  ): { readonly bounds: PdfRect; readonly widths: readonly (number | undefined)[] } {
     const whole = members.map(({ handle }) => this.objects.boundsOf(handle));
     const full = unionOf(whole);
     // PDFium drops some blanks from the text, such as those that end a string, but keeps them in the box.
     const hidden = members.map(({ imported }, index) => {
       // shortcut: only upright lines are checked; a turned line shows such a blank only if its text has it.
-      if (imported?.angle !== 0) return false;
+      if (imported?.angle !== 0) return { start: false, end: false };
       const { x, width } = whole[index]!;
-      return (
-        (x === full.x && x < imported.start - EDGE_SLACK) ||
-        (x + width === full.x + full.width && x + width > imported.end - EDGE_SLACK)
-      );
+      return {
+        start: x === full.x && x < imported.start - EDGE_SLACK,
+        end: x + width === full.x + full.width && x + width > imported.end - EDGE_SLACK,
+      };
     });
-    if (!hidden.includes(true) && !EDGE_BLANK.test(texts.join(""))) return full;
-    const boxes = members.flatMap(({ handle }, index) => {
-      const text = texts[index]!;
-      if (!text || ONLY_BLANKS.test(text)) return [];
-      if (!hidden[index] && !EDGE_BLANK.test(text)) return [whole[index]!];
-      context.letters ??= this.letterIndices(textPage);
-      // An object PDFium left out of the text page keeps its whole box.
-      return context.letters.get(handle)?.map((at) => this.charBox(textPage, at)) ?? [whole[index]!];
-    });
-    if (!boxes.length) return full;
-    const letters = unionOf(boxes);
+    const joined = texts.join("");
+    const blanks = hidden.some(({ start, end }) => start || end) || LEADING_BLANK.test(joined);
+    if (!blanks && !TRAILING_BLANK.test(joined)) return { bounds: full, widths: [] };
     const [a = 1, b = 0] = this.measure.matrixOf(members[0]!.handle);
     const level = 0.001 * Math.hypot(a, b);
-    return {
+    const widths: (number | undefined)[] = [];
+    const lettered = texts.map((text) => !!text && !ONLY_BLANKS.test(text));
+    const [head, tail] = [lettered.indexOf(true), lettered.lastIndexOf(true)];
+    const boxes = members.flatMap(({ handle }, index) => {
+      const text = texts[index]!;
+      if (!lettered[index]) return [];
+      // Blanks that part two objects of the line belong to it; only those at its two ends are left out.
+      const start = hidden[index]!.start || (index === head && LEADING_BLANK.test(text));
+      const end = hidden[index]!.end || (index === tail && TRAILING_BLANK.test(text));
+      if (!start && !end) return [whole[index]!];
+      context.letters ??= this.letterIndices(textPage);
+      const own = context.letters.get(handle)?.map((at) => this.charBox(textPage, at));
+      // An object PDFium left out of the text page keeps its whole box.
+      if (!own?.length) return [whole[index]!];
+      const letters = unionOf(own);
+      const box = whole[index]!;
+      // shortcut: a line at a slant keeps the width of the whole object, blanks and all.
+      if (Math.abs(b) <= level) {
+        const left = start && a > 0 ? letters.x : box.x;
+        widths[index] = (end && a > 0 ? letters.x + letters.width : box.x + box.width) - left;
+      } else if (Math.abs(a) <= level) widths[index] = letters.height;
+      return own;
+    });
+    if (!boxes.length) return { bounds: full, widths: [] };
+    const letters = unionOf(boxes);
+    const bounds = {
       ...letters,
       ...(Math.abs(b) <= level && { y: full.y, height: full.height }),
       ...(Math.abs(a) <= level && { x: full.x, width: full.width }),
     };
+    return { bounds, widths };
   }
 
   /**
@@ -2094,7 +2141,7 @@ export class PageTextObjects {
    * @returns A styled run containing no PDFium handles.
    */
   private describeRun(
-    member: RegionMember & { readonly matrix: readonly number[] },
+    member: RegionMember & { readonly matrix: readonly number[]; readonly width?: number },
     object: PageTextObject,
     text: string,
     context: PageContext & { fonts: Map<number, FontStyle> },
@@ -2123,7 +2170,8 @@ export class PageTextObjects {
       bold,
       italic,
       underline: Boolean(this.underlineAt(context.page, member.index + 1)),
-      originalWidth: this.measure.lengthAlongBaseline(member.handle) * Math.hypot(...matrix.slice(0, 2)),
+      originalWidth:
+        member.width ?? this.measure.lengthAlongBaseline(member.handle) * Math.hypot(...matrix.slice(0, 2)),
       baseline: { x: matrix[4] ?? 0, y: matrix[5] ?? 0 },
       ...(member.imported?.textStart && { textStart: member.imported.textStart }),
     };

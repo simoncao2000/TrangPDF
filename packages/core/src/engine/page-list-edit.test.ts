@@ -177,6 +177,17 @@ it("draws moved and new bullets with the original font", async () => {
   }
 });
 
+it("draws a bullet its own font cannot give with another face", async () => {
+  const at = open();
+  const { block } = itemBox(at, "Note which");
+  const [item] = block.items;
+  const marker = { ...item!.marker!, run: { ...item!.marker!.run, text: "\u2022" } };
+  const odd = { ...block, items: [{ ...item!, marker }] };
+  await rewrite(at, resizeBlock(odd, { left: leftOf(odd) + 20, right: odd.right }));
+  expect(read(at).some(({ text }) => text.startsWith("\u2022"))).toBe(true);
+  engine.close(at.docId);
+});
+
 it("refuses only the changes that must draw a bullet its font cannot give", async () => {
   const at = open();
   const { block } = itemBox(at, "Note which");

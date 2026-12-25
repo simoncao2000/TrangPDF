@@ -27,7 +27,12 @@ export function textUnits(objects: readonly PageTextObject[], choices: BlockChoi
     // A bullet drawn apart from its one line of text still belongs to it.
     const bulleted = block.lines[0]?.marker !== undefined;
     if (block.lines.length < 2 && !bulleted) {
-      return members.map((object) => ({ id: object.id, members: [object], bounds: object.bounds, text: object.text }));
+      return members.map((object) => ({
+        id: object.id,
+        members: [object],
+        bounds: object.bounds,
+        text: object.text.trim(),
+      }));
     }
     const text = members.reduce(
       (value, object, index) => value + (index && !members[index - 1]!.continuesWord ? " " : "") + object.text.trim(),

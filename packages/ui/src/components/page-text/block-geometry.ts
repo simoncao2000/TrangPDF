@@ -52,7 +52,7 @@ interface LocalRect {
  * @returns Its box in layout pixels.
  */
 export function localRect(
-  element: Element,
+  element: Pick<Element, "getBoundingClientRect">,
   root: Element,
   { inflate, rotation }: Pick<EditorView, "inflate" | "rotation">,
 ): LocalRect {
@@ -212,13 +212,13 @@ export function fitOriginalLines(
   });
   if (view.lineFit) {
     view.lineFit.fit(paragraph);
-    if (lines.length) {
-      paragraph.style.textAlign = "left";
-      for (const { style } of elements) {
-        style.position = "relative";
-        style.left = `${(view.lineFit.inkLeft - column.left) * scale}px`;
-      }
-    } else {
+    // The fit trims the first letter's bearing, so the line is set where the letters start, typed in or not.
+    for (const { style } of elements) {
+      style.position = "relative";
+      style.left = `${(view.lineFit.inkLeft - column.left) * scale}px`;
+    }
+    if (lines.length) paragraph.style.textAlign = "left";
+    else {
       // A fitted run cannot break, so a typed line that outgrew its column flows as ordinary text.
       const width = elements.reduce((sum, element) => sum + localRect(element, paragraph, view).width, 0);
       if (width > column.width * scale) release(elements);

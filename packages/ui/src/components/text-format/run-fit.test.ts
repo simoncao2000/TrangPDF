@@ -68,34 +68,3 @@ it("counts the gap the page leaves before the next run", () => {
   expect(first!.ratio).toBe((42 * 2) / 40);
   expect(second!.ratio).toBe(60 / 35);
 });
-
-it("keeps the page's width for a space that starts the line in its own run", () => {
-  const ctx = {
-    font: "",
-    measureText: () => ({ width: 3, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 0 }),
-  } as unknown as CanvasRenderingContext2D;
-  const run = { font: "12px fixture", loadedFace: "fixture" };
-  const [blank, word] = measureSource(ctx, [
-    { ...run, text: " ", advance: 5.5 },
-    { ...run, text: "E", originalWidth: 3 },
-  ]);
-
-  expect(blank).toEqual({ ratio: 1, spacing: { face: "fixture", pixels: 2.5 }, blankStart: true });
-  expect(word!.blankStart).toBeUndefined();
-});
-
-it("fits the letters after a blank to what the blank leaves of the page's box", () => {
-  /** @param text Text. @returns Ten pixels for each character, with a pixel of bearing at both ends. */
-  const measureText = (text: string) => ({
-    width: text.length * 10,
-    actualBoundingBoxLeft: -1,
-    actualBoundingBoxRight: text.length * 10 - 1,
-  });
-  const ctx = { font: "", measureText } as unknown as CanvasRenderingContext2D;
-  const run = { text: "  ab c", font: "12px fixture", originalWidth: 89, lead: 50 };
-
-  expect(measureSource(ctx, [run])).toEqual([{ ratio: 1, blank: 25 }]);
-  expect(measureSource(ctx, [{ ...run, originalWidth: 94, loadedFace: "fixture" }])).toEqual([
-    { ratio: 1, spacing: { face: "fixture", pixels: 5 }, blank: 25 },
-  ]);
-});

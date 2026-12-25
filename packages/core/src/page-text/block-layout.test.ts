@@ -155,3 +155,12 @@ it("gives a split-off paragraph the next number and the same column", () => {
   expect(items[0]).toBe(numbered);
   expect(items[1]).toMatchObject({ marker: { run: { text: "5." }, x: 0 }, restLeft: numbered.restLeft, source: [] });
 });
+
+it("sets a line in by the blanks typed before its first letter", () => {
+  const block = blockOf([["one two", 10, 100]], 40);
+  const { write } = layoutBlock(
+    retyped(block, (text) => `  ${text}`),
+    METRICS,
+  )!;
+  expect(write.map(({ pieces }) => pieces[0]!.x)).toEqual([10 + 2 * ADVANCE]);
+});

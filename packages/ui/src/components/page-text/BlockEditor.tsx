@@ -34,11 +34,12 @@ import { useMediaQuery } from "../../hooks/use-media-query";
 import { documentChoiceId } from "../text-format/font-model";
 import { TEXT_OUTLINE_GAP, textFrameRect } from "../text-format/frame-edge";
 import { screenBoxOf } from "../text-format/snap-guides";
-import { pageSides, scaleGrowth, textBoxRect, type Edges } from "../text-format/text-box-geometry";
+import { pageSides, scaleSides, textBoxRect, type Edges } from "../text-format/text-box-geometry";
 import { LeftBehind, TextBoxFrame } from "../text-format/TextBoxFrame";
 import { penOffset, useTextBox, useTextGrowth } from "../text-format/use-text-box";
 import { PageTextCover } from "../text-format/PageTextCover";
 import { registerEditFonts } from "../text-format/register-edit-fonts";
+import { letterRuns } from "../text-format/letter-runs";
 import { fitEditorRuns, measurePdfRuns } from "../text-format/run-fit";
 import { editedPageTextRuns, runFamily, type RunStyle } from "../text-format/text-runs";
 import { useTextStyleDraft } from "../text-format/use-text-style";
@@ -282,11 +283,11 @@ function Draft({
       rewrap,
       tracking: new Map(),
     };
-    const runs = firstLine?.runs;
-    const unchanged = runs?.length === source.length && runs.every(({ text }, index) => text === source[index]!.text);
+    const { runs } = letterRuns(firstLine?.runs ?? []);
+    const unchanged = runs.length === source.length && runs.every(({ text }, index) => text === source[index]!.text);
     const ctx = facesReady && loneLine && unchanged ? document.createElement("canvas").getContext("2d") : null;
     if (!ctx || !firstLine) return geometry;
-    const metrics = measurePdfRuns(ctx, runs!, scale, faceId);
+    const metrics = measurePdfRuns(ctx, runs, scale, faceId);
     return {
       ...geometry,
       lineFit: {
@@ -383,7 +384,7 @@ function Draft({
   const sized = shaped.fixedWidth ? blockEdges(shaped) : undefined;
   // Text that starts at the column's left never reaches further left; only centred and right aligned text does.
   const anchored = editable.items.every(({ align }) => align === "left" || align === "justify");
-  const grown = scaleGrowth(anchored ? { ...textGrowth, left: 0 } : textGrowth, scale);
+  const grown = scaleSides(anchored ? { ...textGrowth, left: Math.max(0, textGrowth.left) } : textGrowth, scale);
   const rect = textBoxRect({ width: width * inflate, height: height * inflate }, grown, {
     page: pageSides(bounds, frame, scale, gap),
     column: sized && {

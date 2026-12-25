@@ -110,7 +110,12 @@ function SelectionMenu({ selection, left, top, onFormat }: SelectionMenuProps) {
   };
   /** @returns Nothing. */
   const copy = () => {
-    void navigator.clipboard.writeText(selection.text).then(
+    // The blanks around a line are not part of its text.
+    const text = selection.text
+      .split("\n")
+      .map((line) => line.trim())
+      .join("\n");
+    void navigator.clipboard.writeText(text).then(
       () => showToast("Copied"),
       () => showToast("Couldn’t copy the text.", { tone: "error" }),
     );

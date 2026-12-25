@@ -177,8 +177,7 @@ export function PageTextLayer({ page, zoom, width, height, onEmptyDoubleTap }: P
     // An upright line is edited as a box of its own, unless only the line writer can write it.
     const block =
       unit.block ??
-      // Nor one that starts with a blank: a paragraph drops it, so it could not be deleted.
-      (!line.lineWriterOnly && !isRotated(line) && !/^\s/.test(line.text)
+      (!line.lineWriterOnly && !isRotated(line)
         ? {
             id,
             bounds,
@@ -353,7 +352,7 @@ export function PageTextLayer({ page, zoom, width, height, onEmptyDoubleTap }: P
       (object) => {
         const unit =
           outline ?? textUnits(text, choices).find(({ members }) => members.some(({ id }) => id === object.id));
-        const line = { id: object.id, members: [object], bounds: object.bounds, text: object.text } as const;
+        const line = { id: object.id, members: [object], bounds: object.bounds, text: object.text.trim() } as const;
         openUnit(unit ?? line, clickPoint, text);
       },
       () => setAt(at),

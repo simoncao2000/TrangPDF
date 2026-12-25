@@ -210,6 +210,8 @@ interface WrappedLine {
   /** Missing for a line kept from the original. */
   readonly words?: readonly Word[];
   readonly continuesWord?: true;
+  /** How far blanks typed before the first letter push the line in. */
+  readonly lead?: number;
 }
 
 /** The column an item is wrapped into. */
@@ -242,11 +244,13 @@ function wrapItem(item: BlockItem, column: Column, metrics: TextMetrics): Wrappe
   // The line the change starts in, and none after it, is wrapped again.
   const kept = Math.max(0, original.starts.filter((start) => start <= shared).length - 1);
   const [, rest] = cutRuns(item.runs, original.starts[kept] ?? 0);
-  const words = wordsOf(rest, metrics, sourceSpace(item, metrics));
+  const usual = sourceSpace(item, metrics);
+  const words = wordsOf(rest, metrics, usual);
   if (!words) return null;
+  const lead = kept ? 0 : typedLead(item, metrics, usual);
   const edge = column.right + slackOf(item, column, metrics);
   const width = edge - item.restLeft;
-  const first = edge - item.firstLeft;
+  const first = edge - item.firstLeft - lead;
   const fits = item.fitWidth || column.fixed;
   const fitted = fits ? fitLongWords(words, Math.min(width, first), metrics) : words;
   if (!fitted) return null;
@@ -254,11 +258,27 @@ function wrapItem(item: BlockItem, column: Column, metrics: TextMetrics): Wrappe
     const source = item.source[kept + index];
     const runs = line.flatMap((word) => [...word.parts.map(({ run }) => run), ...word.blanks]);
     const continuesWord = line.at(-1)?.continuesWord;
+    const pushed = index === 0 && lead > 0;
     const repeats =
-      source && source.continuesWord === continuesWord && lineSignature(source.runs) === lineSignature(runs);
-    return { runs, words: line, continuesWord, ...(repeats && { same: source }) };
+      !pushed && source && source.continuesWord === continuesWord && lineSignature(source.runs) === lineSignature(runs);
+    return { runs, words: line, continuesWord, ...(repeats && { same: source }), ...(pushed && { lead }) };
   });
   return [...item.source.slice(0, kept).map(keep), ...wrapped];
+}
+
+/**
+ * @param item The item.
+ * @param metrics The faces' widths.
+ * @param emptySpace The gap to use, in ems, for a face that draws no space.
+ * @returns The width of the blanks typed before the item's first letter, which text read from a page never has.
+ */
+function typedLead(item: BlockItem, metrics: TextMetrics, emptySpace: number): number {
+  const text = textOf(item.runs);
+  const blanks = text.length - text.trimStart().length;
+  const [head] = item.runs;
+  // A paragraph split off by Enter has no lines of its own yet, and its blank only parted two words.
+  if (!blanks || !head || !item.source.length || item.align === "center" || item.align === "right") return 0;
+  return blanks * (metrics.space({ ...head, text: " " }) || emptySpace * head.fontSize);
 }
 
 /**
@@ -402,7 +422,8 @@ function placeBlock(block: EditableBlock, metrics: TextMetrics, crowded: boolean
       const words = line.words ?? wordsOf(line.runs, metrics, sourceSpace(item, metrics));
       if (!words) return null;
       const place = { first: row === 0, last: row === lines.length - 1 };
-      const { start, stretch } = alignLine(item, { words, ...place }, column, metrics);
+      const placed = line.lead ? { ...item, firstLeft: item.firstLeft + line.lead } : item;
+      const { start, stretch } = alignLine(placed, { words, ...place }, column, metrics);
       const marker = rewritten && row === 0 ? [markerPiece(item.marker!, metrics)] : [];
       const pieces = [...marker, ...placeWords(words, start, stretch, metrics)];
       // The first line is measured from its marker, whether that is written again or stays.
@@ -430,7 +451,7 @@ function placeBlock(block: EditableBlock, metrics: TextMetrics, crowded: boolean
  */
 function markerPiece({ run, x, copyOf }: NonNullable<BlockItem["marker"]>, metrics: TextMetrics): PlacedPiece {
   const plain = withoutOrigin(run);
-  return { run: copyOf === undefined ? metrics.face(plain) : plain, x, spaceAfter: true, ...(copyOf && { copyOf }) };
+  return { run: metrics.face(plain), x, spaceAfter: true, ...(copyOf && { copyOf }) };
 }
 
 /**

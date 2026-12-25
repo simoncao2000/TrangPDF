@@ -31,6 +31,8 @@ export interface PageTextObject {
   readonly walls?: TextWalls;
   /** The block writer cannot redraw this line (turned, skewed, mirrored, squeezed or right to left). */
   readonly lineWriterOnly?: true;
+  /** How far the text reads turned from upright, counterclockwise, when that is a quarter turn or more. */
+  readonly turn?: 90 | 180 | 270;
   /** Ties the lines one paragraph was wrapped into; the editor wrote it. */
   readonly flow?: string;
   /** The line ends midway through a word. */

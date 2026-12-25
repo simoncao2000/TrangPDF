@@ -9,12 +9,12 @@ const ORIGIN = 50;
 const GAP = 36;
 
 /**
- * Builds a page with a name written after a wide blank in the same string, as many CVs have it.
+ * Builds a page with a name written between two wide blanks in one string, as many files have it.
  * @returns A complete, deterministic PDF.
  */
 function indentedPdf(): Uint8Array {
   // Times Bold draws a blank a quarter em wide; word spacing makes up the rest of the gap.
-  const stream = `BT /F1 ${EM} Tf ${GAP - EM / 4} Tw ${ORIGIN} 100 Td ( Simon) Tj ET`;
+  const stream = `BT /F1 ${EM} Tf ${GAP - EM / 4} Tw ${ORIGIN} 100 Td ( Simon ) Tj ET`;
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
@@ -58,34 +58,50 @@ async function screenX(page: Page, x: number): Promise<number> {
   return paper.x + (x / PAGE.width) * paper.width;
 }
 
-test("a line that starts with a blank keeps the caret on its letters, and Backspace removes the blank", async ({
-  page,
-}, info) => {
+test("the blanks around a line are no part of its text", async ({ page }, info) => {
   const path = info.outputPath("indented.pdf");
   await writeFile(path, indentedPdf());
+  await page.addInitScript(() => {
+    navigator.clipboard.writeText = (text) => {
+      document.documentElement.dataset.copied = text;
+      return Promise.resolve();
+    };
+  });
   await page.goto("/app");
   await openPdf(page, path);
+  await rendered(page);
+  await palette(page, ">Select");
+  await page.getByRole("group", { name: "Page text layer" }).first().focus();
+  await page.keyboard.press("Shift+ArrowDown");
+  await page.getByRole("toolbar", { name: "Selected text" }).getByRole("button", { name: "Copy" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-copied", "Simon");
   await palette(page, ">Edit text");
 
   const paper = await bounds(await rendered(page));
   const y = paper.y + ((PAGE.height - 106) / PAGE.height) * paper.height;
+  await expect(page.getByRole("button", { name: "Edit text: Simon", exact: true })).toBeVisible();
   // Just inside the left edge of the S the page shows.
   await page.mouse.click(await screenX(page, ORIGIN + GAP + 2), y);
   const editor = page.getByRole("textbox", { name: "Page text" });
   await expect(editor).toBeFocused();
   await expect(editor).not.toHaveCSS("opacity", "0");
+  expect(await editor.evaluate((root) => root.textContent)).toBe("Simon");
 
   /** @returns How far the S is from the page's left edge, in screen pixels. */
   const sLeft = async () => (await letterLeft(editor, "S")) - (await screenX(page, 0));
   const points = (await screenX(page, 1)) - (await screenX(page, 0));
   expect((await sLeft()) / points).toBeCloseTo(ORIGIN + GAP, 0);
+  await page.keyboard.press("Home");
   await page.keyboard.press("Backspace");
   expect(await editor.evaluate((root) => root.textContent)).toBe("Simon");
-  expect((await sLeft()) / points).toBeCloseTo(ORIGIN, 0);
+  expect((await sLeft()) / points).toBeCloseTo(ORIGIN + GAP, 0);
 
+  // A typed blank is distance: the letters stay where it pushed them, and the frame starts at the first one.
+  await page.keyboard.press("Space");
+  const pushed = (await sLeft()) / points;
+  expect(pushed).toBeGreaterThan(ORIGIN + GAP + 3);
   await page.keyboard.press("Enter");
   await expect(editor).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Edit text: Simon", exact: true })).toBeVisible();
-  await palette(page, ">Undo");
-  await expect(page.getByRole("button", { name: /^Edit text:\s+Simon$/ })).toBeVisible();
+  const frame = page.getByRole("button", { name: "Edit text: Simon", exact: true });
+  await expect.poll(async () => ((await bounds(frame)).x - (await screenX(page, 0))) / points).toBeCloseTo(pushed, 0);
 });
