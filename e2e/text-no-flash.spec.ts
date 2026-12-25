@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "playwright/test";
-import { bounds, corpus, openPdf, palette, rendered } from "./helpers";
+import { TEXT_GAP, bounds, corpus, openPdf, palette, rendered } from "./helpers";
 
 interface InkFrame {
   readonly open: boolean;
@@ -234,8 +234,9 @@ for (const { pointer, file } of ["text-loose-bullets.pdf", "text-word-list.pdf"]
     const target = page.getByRole("button", { name: /^Edit text: .*Count the young trees/ }).first();
     await target.scrollIntoViewIfNeeded();
     const box = await bounds(target);
-    const point = { x: box.x + 7, y: box.y + box.height / 2 };
-    const clip = { x: Math.floor(box.x + 5), y: Math.floor(point.y - 3), width: 5, height: 6 };
+    const start = box.x + TEXT_GAP;
+    const point = { x: start + 5, y: box.y + box.height / 2 };
+    const clip = { x: Math.floor(start + 3), y: Math.floor(point.y - 3), width: 5, height: 6 };
     const canvas = page.locator("[data-page] [data-page-canvas]").first();
     const originalCanvas = await bounds(canvas);
     const before = await page.screenshot({ clip, caret: "hide" });

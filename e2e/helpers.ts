@@ -3,6 +3,9 @@ import { readFile } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 import { expect, type Locator, type Page } from "playwright/test";
 
+/** Room between a text and its dashed frame, in CSS pixels. */
+export const TEXT_GAP = 4;
+
 /** @param name Fixture filename. @returns Absolute corpus path. */
 export function corpus(name: string) {
   return resolve("test-corpus", name);

@@ -28,11 +28,11 @@ const ARROWS: Record<string, ScreenPoint> = {
 
 /**
  * The side handles. Their marks sit out from the line by what the outline's gap does not give, and their targets start
- * beyond the border, so that dragging the border itself still moves the box.
+ * where the text ends, so that all of the mark can be grabbed. The rest of the border moves the box.
  */
 const SIDES = [
-  { side: "left", anchor: "left-0", button: "right-0.5", mark: -MARK_OUT },
-  { side: "right", anchor: "left-full", button: "left-0.5", mark: MARK_OUT },
+  { side: "left", anchor: "left-0", button: { right: -TEXT_OUTLINE_GAP }, mark: -MARK_OUT },
+  { side: "right", anchor: "left-full", button: { left: -TEXT_OUTLINE_GAP }, mark: MARK_OUT },
 ] as const;
 
 const BUTTON = "pointer-events-auto absolute touch-none rounded-xs outline-none focus-visible:ring-2 ring-focus";
@@ -123,7 +123,8 @@ export function TextBoxFrame({ box, inflate = 1, resizable = false, ref, onStep,
               type="button"
               aria-label={`Resize text box from the ${side}`}
               data-text-box-control={side}
-              className={`${BUTTON} top-0 size-6 -translate-y-1/2 cursor-ew-resize pointer-coarse:size-8 ${button}`}
+              className={`${BUTTON} top-0 size-6 -translate-y-1/2 cursor-ew-resize pointer-coarse:size-8`}
+              style={button}
               onKeyDown={keys(side)}
             />
           </span>

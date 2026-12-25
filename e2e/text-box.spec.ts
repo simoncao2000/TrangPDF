@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { expect, test, type Locator, type Page, type TestInfo } from "playwright/test";
-import { bounds, download, openPdf, palette, rendered } from "./helpers";
+import { TEXT_GAP, bounds, download, openPdf, palette, rendered } from "./helpers";
 
 /** @param info The test output directory. @returns A page with a label, a neighbour on its row and two more lines. */
 async function loneLines(info: TestInfo): Promise<string> {
@@ -135,7 +135,9 @@ async function blankLines(info: TestInfo): Promise<string> {
  * @returns The first and last inked pixel across the box's rows, with no frame drawn.
  */
 async function inkEdges(page: Page, box: { x: number; y: number; width: number; height: number }) {
-  const clip = { x: box.x - 8, y: box.y, width: box.width + 16, height: box.height };
+  // Whole pixels, so that a pixel of the picture is a pixel of the screen.
+  const [x, y] = [Math.floor(box.x - 3), Math.floor(box.y)];
+  const clip = { x, y, width: Math.ceil(box.width + 7), height: Math.ceil(box.height) };
   const frames = "[data-text-line], [data-text-editor-outline], span:has(> [data-text-box-control])";
   const style = `${frames} { visibility: hidden !important }`;
   const image = (await page.screenshot({ clip, style })).toString("base64");
@@ -157,22 +159,22 @@ async function inkEdges(page: Page, box: { x: number; y: number; width: number; 
   return { left: clip.x + left! * clip.width, right: clip.x + right! * clip.width };
 }
 
-/** The frame's own gap around the letters, plus what antialiasing and rounding may add. */
-const FRAME_SLACK = 4;
+/** How many pixels antialiasing and rounding may add to the room around the letters. */
+const FRAME_SLACK = 2;
 
 /**
  * @param page Browser tab.
  * @param frame A closed frame or an open outline.
  * @param slack How many pixels each side may be off.
- * @returns Once its sides are at the first and last inked pixel.
+ * @returns Once its sides are as far from the first and last inked pixel as they should be.
  */
 async function expectHugs(page: Page, frame: Locator, slack = FRAME_SLACK) {
   await expect(async () => {
     const box = await bounds(frame);
     const ink = await inkEdges(page, box);
-    expect(Math.abs(box.x - ink.left), "left side").toBeLessThanOrEqual(slack);
-    expect(Math.abs(box.x + box.width - ink.right), "right side").toBeLessThanOrEqual(slack);
-  }).toPass();
+    expect(Math.abs(ink.left - box.x - TEXT_GAP), "left side").toBeLessThanOrEqual(slack);
+    expect(Math.abs(box.x + box.width - ink.right - TEXT_GAP), "right side").toBeLessThanOrEqual(slack);
+  }).toPass({ timeout: 5000 });
 }
 
 /** @param target A control. @returns Its press, by touch on a phone. */
@@ -276,6 +278,25 @@ function suite(where: string) {
     expect((await bounds(frameOf(page, "A short heading"))).y).toBeCloseTo(home.y, 0);
   });
 
+  test(`${where}: the padding moves the box and the whole square on its side resizes it`, async ({ page }, info) => {
+    await openForEditing(page, await loneLines(info));
+    await open(page, "A short heading");
+    for (const past of [-TEXT_GAP + 1, 0, 3]) {
+      const from = await bounds(outlineOf(page));
+      await drag(page, { x: from.x + 20, y: from.y + from.height + past }, { x: 9, y: -7 });
+      const to = await bounds(outlineOf(page));
+      expect([to.x - from.x, to.y - from.y].map(Math.round), `${past} px past the line`).toEqual([9, -7]);
+      expect(to.width).toBeCloseTo(from.width, 0);
+    }
+    for (const past of [-TEXT_GAP + 1, 0, 3]) {
+      const from = await bounds(outlineOf(page));
+      await drag(page, { x: from.x + from.width + past, y: from.y + from.height / 2 }, { x: 12, y: 0 });
+      const to = await bounds(outlineOf(page));
+      expect(Math.round(to.x - from.x), `${past} px past the line`).toBe(0);
+      expect(Math.round(to.width - from.width), `${past} px past the line`).toBe(12);
+    }
+  });
+
   test(`${where}: arrow keys on the grip and handles move and resize the box`, async ({ page }, info) => {
     await openForEditing(page, await loneLines(info));
     await open(page, "A short heading");
@@ -377,7 +398,7 @@ function suite(where: string) {
       .poll(async () => {
         const drawn = await bounds(letters);
         const along = Math.abs(drawn.y - home.y) + Math.abs(drawn.y + drawn.height - home.y - home.height);
-        return drawn.height > drawn.width && along <= 2 * FRAME_SLACK;
+        return drawn.height > drawn.width && along <= 2 * (TEXT_GAP + FRAME_SLACK);
       })
       .toBe(true);
   });

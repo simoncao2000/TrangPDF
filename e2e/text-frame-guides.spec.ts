@@ -54,8 +54,8 @@ for (const kind of ["new", "existing"] as const) {
       }
 
       const guides = page.locator("[data-snap-guide]");
-      const x = kind === "new" ? target.x + 240 : source.x + 1;
-      const y = kind === "new" ? target.y + 84 : source.y + source.height / 2;
+      const x = kind === "new" ? target.x + 240 : source.x + 20;
+      const y = kind === "new" ? target.y + 84 : source.y + 1;
       await page.mouse.move(x, y);
       await page.mouse.down();
       if (kind === "new") {

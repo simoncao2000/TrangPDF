@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { expect, test, type Locator, type Page, type TestInfo } from "playwright/test";
-import { bounds, corpus, download, openPdf, palette, rendered } from "./helpers";
+import { TEXT_GAP, bounds, corpus, download, openPdf, palette, rendered } from "./helpers";
 
 /** The letter page of the text block sample. */
 const LETTER = 4;
@@ -101,7 +101,8 @@ for (const where of ["desktop", "phone gestures"]) {
     const frame = frameOf(page, VOLUNTEERS);
     await frame.scrollIntoViewIfNeeded();
     const box = await bounds(frame);
-    const inset = 4;
+    // Past the frame and the inner half of the square on its left side.
+    const inset = TEXT_GAP + 2;
     const clip = {
       x: Math.ceil(box.x + inset),
       y: Math.ceil(box.y + inset),

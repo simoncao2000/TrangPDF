@@ -1,12 +1,14 @@
 import { writeFile } from "node:fs/promises";
 import { expect, test, type Locator, type Page } from "playwright/test";
-import { bounds, openPdf, palette, rendered } from "./helpers";
+import { TEXT_GAP, bounds, openPdf, palette, rendered } from "./helpers";
 
 const PAGE = { width: 320, height: 200 };
 const EM = 24;
 /** Where the pen starts, and the width of the blank it draws before the name. */
 const ORIGIN = 50;
 const GAP = 36;
+/** Blank room before the ink of an S in Times Bold, in points. */
+const S_BEARING = 0.035 * EM;
 
 /**
  * Builds a page with a name written between two wide blanks in one string, as many files have it.
@@ -106,7 +108,7 @@ test("the blanks around a line are no part of its text", async ({ page }, info) 
   await expect
     .poll(async () => {
       const box = await frame.boundingBox();
-      return box ? (box.x - (await screenX(page, 0))) / points : NaN;
+      return box ? (box.x + TEXT_GAP - (await screenX(page, 0))) / points : NaN;
     })
-    .toBeCloseTo(pushed, 0);
+    .toBeCloseTo(pushed + S_BEARING, 0);
 });
