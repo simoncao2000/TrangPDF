@@ -72,6 +72,8 @@ export interface BlockChange {
 export interface EngineMethods {
   init: { params: { wasmUrl: string }; result: null };
   open: { params: { source: OpenSource; password?: string }; result: OpenedDocument };
+  /** Drops the bytes kept for a password that will not come. */
+  releaseLocked: { params: { lockedId: string }; result: null };
   close: { params: { docId: DocId }; result: null };
   /** `hideEditable` leaves out the annotations the editor draws in its own layer. */
   renderPage: {

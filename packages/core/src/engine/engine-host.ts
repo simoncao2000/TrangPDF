@@ -262,6 +262,14 @@ export function createEngineHost(deps: EngineHostDeps): { receive(request: Engin
       locked.set(lockedId, bytes);
       throw new HostError({ code: opened.error, message: "The file needs a password.", lockedId });
     },
+    /**
+     * @param params The encrypted file to drop.
+     * @returns An empty response.
+     */
+    async releaseLocked({ lockedId }) {
+      locked.delete(lockedId);
+      return [null];
+    },
     async close({ docId }) {
       requireEngine().close(docId);
       return [null];

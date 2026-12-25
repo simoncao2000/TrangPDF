@@ -524,6 +524,15 @@ export function createDocumentSession(engine: SessionEngine): DocumentSession {
     engine.call("open", { source, password }, transfer).promise;
 
   /**
+   * Lets the worker drop an encrypted file whose password will not come.
+   * @param lockedId The file the worker holds, if any.
+   * @returns Nothing.
+   */
+  const releaseLocked = (lockedId: string | undefined): void => {
+    if (lockedId) void engine.call("releaseLocked", { lockedId }).promise.catch(() => {});
+  };
+
+  /**
    * Opens a file as the document, replacing whatever was open.
    * @param file The file's name and platform id.
    * @param request What to send to the engine.
@@ -552,8 +561,12 @@ export function createDocumentSession(engine: SessionEngine): DocumentSession {
         { fileName: name, fileId, selection: [], error: null },
       );
     } catch (error) {
-      if (attempt !== generation) return;
       const detail = error instanceof EngineCallError ? error.detail : null;
+      if (attempt !== generation) {
+        // A retry shares its file with the prompt, which may still need it.
+        if ("bytes" in request.source) releaseLocked(detail?.lockedId);
+        return;
+      }
       const kind = toOpenError(detail?.code ?? "engine-failed");
       if (detail?.lockedId && (kind === "password-required" || kind === "wrong-password")) {
         locked = { lockedId: detail.lockedId, name, fileId };
@@ -576,6 +589,7 @@ export function createDocumentSession(engine: SessionEngine): DocumentSession {
     async load(file) {
       pageReads.clear();
       await closeSources(store.getState().sources);
+      releaseLocked(locked?.lockedId);
       locked = null;
       history = EMPTY_HISTORY;
       const problem = inspectPdfBytes(file.bytes);
@@ -598,6 +612,7 @@ export function createDocumentSession(engine: SessionEngine): DocumentSession {
     async close() {
       pageReads.clear();
       generation++;
+      releaseLocked(locked?.lockedId);
       locked = null;
       history = EMPTY_HISTORY;
       const { sources } = store.getState();
@@ -791,7 +806,9 @@ export function createDocumentSession(engine: SessionEngine): DocumentSession {
           docId: opened.docId,
         });
       } catch (error) {
-        return err(toOpenError(error instanceof EngineCallError ? error.detail.code : "engine-failed"));
+        const detail = error instanceof EngineCallError ? error.detail : null;
+        releaseLocked(detail?.lockedId);
+        return err(toOpenError(detail?.code ?? "engine-failed"));
       }
     },
 

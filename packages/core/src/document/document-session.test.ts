@@ -1,12 +1,56 @@
 import { beforeAll, describe, expect, it } from "bun:test";
-import type { EngineClient } from "../engine/engine-client";
+import { EngineCallError, type EngineClient } from "../engine/engine-client";
 import { corpusFile, createTestEngine } from "../testing/fixtures";
 import { blankPagePdf } from "./blank-page";
 import { deletePages, insertPages, movePages, rotatePages } from "./commands";
-import { createDocumentSession } from "./document-session";
+import { createDocumentSession, type DocumentSession, type SessionEngine } from "./document-session";
 import { displayedPageSize } from "./document-state";
 
 let engine: EngineClient;
+
+/** @returns An encrypted file, as it is picked from disk. */
+const lockedFile = () => ({ name: "Locked.pdf", bytes: corpusFile("encrypted-harbour.pdf") });
+
+/** @returns A file that opens without a password. */
+const plainFile = () => ({ name: "Three.pdf", bytes: corpusFile("three-pages.pdf") });
+
+/**
+ * Waits until a file has been sent to the engine.
+ * @param session The session that opens it.
+ * @returns Nothing.
+ */
+const opening = (session: DocumentSession) =>
+  new Promise<void>((resolve) => {
+    const stop = session.store.subscribe(({ status }) => {
+      if (status !== "loading") return;
+      stop();
+      resolve();
+    });
+  });
+
+/** Ways to leave a locked file without its password. */
+const WITHOUT_PASSWORD: readonly (readonly [string, (session: DocumentSession) => Promise<unknown>])[] = [
+  ["closed at the prompt", (session) => session.load(lockedFile()).then(() => session.close())],
+  [
+    "closed while it opens",
+    async (session) => {
+      const started = opening(session);
+      const loaded = session.load(lockedFile());
+      await started;
+      await Promise.all([session.close(), loaded]);
+    },
+  ],
+  [
+    "closed while a password is checked",
+    async (session) => {
+      await session.load(lockedFile());
+      await Promise.all([session.submitPassword("nope"), session.close()]);
+    },
+  ],
+  ["replaced at the prompt", (session) => session.load(lockedFile()).then(() => session.load(plainFile()))],
+  ["replaced while it opens", (session) => Promise.all([session.load(lockedFile()), session.load(plainFile())])],
+  ["refused as pages to insert", (session) => session.importSource(lockedFile())],
+];
 
 beforeAll(async () => {
   engine = await createTestEngine();
@@ -49,6 +93,32 @@ describe("DocumentSession", () => {
 
     await session.submitPassword("harbour");
     expect(session.store.getState()).toMatchObject({ status: "clean", fileName: "Locked.pdf" });
+  });
+
+  it("opens with the right password when a wrong one is still being checked", async () => {
+    const session = createDocumentSession(engine);
+    await session.load(lockedFile());
+    await Promise.all([session.submitPassword("nope"), session.submitPassword("harbour")]);
+    expect(session.store.getState()).toMatchObject({ status: "clean", fileName: "Locked.pdf" });
+  });
+
+  it.each(WITHOUT_PASSWORD)("lets the worker forget a locked file %s", async (_, leave) => {
+    const held = new Set<string>();
+    const watched: SessionEngine = {
+      call(method, params, transfer) {
+        const work = engine.call(method, params, transfer);
+        work.promise.catch((error: unknown) => {
+          if (error instanceof EngineCallError && error.detail.lockedId) held.add(error.detail.lockedId);
+        });
+        return work;
+      },
+    };
+    await leave(createDocumentSession(watched));
+
+    expect(held.size).toBe(1);
+    const [lockedId] = [...held];
+    const retry = engine.call("open", { source: { lockedId: lockedId! }, password: "harbour" }).promise;
+    await expect(retry).rejects.toMatchObject({ detail: { code: "unknown-document" } });
   });
 
   it("returns to empty on close", async () => {
