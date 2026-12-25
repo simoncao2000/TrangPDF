@@ -120,14 +120,9 @@ function TabItem({ tab, active }: TabItemProps) {
         onClick={() => actions.closeTab(tab.id)}
         className={`grid size-5 shrink-0 place-items-center rounded-xs hover:bg-pressed ${active || dirty ? "" : "invisible group-focus-within:visible group-hover:visible"}`}
       >
-        {dirty ? (
-          <>
-            <span className="size-1.75 rounded-full bg-current group-hover:hidden" aria-hidden="true" />
-            <X className="hidden size-3.5 group-hover:block" aria-hidden="true" />
-          </>
-        ) : (
-          <X className="size-3.5" aria-hidden="true" />
-        )}
+        {dirty && <span className="size-1.75 rounded-full bg-current group-hover:hidden" aria-hidden="true" />}
+        {/* One element in both states: a press that closes a text box makes the tab dirty before its click. */}
+        <X className={`size-3.5 ${dirty ? "hidden group-hover:block" : ""}`} aria-hidden="true" />
       </button>
     </div>
   );

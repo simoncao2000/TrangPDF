@@ -152,7 +152,7 @@ export function useBlockSelection({ pageId, objects, units, editing, active }: B
           return;
         }
       };
-      run().catch((error: unknown) => fail("Could not format the paragraph", error));
+      session.prepareEdit(undefined, run).catch((error: unknown) => fail("Could not format the paragraph", error));
     },
     [fail, markerIds, members, pageId, paragraph, selection.minimum, session],
   );

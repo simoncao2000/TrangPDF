@@ -11,6 +11,7 @@ import { useWindowFileDrop } from "../hooks/use-window-file-drop";
 import { useAnnotationUi } from "../state/annotation-store";
 import { useViewSearch } from "../routing/router";
 import { useViewUrl } from "../routing/use-view-url";
+import { finishOpenDrafts } from "../state/open-draft";
 import { useToast } from "../state/toast-store";
 import { OpenErrorDialog } from "./dialogs/OpenErrorDialog";
 import { PasswordDialog } from "./dialogs/PasswordDialog";
@@ -82,7 +83,11 @@ function Editor() {
 
   // The browser asks before closing the window while any open document has unsaved changes.
   useEffect(() => {
-    const warn = (event: BeforeUnloadEvent) => workspace.hasUnsavedChanges() && event.preventDefault();
+    /** @param event The window's closing. @returns Nothing. */
+    const warn = (event: BeforeUnloadEvent) => {
+      finishOpenDrafts();
+      if (workspace.hasUnsavedChanges()) event.preventDefault();
+    };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [workspace]);

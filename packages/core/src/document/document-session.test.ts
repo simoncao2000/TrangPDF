@@ -208,6 +208,72 @@ describe("DocumentSession editing and saving", () => {
     expect(session.store.getState().status).toBe("dirty");
   });
 
+  /** @param session An open document. @returns A font that is on its way and the edit that needs it. */
+  const waitingEdit = (session: Awaited<ReturnType<typeof openSession>>) => {
+    const font = Promise.withResolvers<void>();
+    const first = session.store.getState().pages[0]!.id;
+    const edit = session.prepareEdit(font.promise, () => session.dispatch((content) => deletePages(content, [first])));
+    return { font, edit };
+  };
+
+  it("counts an edit that waits for a font as unsaved, and saves and exports only with it", async () => {
+    const session = await openSession();
+    const { font, edit } = waitingEdit(session);
+    expect(session.store.getState().status).toBe("dirty");
+    const written: ArrayBuffer[] = [];
+    const save = session.save(async (bytes) => {
+      written.push(bytes);
+      return { name: "Three.pdf" };
+    });
+    const exported = session.buildPdf();
+    await Promise.resolve();
+    expect(written).toEqual([]);
+    font.resolve();
+    await edit;
+    expect(await save).toMatchObject({ saved: true });
+    expect(session.store.getState().status).toBe("clean");
+    for (const bytes of [written[0]!, await exported]) {
+      const reopened = createDocumentSession(engine);
+      await reopened.load({ name: "check.pdf", bytes });
+      expect(reopened.store.getState().pages).toHaveLength(2);
+    }
+  });
+
+  it("makes an edit that is ready during a save right after it", async () => {
+    const session = await openSession();
+    const { font, edit } = waitingEdit(session);
+    font.resolve();
+    await edit;
+    const target = Promise.withResolvers<{ name: string }>();
+    const save = session.save(() => target.promise);
+    expect(session.store.getState().status).toBe("saving");
+    const late = waitingEdit(session);
+    late.font.resolve();
+    await Promise.resolve();
+    expect(session.store.getState().pages).toHaveLength(2);
+    target.resolve({ name: "Three.pdf" });
+    expect(await save).toMatchObject({ saved: true });
+    await late.edit;
+    expect(session.store.getState()).toMatchObject({ status: "dirty", pages: [expect.anything()] });
+  });
+
+  it("is clean again when a waiting edit fails, and drops one whose document was closed", async () => {
+    const session = await openSession();
+    const failing = waitingEdit(session);
+    failing.font.reject(new Error("No such font"));
+    expect(failing.edit).rejects.toThrow("No such font");
+    await session.prepared();
+    await Promise.resolve();
+    expect(session.store.getState().status).toBe("clean");
+
+    const closing = waitingEdit(session);
+    await session.close();
+    closing.font.resolve();
+    await closing.edit;
+    expect(session.store.getState().status).toBe("empty");
+    expect(session.store.getState().undoLabel).toBeNull();
+  });
+
   it("builds a PDF of selected pages only (extract)", async () => {
     const session = await openSession();
     const [, second, third] = session.store.getState().pages;

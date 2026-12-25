@@ -116,6 +116,16 @@ export interface DocumentSession {
    * @returns Whether the command applied to the current document.
    */
   dispatch(input: CommandInput): Promise<boolean>;
+  /**
+   * Makes an edit that may need something first, such as a font. Until it is made the document has unsaved changes.
+   * Saving, exporting and `prepared` wait for it, and it waits for a save that is under way.
+   * @param ready What it needs; nothing makes the edit right away.
+   * @param write Dispatches it. Not called when the document was closed or replaced meanwhile.
+   * @returns When the edit is made.
+   */
+  prepareEdit(ready: Promise<unknown> | undefined, write: () => Promise<unknown> | void): Promise<void>;
+  /** @returns When every edit that is being prepared has been made or has failed. */
+  prepared(): Promise<void>;
   /** Undoes the newest edit. */
   undo(): void;
   /** Re-applies the newest undone edit. */
@@ -324,6 +334,10 @@ export function createDocumentSession(engine: SessionEngine): DocumentSession {
   let locked: { lockedId: string; name: string; fileId: string | null } | null = null;
   /** Engine work of edits that has not finished yet. */
   const pendingEdits = new Set<Promise<unknown>>();
+  /** Edits that are on their way to the document, from before they are dispatched. */
+  const preparing = new Set<Promise<void>>();
+  /** The save under way; edits are refused until it is done. */
+  let saving: Promise<SaveResult> | undefined;
   let failures = 0;
 
   /** Page reads by revision; dropped when a document opens or closes. */
@@ -418,6 +432,9 @@ export function createDocumentSession(engine: SessionEngine): DocumentSession {
     return pending;
   };
 
+  /** @returns Whether an open document has unsaved changes. */
+  const changeStatus = () => (preparing.size || isDirty(history) ? "dirty" : "clean");
+
   /** Writes content and history into the store, deriving status, selection and undo labels. */
   const commit = (content: DocumentContent, nextHistory: History, extra: Partial<DocumentState> = {}): void => {
     history = nextHistory;
@@ -427,7 +444,7 @@ export function createDocumentSession(engine: SessionEngine): DocumentSession {
       ...current,
       ...content,
       selection: pageIds ? current.selection.filter((id) => pageIds.has(id)) : current.selection,
-      status: isDirty(history) ? "dirty" : "clean",
+      status: changeStatus(),
       undoLabel: history.undoStack.at(-1)?.label ?? null,
       redoLabel: history.redoStack.at(-1)?.label ?? null,
       ...extra,
@@ -445,6 +462,17 @@ export function createDocumentSession(engine: SessionEngine): DocumentSession {
     return status === "clean" || status === "dirty";
   };
 
+  /** @returns Nothing. */
+  const refreshStatus = (): void => {
+    const status = changeStatus();
+    if (editable() && store.getState().status !== status) store.setState({ status });
+  };
+
+  /** @returns When every edit that is being prepared has been made or has failed. */
+  const prepared = async (): Promise<void> => {
+    while (preparing.size) await Promise.allSettled([...preparing]);
+  };
+
   const closeSources = async (sources: Readonly<Record<string, SourceDoc>>): Promise<void> => {
     const closing = Object.values(sources);
     for (const [fontId, registered] of registeredFonts) {
@@ -460,6 +488,36 @@ export function createDocumentSession(engine: SessionEngine): DocumentSession {
     const pages = wanted ? state.pages.filter((page) => wanted.has(page.id)) : state.pages;
     const { bytes } = await engine.call("assemble", { parts: partsOf(contentOf(state), pages), ...options }).promise;
     return bytes;
+  };
+
+  /**
+   * Builds the document and hands it to `write`; edits are refused meanwhile.
+   * @param write Where to put the bytes.
+   * @returns Whether it was saved, and why not.
+   */
+  const writeOut = async (write: SaveWriter): Promise<SaveResult> => {
+    // Status "saving" disables new edits while pending engine edits can still settle.
+    store.setState({ status: "saving" });
+    let bytes: ArrayBuffer;
+    try {
+      bytes = await buildPdf();
+    } catch {
+      store.setState({ status: changeStatus() });
+      return { saved: false, reason: "build-failed" };
+    }
+    let file: SavedFile | null;
+    try {
+      file = await write(bytes);
+    } catch {
+      store.setState({ status: changeStatus() });
+      return { saved: false, reason: "write-failed" };
+    }
+    if (!file) {
+      store.setState({ status: changeStatus() });
+      return { saved: false, reason: "cancelled" };
+    }
+    commit(contentOf(store.getState()), markSaved(history), { fileName: file.name, fileId: file.fileId ?? null });
+    return { saved: true, file };
   };
 
   const openInEngine = ({ source, password, transfer }: OpenRequest) =>
@@ -562,6 +620,25 @@ export function createDocumentSession(engine: SessionEngine): DocumentSession {
       commit(step.content, step.history);
       return applied;
     },
+
+    async prepareEdit(ready, write) {
+      const loadedAt = generation;
+      const edit = (async () => {
+        if (ready) await ready;
+        while (saving) await saving;
+        if (loadedAt === generation) await write();
+      })();
+      preparing.add(edit);
+      refreshStatus();
+      try {
+        await edit;
+      } finally {
+        preparing.delete(edit);
+        refreshStatus();
+      }
+    },
+
+    prepared,
 
     undo() {
       const command = history.undoStack.at(-1);
@@ -723,32 +800,18 @@ export function createDocumentSession(engine: SessionEngine): DocumentSession {
       await engine.call("close", { docId: source.docId }).promise.catch(() => {});
     },
 
-    buildPdf,
+    async buildPdf(pageIds, options) {
+      await prepared();
+      return buildPdf(pageIds, options);
+    },
 
     async save(write) {
+      if (preparing.size) await prepared();
       if (!editable()) return { saved: false, reason: "build-failed" };
-      // Status "saving" disables new edits while pending engine edits can still settle.
-      store.setState({ status: "saving" });
-      let bytes: ArrayBuffer;
-      try {
-        bytes = await buildPdf();
-      } catch {
-        store.setState({ status: isDirty(history) ? "dirty" : "clean" });
-        return { saved: false, reason: "build-failed" };
-      }
-      let file: SavedFile | null;
-      try {
-        file = await write(bytes);
-      } catch {
-        store.setState({ status: isDirty(history) ? "dirty" : "clean" });
-        return { saved: false, reason: "write-failed" };
-      }
-      if (!file) {
-        store.setState({ status: isDirty(history) ? "dirty" : "clean" });
-        return { saved: false, reason: "cancelled" };
-      }
-      commit(contentOf(store.getState()), markSaved(history), { fileName: file.name, fileId: file.fileId ?? null });
-      return { saved: true, file };
+      saving = writeOut(write).finally(() => {
+        saving = undefined;
+      });
+      return saving;
     },
   };
 }

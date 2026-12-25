@@ -2,6 +2,7 @@ import type { LexicalEditor } from "lexical";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useMediaQuery, WIDE_LAYOUT_QUERY } from "../../hooks/use-media-query";
+import { useOpenDraft } from "../../state/open-draft";
 import { anchorOf, type Anchor } from "../text-format/draft-geometry";
 import { FormatBar, type FormatPanel } from "../text-format/FormatBar";
 import { PhoneColourPanel } from "../text-format/PhoneColourPanel";
@@ -112,6 +113,7 @@ export function PageTextControls({
       document.removeEventListener("focusin", outside, true);
     };
   }, [editor, finish]);
+  useOpenDraft(editor, finish);
 
   useLayoutEffect(() => {
     if (!wide && panel) phonePanel.current?.focus({ preventScroll: true });

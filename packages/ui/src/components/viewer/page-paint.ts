@@ -104,23 +104,18 @@ export function useTextPaint(pageId: string) {
           release?.();
         });
       if (copy) page?.append(copy);
+      let applied: boolean | void = false;
       try {
-        if (ready) await ready;
-        const before = annotationRevisionOf(session.store.getState(), pageId);
-        const applied = write();
-        const revision = annotationRevisionOf(session.store.getState(), pageId);
-        if (!picture || !paint) {
-          await applied;
-          return;
-        }
-        if (!applied || revision === before || revision <= paint.revision()) picture.remove();
-        else {
-          picture.revision = revision;
-          if (!(await applied)) picture.remove();
-        }
-      } catch (error) {
-        picture?.remove();
-        throw error;
+        await session.prepareEdit(ready, async () => {
+          const before = annotationRevisionOf(session.store.getState(), pageId);
+          const written = write();
+          const revision = annotationRevisionOf(session.store.getState(), pageId);
+          if (picture && paint && revision !== before && revision > paint.revision()) picture.revision = revision;
+          else picture?.remove();
+          applied = await written;
+        });
+      } finally {
+        if (!applied) picture?.remove();
       }
     },
     [pageId, paint, session],

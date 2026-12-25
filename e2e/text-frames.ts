@@ -61,6 +61,15 @@ export async function otherFrames(page: Page, except: RegExp) {
 /** @param page Browser tab. @returns The paper's box. */
 export const paper = async (page: Page) => bounds(page.locator("[data-page] [data-page-canvas]").first());
 
+/** @param target A box on a page. @returns It from the paper's corner, wherever the page was just scrolled to. */
+export async function onPaper(target: Locator) {
+  return target.evaluate((node) => {
+    const { x, y, width, height } = node.getBoundingClientRect();
+    const sheet = node.closest("[data-page]")!.querySelector("[data-page-canvas]")!.getBoundingClientRect();
+    return { x: x - sheet.x, y: y - sheet.y, width, height };
+  });
+}
+
 /**
  * @param page Browser tab.
  * @param box A frame's box.
@@ -114,4 +123,16 @@ export async function press(target: Locator) {
   if (await target.page().evaluate(() => matchMedia("(pointer: coarse) and (max-width: 640px)").matches)) {
     await target.tap();
   } else await target.click();
+}
+
+/** @param page Browser tab. @returns When the open text has its fonts: from then on the frame follows the letters. */
+export async function drawnDraft(page: Page) {
+  await expect(page.locator("[data-page-text-editor] [style*=--pdf-text-scale]").first()).toHaveCSS("opacity", "1");
+}
+
+/** @param page Browser tab. @returns When what was done last is on screen, with everything that follows from it. */
+export async function painted(page: Page) {
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))),
+  );
 }

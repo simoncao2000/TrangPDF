@@ -14,6 +14,7 @@ import {
 } from "@pdf-editor/core";
 import type { SaveTarget } from "@pdf-editor/shared";
 import { useCallback, useMemo } from "react";
+import { finishOpenDrafts } from "../state/open-draft";
 import { useToast } from "../state/toast-store";
 import { baseName, describePages } from "./file-names";
 import { useEditorServices } from "./hooks";
@@ -72,13 +73,15 @@ export function useDocumentActions(): DocumentActions {
   const show = useToast((state) => state.show);
   const ask = useLeaveGuard((state) => state.ask);
 
-  const undoNow = useCallback(() => {
+  const undoNow = useCallback(async () => {
+    await session.prepared();
     const label = session.store.getState().undoLabel;
     session.undo();
     if (label) show(`Undone: ${label.toLowerCase()}`, { action: { label: "Redo", run: () => session.redo() } });
   }, [session, show]);
 
-  const redoNow = useCallback(() => {
+  const redoNow = useCallback(async () => {
+    await session.prepared();
     const label = session.store.getState().redoLabel;
     session.redo();
     if (label) show(`Redone: ${label.toLowerCase()}`, { action: { label: "Undo", run: () => session.undo() } });
@@ -103,6 +106,7 @@ export function useDocumentActions(): DocumentActions {
 
   const writeWith = useCallback(
     async (getTarget: () => Promise<SaveTarget | null>) => {
+      finishOpenDrafts();
       let target;
       try {
         target = await getTarget();
@@ -200,6 +204,7 @@ export function useDocumentActions(): DocumentActions {
         };
       },
       async extract(pageIds, options = {}) {
+        finishOpenDrafts();
         const numbers = numbersOf(pageIds);
         const name =
           options.name ??
@@ -225,6 +230,7 @@ export function useDocumentActions(): DocumentActions {
       save,
       saveAs,
       guardUnsaved(action) {
+        finishOpenDrafts();
         if (session.store.getState().status === "dirty") ask(action);
         else action();
       },
@@ -232,6 +238,7 @@ export function useDocumentActions(): DocumentActions {
         const id = tabId ?? workspace.store.getState().activeId;
         const tab = workspace.store.getState().tabs.find((candidate) => candidate.id === id);
         if (!tab) return;
+        finishOpenDrafts();
         const close = () => void workspace.close(tab.id);
         if (tab.session.store.getState().status !== "dirty") return close();
         // The unsaved-changes dialog works on the tab in front, so bring this one forward first.
