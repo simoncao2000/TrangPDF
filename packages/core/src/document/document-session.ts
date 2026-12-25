@@ -17,6 +17,7 @@ import {
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { Annotation } from "../annotations/annotation";
 import type { FormField } from "../forms/form-field";
+import type { EditableBlock, ItemFit } from "../page-text/block-layout";
 import type { PageFont, PageTextObject, TextMatch, TextRun, TextSelection } from "../page-text/page-text";
 import { EngineCallError } from "../engine/engine-client";
 import type {
@@ -155,6 +156,13 @@ export interface DocumentSession {
     run: TextRun,
     includeFallback?: boolean,
   ): Promise<EngineResult<"checkPageTextFont">>;
+  /**
+   * Tells how the page writer sets a block's text, so that a draft can look and wrap the same.
+   * @param pageId The block's page.
+   * @param block The block as it was read.
+   * @returns The numbers of each item; none when the page is gone.
+   */
+  measurePageBlock(pageId: string, block: EditableBlock): Promise<readonly ItemFit[]>;
   /**
    * Makes the font available for added text on a page's source document.
    * @param pageId The destination page.
@@ -587,6 +595,11 @@ export function createDocumentSession(engine: SessionEngine): DocumentSession {
       const at = pageAddressOf(store.getState(), pageId);
       if (!at || !run.text) return Promise.resolve({});
       return engine.call("checkPageTextFont", { ...at, run, ...(includeFallback && { includeFallback }) }).promise;
+    },
+
+    measurePageBlock(pageId, block) {
+      const at = pageAddressOf(store.getState(), pageId);
+      return at ? engine.call("measurePageBlock", { ...at, block }).promise : Promise.resolve([]);
     },
 
     prepareFont(bytes) {

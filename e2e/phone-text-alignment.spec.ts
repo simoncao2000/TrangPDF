@@ -1,5 +1,5 @@
 import { devices, expect, test, type Locator, type Page } from "playwright/test";
-import { bounds, caretInsideWord, corpus, expectTouchControls, openPdf, palette, rendered } from "./helpers";
+import { TEXT_GAP, bounds, caretInsideWord, corpus, expectTouchControls, openPdf, palette, rendered } from "./helpers";
 
 /** `embedded` counts the document faces the line is set in. */
 const fixtures = [
@@ -465,7 +465,7 @@ test("editor startup preserves glyph widths for embedded TJ gaps", async ({ page
   });
   expect(original.scale).toBe(1);
   const ink = await draftInk(editor);
-  expect(Math.abs(ink.right - ink.left - (frameWidth! - 4))).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(ink.right - ink.left - (frameWidth! - 2 * TEXT_GAP))).toBeLessThanOrEqual(0.5);
   // The fixture uses /W advances of 2061 and 2762 for the first two words, with a TJ gap of 800.
   const pdfStarts = [0, 2861, 6423].map((units) => ((48 + (units * 11) / 1000) * 4) / 3);
   const drift = original.starts.map((x, index) => x - pdfStarts[index]!);
@@ -475,7 +475,9 @@ test("editor startup preserves glyph widths for embedded TJ gaps", async ({ page
   await run.evaluate((piece) => window.getSelection()!.collapse(piece.firstChild!, piece.textContent!.length));
   await page.keyboard.insertText("\u00a0Tide");
   await expect(editor).toHaveText("Tide tables today Tide");
-  await expect(run).toHaveCSS("word-spacing", `${original.spacing}px`);
+  // The draft now has the blanks the page writer will write, a hair off the mean of the two on the page.
+  const spacing = await run.evaluate((piece) => parseFloat(getComputedStyle(piece).wordSpacing));
+  expect(Math.abs(spacing - original.spacing)).toBeLessThan(0.1);
   const applied = await run.evaluate((piece) => {
     // WebKit rounds the rects of text ranges to whole pixels, but not those of elements.
     const spaced = piece.getBoundingClientRect().width;
@@ -486,7 +488,7 @@ test("editor startup preserves glyph widths for embedded TJ gaps", async ({ page
     const inflation = parseFloat(getComputedStyle(piece).fontSize) / ((11 * 4) / 3);
     return (spaced - natural) * inflation;
   });
-  expect(applied).toBeCloseTo(original.spacing * 3, 1);
+  expect(applied).toBeCloseTo(spacing * 3, 1);
 
   await run.evaluate((piece) => {
     const node = piece.firstChild!;
@@ -499,6 +501,6 @@ test("editor startup preserves glyph widths for embedded TJ gaps", async ({ page
   const replacement = run.first();
   await expect(replacement).toHaveCSS("font-family", /jet-brains-mono/);
   await expect(replacement).toHaveCSS("word-spacing", "0px");
-  await expect(replacement).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
-  await expect(run.last()).toHaveCSS("word-spacing", `${original.spacing}px`);
+  await expect(replacement).toHaveCSS("transform", "none");
+  await expect(run.last()).toHaveCSS("word-spacing", `${spacing}px`);
 });

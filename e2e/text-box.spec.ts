@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { expect, test, type Locator, type Page, type TestInfo } from "playwright/test";
-import { TEXT_GAP, bounds, download, openPdf, palette, rendered } from "./helpers";
+import { TEXT_GAP, bounds, corpus, download, openPdf, palette, rendered } from "./helpers";
 
 /** @param info The test output directory. @returns A page with a label, a neighbour on its row and two more lines. */
 async function loneLines(info: TestInfo): Promise<string> {
@@ -296,6 +296,34 @@ function suite(where: string) {
       expect(Math.round(to.width - from.width), `${past} px past the line`).toBe(12);
     }
   });
+
+  for (const [file, name, stays] of [
+    ["text-blocks.pdf", "Shifting Shores: Ten Seasons of Tide Counts", "middle"],
+    ["text-blocks.pdf", "L. Nguyen and M. Tran", "middle"],
+    ["text.pdf", "Tide tables for the headland", "start"],
+  ] as const) {
+    test(`${where}: the frame of "${name}" stays as it is when the box closes`, async ({ page }) => {
+      await openForEditing(page, corpus(file));
+      /** @param box A frame's box. @returns The place typing at the end must not move. */
+      const anchor = async (box: Awaited<ReturnType<typeof bounds>>) => {
+        const { left, right } = await inkEdges(page, box);
+        return stays === "start" ? left : (left + right) / 2;
+      };
+      const home = await anchor(await bounds(frameOf(page, name)));
+      await open(page, name);
+      // The tail of a y reaches below all other letters.
+      await page.keyboard.type(" by");
+      await expect(editorOf(page)).toHaveText(`${name} by`);
+      const typed = await bounds(outlineOf(page));
+      expect(Math.abs((await anchor(typed)) - home), stays).toBeLessThanOrEqual(1);
+      await page.keyboard.press("ControlOrMeta+Enter");
+      await expect(editorOf(page)).toHaveCount(0);
+      const closed = await bounds(frameOf(page, `${name} by`));
+      for (const side of ["x", "y", "width", "height"] as const) {
+        expect(Math.abs(closed[side] - typed[side]), side).toBeLessThanOrEqual(1.5);
+      }
+    });
+  }
 
   test(`${where}: arrow keys on the grip and handles move and resize the box`, async ({ page }, info) => {
     await openForEditing(page, await loneLines(info));

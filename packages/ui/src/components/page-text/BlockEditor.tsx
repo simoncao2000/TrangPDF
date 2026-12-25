@@ -51,7 +51,7 @@ import { DraggedText } from "./DraggedText";
 import { blockInk } from "./block-ink";
 import { BlockMarkers } from "./BlockMarkers";
 import { focusZoomFactor, TOUCH_POINTER_QUERY } from "./focus-zoom";
-import { useLineEdgeKeys, usePlacedCaret, useRevealOnTouch, useSourceFaces } from "./page-editor-hooks";
+import { useItemFits, useLineEdgeKeys, usePlacedCaret, useRevealOnTouch, useSourceFaces } from "./page-editor-hooks";
 import { PageTextControls } from "./PageTextControls";
 import { useBlockItems } from "./use-block-items";
 
@@ -264,6 +264,8 @@ function Draft({
   useTextStyleDraft(editor, pageId, defaults, true);
   useLineEdgeKeys(editor);
   const facesReady = useSourceFaces(session, pageId, source);
+  const fits = useItemFits(session, pageId, editable);
+  const ready = facesReady && fits !== undefined;
   const left = blockLeft(editable);
   const textLeft = blockLeft(shaped);
   const right = left + shaped.right - textLeft;
@@ -275,15 +277,16 @@ function Draft({
       inflate,
       rotation: frame.rotation,
       // Fonts that finish loading change every width, so they lay the text out again.
-      facesReady,
+      ready,
       right,
       fixed,
       rewrap,
-      tracking: new Map(),
+      fits: fits ?? new Map(),
+      source,
     };
     const { runs } = letterRuns(firstLine?.runs ?? []);
     const unchanged = runs.length === source.length && runs.every(({ text }, index) => text === source[index]!.text);
-    const ctx = facesReady && loneLine && unchanged ? document.createElement("canvas").getContext("2d") : null;
+    const ctx = ready && loneLine && unchanged ? document.createElement("canvas").getContext("2d") : null;
     if (!ctx || !firstLine) return geometry;
     const metrics = measurePdfRuns(ctx, runs, scale, faceId);
     return {
@@ -294,22 +297,24 @@ function Draft({
         fit: (paragraph: HTMLElement) => fitEditorRuns(paragraph, ctx, metrics, firstLine.bounds.width * scale),
       },
     };
-  }, [scale, inflate, frame.rotation, facesReady, right, fixed, rewrap, loneLine, firstLine, source, faceId]);
+  }, [scale, inflate, frame.rotation, ready, right, fixed, rewrap, fits, loneLine, firstLine, source, faceId]);
   useEffect(() => keepOriginalLines(editor), [editor]);
   const layout = useBlockItems(editor, editable, view);
-  const { items, latest, tops, growth } = layout;
+  const { items, latest, tops, growth, kept } = layout;
+  /** The lone line is still fitted to the page's own; once edited it flows like any paragraph. */
+  const fitted = loneLine && !!kept.get(editable.items[0]!);
   const ink = blockInk({ block: editable, objects, frame, offset, layout, scale, resizeShift: textLeft - left });
   const gap = TEXT_OUTLINE_GAP * inflate;
   const baseline = (bounds.y + bounds.height - editable.baseline) * scale + gap;
 
   useLayoutEffect(() => {
     if (!text.current || !probe.current) return;
-    const paragraph = loneLine && editor.getRootElement()?.firstElementChild;
+    const paragraph = fitted && editor.getRootElement()?.firstElementChild;
     const mark = paragraph
       ? baselineOfCopy(paragraph as HTMLElement, text.current, view)
       : localRect(probe.current, text.current, view);
     text.current.style.top = `${baseline - mark.y - mark.height}px`;
-  }, [baseline, editor, loneLine, view]);
+  }, [baseline, editor, fitted, view]);
   /** @param point The opening click in client pixels. @returns The index of the list item hit, if any. */
   const itemAt = useCallback(
     (point: ScreenPoint) => {
@@ -332,9 +337,9 @@ function Draft({
     },
     [editable, frame],
   );
-  const markInteracted = usePlacedCaret(editor, clickPoint, facesReady, itemAt);
+  const markInteracted = usePlacedCaret(editor, clickPoint, ready, itemAt);
   useRevealOnTouch(editor, touch);
-  const textGrowth = useTextGrowth(editor, opened, view, facesReady);
+  const textGrowth = useTextGrowth(editor, opened, view, ready);
 
   /** @param keep Whether to commit the draft. @returns Nothing. */
   const finish = useCallback(
@@ -433,8 +438,8 @@ function Draft({
             height: height * inflate,
             fontFamily: runFamily(editable.items[0]!.runs[0]!, faceId),
             fontSize: defaults.fontSize * scale,
-            // Keep the PDF ink visible while the draft waits for its source faces.
-            opacity: facesReady ? undefined : 0,
+            // The page's ink stays visible until the draft can look the same.
+            opacity: ready ? undefined : 0,
           } as CSSProperties
         }
         onPointerDownCapture={markInteracted}

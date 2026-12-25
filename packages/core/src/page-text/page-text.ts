@@ -184,6 +184,14 @@ function sameRunFont(a: TextRunFont, b: TextRunFont): boolean {
 }
 
 /**
+ * @param run A run.
+ * @returns A key equal for runs in the same face, whatever their size.
+ */
+export function styleKey(run: TextRun): string {
+  return JSON.stringify([textRunFont(run), run.bold, run.italic]);
+}
+
+/**
  * Checks whether two runs can share one PDF text object.
  * @param a The first run.
  * @param b The second run.

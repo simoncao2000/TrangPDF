@@ -44,6 +44,7 @@ type EngineApi = Pick<
   | "togglePageTextEdit"
   | "dropPageTextEdit"
   | "addPageText"
+  | "measurePageBlock"
   | "rewritePageBlock"
   | "registerTextFont"
   | "releaseFont"
@@ -440,6 +441,9 @@ export function createEngineHost(deps: EngineHostDeps): { receive(request: Engin
       const { runs, placement } = checkedTextBlock(input);
       const { docId, pageIndex, ids } = input;
       return [unwrap(await requireEngine().addPageText({ docId, pageIndex }, runs, placement, ids))];
+    },
+    async measurePageBlock({ block, ...at }) {
+      return [unwrap(await requireEngine().measurePageBlock(at, checkedBlock(block)))];
     },
     async rewritePageBlock({ block, idBase, ...at }) {
       if (typeof idBase !== "string" || !idBase || idBase.length > 64) throw invalidTextRuns();

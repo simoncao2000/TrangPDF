@@ -4,7 +4,7 @@
  * and cancel calls it no longer needs. This file and `pdfium-engine.ts` are the only places that know
  * which PDF engine runs behind the protocol.
  */
-import type { EditableBlock } from "../page-text/block-layout";
+import type { EditableBlock, ItemFit } from "../page-text/block-layout";
 import type { PageSize, PdfPoint, PdfRect, TextRunFontCheck } from "@pdf-editor/shared";
 import type { Annotation, EditableAnnotation } from "../annotations/annotation";
 import type { CommentReply } from "../annotations/comment";
@@ -144,6 +144,8 @@ export interface EngineMethods {
       );
     result: null;
   };
+  /** Tells how the page writer sets the text of a block. */
+  measurePageBlock: { params: PageAddress & { block: EditableBlock }; result: ItemFit[] };
   /** Rewrites the changed lines of a block; answers which lines were added and which fragments were switched off. */
   rewritePageBlock: {
     params: PageAddress & { block: EditableBlock; idBase: string };

@@ -28,6 +28,7 @@ export {
   resizeBlock,
   type BlockItem,
   type EditableBlock,
+  type ItemFit,
   type SourceLine,
 } from "./page-text/block-layout";
 export { runsSignature } from "./page-text/wrap-text";

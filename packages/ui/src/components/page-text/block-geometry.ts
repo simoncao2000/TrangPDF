@@ -1,11 +1,19 @@
 /** Where a block's paragraphs and original lines sit inside its editor. */
-import type { BlockItem, EditableBlock } from "@pdf-editor/core";
+import { styleKey, type BlockItem, type EditableBlock, type ItemFit, type TextRun } from "@pdf-editor/core";
+import { blankWidth, fontOf } from "../text-format/text-ink";
+import { SOURCE_RUN } from "../text-format/text-runs";
 import { KEPT_LINE, LINE_END } from "./block-lexical";
 
-/** Extra room, in ems, before text wraps, as in the written page: its box is ink, while wrapping uses advances. */
-const WRAP_SLACK_EM = 0.15;
+/** Covers the rounding between the browser's widths and the page writer's when text wraps, in points. */
+const ROUNDING = 0.05;
 /** A word gap may shrink by this many ems; beyond it the letters take up the difference. */
 const MAX_SQUEEZE_EM = 0.12;
+
+/** How the page writer sets an item's text, and what the browser must add to do the same. */
+export interface DraftFit extends ItemFit {
+  /** For each style, how much wider the page writer sets a letter than the browser does, in ems; once measured. */
+  readonly tracking?: Readonly<Record<string, number>>;
+}
 
 /** The scale of the editor's own layout, which may be painted smaller and turned with the page. */
 export interface EditorView {
@@ -14,10 +22,11 @@ export interface EditorView {
   /** How much larger the layout is than its painted size. */
   readonly inflate: number;
   readonly rotation: number;
-  /** Whether the page fonts have loaded: text is measured again when they do. */
-  readonly facesReady: boolean;
-  /** For each item, how much wider than on the page the browser's face sets a letter, in points (negated). */
-  readonly tracking: Map<BlockItem, number>;
+  /** Whether the page fonts and the page writer's numbers are there: text is measured again when they are. */
+  readonly ready: boolean;
+  readonly fits: Map<BlockItem, DraftFit>;
+  /** The runs the editor was seeded with. */
+  readonly source: readonly TextRun[];
   /** The right edge of the column, in points, against the block's own left edge. */
   readonly right: number;
   /** The user sized the box: it wraps at exactly this width. */
@@ -32,7 +41,7 @@ export interface EditorView {
   };
 }
 
-interface LocalRect {
+export interface LocalRect {
   readonly x: number;
   readonly y: number;
   readonly width: number;
@@ -98,14 +107,12 @@ interface ItemColumn {
 
 /**
  * @param item The item.
- * @param right The right edge of the text column.
- * @param fixed Whether the user sized the box.
+ * @param view The column's right edge, whether the user sized the box and how the page writer sets the text.
  * @returns Where the item's lines start and how wide they may be, in points.
  */
-function columnOf(item: BlockItem, right: number, fixed: boolean): ItemColumn {
-  const tight = fixed || item.fitWidth || item.align === "justify";
-  const slack = tight ? 0 : WRAP_SLACK_EM * (item.runs[0]?.fontSize ?? 0);
-  const width = right - item.restLeft + slack;
+function columnOf(item: BlockItem, { right, fixed, fits }: Pick<EditorView, "right" | "fixed" | "fits">): ItemColumn {
+  const slack = fixed ? 0 : (fits.get(item)?.slack ?? 0);
+  const width = right - item.restLeft + slack + (item.align === "justify" ? 0 : ROUNDING);
   if (item.align === "right") return { left: right - width, width };
   const [line] = item.source;
   if (item.align === "center" && line && !item.fitWidth && !fixed)
@@ -116,15 +123,15 @@ function columnOf(item: BlockItem, right: number, fixed: boolean): ItemColumn {
 /**
  * @param item The item.
  * @param previous The item above it, if any.
- * @param at The block's left and right edges in PDF space, the scale and whether the user sized the box.
+ * @param at The block's left edge in PDF space and the editor's view.
  * @returns The CSS of its paragraph.
  */
 export function itemStyle(
   item: BlockItem,
   previous: BlockItem | undefined,
-  at: { readonly left: number; readonly right: number; readonly scale: number; readonly fixed: boolean },
+  at: Pick<EditorView, "right" | "scale" | "fixed" | "fits"> & { readonly left: number },
 ): string {
-  const column = columnOf(item, at.right, at.fixed);
+  const column = columnOf(item, at);
   const indent = item.align === "left" || item.align === "justify" ? item.firstLeft - item.restLeft : 0;
   return [
     `margin: ${gapAbove(item, previous) * at.scale}px 0 0 ${(column.left - at.left) * at.scale}px;`,
@@ -153,7 +160,7 @@ function lengthOf(element: HTMLElement): number {
  * @returns Nothing.
  */
 function stretchLine(words: readonly HTMLElement[], missing: number, em: number): void {
-  const spaces = words.reduce((sum, { textContent }) => sum + (textContent?.match(/[ \u00a0]/gu)?.length ?? 0), 0);
+  const spaces = words.reduce((sum, element) => sum + blanksIn(element), 0);
   const byWords = spaces > 0 && missing / spaces > -MAX_SQUEEZE_EM * em;
   const each =
     missing /
@@ -179,6 +186,73 @@ function release(elements: readonly HTMLElement[]): void {
 }
 
 /**
+ * @param element A text element.
+ * @returns How many blanks it has.
+ */
+function blanksIn({ textContent }: HTMLElement): number {
+  return textContent?.match(/[ \u00a0]/gu)?.length ?? 0;
+}
+
+/**
+ * @param element A text element.
+ * @param source The runs the editor was seeded with.
+ * @returns The key of its style when the page has text in it, and its font size in layout pixels.
+ */
+function styleOf(element: HTMLElement, source: readonly TextRun[]): { key: string | undefined; em: number } {
+  const { fontSize, fontStyle, fontWeight } = getComputedStyle(element);
+  const run = source[Number.parseInt(element.style.getPropertyValue(SOURCE_RUN), 10)];
+  const same = run && run.bold === Number(fontWeight) > 500 && run.italic === (fontStyle !== "normal");
+  return { key: same ? styleKey(run) : undefined, em: Number.parseFloat(fontSize) };
+}
+
+/**
+ * Compares the original lines with the page writer's own widths.
+ * @param lines The elements of every original line, unfitted.
+ * @param fit How the page writer sets their item.
+ * @param view The editor's view.
+ * @returns For each style, how much wider the page writer sets a letter than the browser does, in ems.
+ */
+function trackingOf(lines: readonly HTMLElement[], fit: ItemFit, view: EditorView): Record<string, number> {
+  const drawn: Record<string, { width: number; letters: number }> = {};
+  for (const element of lines) {
+    const { key, em } = styleOf(element, view.source);
+    if (key === undefined) continue;
+    const blanks = blanksIn(element);
+    const width = localRect(element, element, view).width - blanks * (blankWidth(fontOf(element)) ?? 0);
+    const sum = (drawn[key] ??= { width: 0, letters: 0 });
+    sum.width += width / em;
+    sum.letters += lengthOf(element) - blanks;
+  }
+  return Object.fromEntries(
+    Object.entries(drawn).flatMap(([key, { width, letters }]) => {
+      const written = fit.styles[key]?.letters;
+      return written && letters ? [[key, (written - width) / letters]] : [];
+    }),
+  );
+}
+
+/**
+ * Sets flowing text the way the page writer will write it, so that it looks and wraps the same.
+ * @param elements The elements that are on no original line.
+ * @param fit How the page writer sets their item.
+ * @param view The editor's view.
+ * @returns Nothing.
+ */
+function setAsWritten(elements: readonly HTMLElement[], fit: DraftFit | undefined, view: EditorView): void {
+  if (!fit) return;
+  const squeeze = view.fixed ? 0 : fit.squeeze * view.scale;
+  for (const element of elements) {
+    const { key, em } = styleOf(element, view.source);
+    const style = key === undefined ? undefined : fit.styles[key];
+    const tracking = (key === undefined ? 0 : (fit.tracking?.[key] ?? 0)) * em;
+    const blank = blankWidth(fontOf(element));
+    const gap = style && blank !== undefined ? style.space * em - blank - tracking : 0;
+    element.style.letterSpacing = `${tracking}px`;
+    element.style.wordSpacing = `${gap - squeeze}px`;
+  }
+}
+
+/**
  * Puts the original lines of a paragraph exactly where the page has them. Only the DOM changes: the editor's own
  * state keeps no measurements, so zooming or a late font can fit the lines again.
  * @param paragraph The paragraph's element.
@@ -191,48 +265,47 @@ export function fitOriginalLines(
   item: BlockItem,
   view: EditorView,
 ): (readonly HTMLElement[])[] {
-  const { scale } = view;
-  const column = columnOf(item, view.right, view.fixed);
+  const { scale, fits } = view;
+  const column = columnOf(item, view);
   const elements = [...paragraph.querySelectorAll<HTMLElement>("[data-lexical-text]")];
   // Released lines too: the editor only takes back the styles it set itself.
   release(elements);
   // An original line never breaks, until the box is given another width.
   paragraph.toggleAttribute("data-rewrap", view.rewrap);
   showInk(elements, false);
-  if (view.rewrap) return [];
   const lines = item.source.flatMap((line, index) => {
     const own = elements.filter(({ style }) => style.getPropertyValue(KEPT_LINE).trim() === String(index));
     const words = own.filter(({ style }) => !style.getPropertyValue(LINE_END));
     return words.length ? [{ line, index, words, end: own.find((element) => !words.includes(element)) }] : [];
   });
-  if (view.lineFit) {
+  const widths = lines.map(({ words }) =>
+    words.reduce((sum, element) => sum + localRect(element, paragraph, view).width, 0),
+  );
+  const fit = fits.get(item);
+  if (fit && view.ready && lines.length && lines.length === item.source.length) {
+    const words = lines.flatMap((line) => line.words);
+    fits.set(item, { ...fit, tracking: trackingOf(words, fit, view) });
+  }
+  if (view.rewrap) {
+    setAsWritten(elements, fits.get(item), view);
+    return [];
+  }
+  if (view.lineFit && lines.length) {
     view.lineFit.fit(paragraph);
-    // The fit trims the first letter's bearing, so the line is set where the letters start, typed in or not.
+    // The fit trims the first letter's bearing, so the line is set where the letters start.
     for (const { style } of elements) {
       style.position = "relative";
       style.left = `${(view.lineFit.inkLeft - column.left) * scale}px`;
     }
-    if (lines.length) paragraph.style.textAlign = "left";
-    else {
-      // A fitted run cannot break, so a typed line that outgrew its column flows as ordinary text.
-      const width = elements.reduce((sum, element) => sum + localRect(element, paragraph, view).width, 0);
-      if (width > column.width * scale) release(elements);
-    }
+    paragraph.style.textAlign = "left";
     return lines.map(({ words }) => words);
   }
-  const widths = lines.map(({ words }) =>
-    words.reduce((sum, element) => sum + localRect(element, paragraph, view).width, 0),
-  );
-  if (lines.length === item.source.length && item.align !== "justify") {
-    const missing = lines.reduce((sum, { line }, at) => sum + (line.right - line.left) * scale - widths[at]!, 0);
-    const letters = lines.reduce((sum, { words }) => sum + words.reduce((all, word) => all + lengthOf(word), 0), 0);
-    view.tracking.set(item, missing / scale / Math.max(1, letters));
-  }
-  // A stand-in for a face the browser cannot load runs wider or narrower; new text then wraps as the page will.
   const kept = new Set(lines.flatMap(({ words, end }) => (end ? [...words, end] : words)));
-  for (const element of elements) {
-    if (!kept.has(element)) element.style.letterSpacing = `${(view.tracking.get(item) ?? 0) * scale}px`;
-  }
+  setAsWritten(
+    elements.filter((element) => !kept.has(element)),
+    fits.get(item),
+    view,
+  );
   for (const [at, { line, index, words, end }] of lines.entries()) {
     const target = (line.right - line.left) * scale;
     stretchLine(words, target - widths[at]!, item.runs[0]!.fontSize * scale);

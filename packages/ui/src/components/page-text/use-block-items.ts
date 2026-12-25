@@ -65,17 +65,20 @@ export function useBlockItems(editor: LexicalEditor, block: EditableBlock, view:
         latest.current = itemsForKeys(latest.current, keys);
         setItems(latest.current);
       }
-      const edges = { left: blockLeft(block), right: view.right, scale: view.scale, fixed: view.fixed };
+      const edges = { ...view, left: blockLeft(block) };
       const tops = new Map<string, number>();
       const kept = new Map<BlockItem, number>();
       let previous: BlockItem | undefined;
       for (const [key, item] of latest.current) {
         const element = editor.getElementByKey(key);
         if (!element) continue;
+        // An item split off by Enter is set like the one above it.
+        const above = previous && view.fits.get(previous);
+        if (above && !view.fits.has(item)) view.fits.set(item, above);
         element.style.cssText = itemStyle(item, previous, edges);
         const lines = fitOriginalLines(element, item, view);
         for (const words of lines) showInk(words, true);
-        kept.set(item, view.facesReady ? lines.length : item.source.length);
+        kept.set(item, view.ready ? lines.length : item.source.length);
         tops.set(key, element.offsetTop);
         if (originalTops.current.size < block.items.length && block.items.includes(item)) {
           if (!originalTops.current.has(item)) originalTops.current.set(item, element.offsetTop / view.scale);

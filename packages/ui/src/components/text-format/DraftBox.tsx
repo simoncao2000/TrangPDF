@@ -26,6 +26,9 @@ export function DraftBox({ width, height, inflate = 1, rotation = 0, style, ...c
       data-inflate={inflate === 1 ? undefined : inflate}
       className="absolute grid w-max items-center"
       style={{
+        // The page writer places every letter by its own width.
+        fontKerning: "none",
+        fontVariantLigatures: "none",
         ...style,
         transform: placed?.transform,
         transformOrigin: placed?.origin,

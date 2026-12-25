@@ -1,5 +1,5 @@
 /** What the line editor and the paragraph editor share. */
-import type { DocumentSession, ScreenPoint, TextRun } from "@pdf-editor/core";
+import type { BlockItem, DocumentSession, EditableBlock, ItemFit, ScreenPoint, TextRun } from "@pdf-editor/core";
 import {
   $getNearestNodeFromDOMNode,
   $isElementNode,
@@ -19,6 +19,7 @@ import {
   releaseDocumentFonts,
 } from "../text-format/font-model";
 import { getNextTextStyle, refreshTextStyle } from "../text-format/use-text-style";
+import type { DraftFit } from "./block-geometry";
 import { caretAtPoint, collapsedTextSelection } from "./caret-at-point";
 import { revealEditedLine } from "./reveal-line";
 
@@ -108,6 +109,33 @@ export function useSourceFaces(session: DocumentSession, pageId: string, source:
     };
   }, [pageId, session, source]);
   return ready;
+}
+
+/**
+ * Asks how the page writer sets a block, so that the draft can look and wrap the same.
+ * @param session The document session.
+ * @param pageId The block's page.
+ * @param block The block as it was read.
+ * @returns The numbers of each item, or undefined until they are known.
+ */
+export function useItemFits(
+  session: DocumentSession,
+  pageId: string,
+  block: EditableBlock,
+): Map<BlockItem, DraftFit> | undefined {
+  const [fits, setFits] = useState<Map<BlockItem, DraftFit>>();
+  useEffect(() => {
+    let live = true;
+    /** @param found The numbers, or none when the page could not be measured. @returns Nothing. */
+    const settle = (found: readonly ItemFit[]) => {
+      if (live) setFits(new Map(found.map((fit, index) => [block.items[index]!, fit])));
+    };
+    session.measurePageBlock(pageId, block).then(settle, () => settle([]));
+    return () => {
+      live = false;
+    };
+  }, [session, pageId, block]);
+  return fits;
 }
 
 /**

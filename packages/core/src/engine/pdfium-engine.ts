@@ -2,7 +2,7 @@
  * PDFium, wrapped. The only file that calls the PDFium C API. It runs anywhere WebAssembly does
  * (the worker in the app, Node in tests) and returns plain pixels, never DOM objects.
  */
-import type { EditableBlock } from "../page-text/block-layout";
+import type { EditableBlock, ItemFit } from "../page-text/block-layout";
 import { blockWords, lettersOf } from "../page-text/wrap-text";
 import { BlockFaces } from "./block-faces";
 import type { WrappedPdfiumModule } from "@embedpdf/pdfium";
@@ -762,6 +762,24 @@ export class PdfiumEngine {
       return err("text-edit-failed" as const);
     }
     return ok({ faces, subsets, borrowed: fonts.borrowed });
+  }
+
+  /**
+   * Tells how the page writer sets a block's text, so that a draft can look the same.
+   * @param at An open document's page.
+   * @param block The block as it was read.
+   * @returns The numbers of each item.
+   */
+  async measurePageBlock(
+    at: PageAddress,
+    block: EditableBlock,
+  ): Promise<Result<ItemFit[], "unknown-document" | "text-edit-failed">> {
+    const prepared = await this.prepareBlock(at, block);
+    if (!prepared.ok) return prepared;
+    const { subsets, borrowed, faces } = prepared.value;
+    return this.withHeldPage(at, (page) =>
+      ok(this.textObjects.measureBlock({ ...page, subsets, borrowed }, block, faces)),
+    );
   }
 
   /**

@@ -252,16 +252,19 @@ export function fitLongWords(words: readonly Word[], width: number, metrics: Tex
  * @param words The words.
  * @param firstWidth The width of the first line.
  * @param restWidth The width of every later line.
+ * @param squeeze How much narrower each blank may get.
  * @returns The words of each line.
  */
-export function wrapWords(words: readonly Word[], firstWidth: number, restWidth: number): Word[][] {
+export function wrapWords(words: readonly Word[], firstWidth: number, restWidth: number, squeeze = 0): Word[][] {
   const lines: Word[][] = [];
   let used = 0;
   for (const word of words) {
     const current = lines.at(-1);
+    const last = current?.at(-1);
     const limit = lines.length === 1 ? firstWidth : restWidth;
-    if (current && !current.at(-1)!.continuesWord && used + current.at(-1)!.gap + word.width <= limit) {
-      used += current.at(-1)!.gap + word.width;
+    const next = last ? used + last.gap - squeeze * textOf(last.blanks).length + word.width : 0;
+    if (current && !last!.continuesWord && next <= limit) {
+      used = next;
       current.push(word);
     } else {
       lines.push([word]);

@@ -1,4 +1,5 @@
 import type { TextRun } from "@pdf-editor/core";
+import { fontOf } from "./text-ink";
 import { FIT_RUN, runFamily } from "./text-runs";
 
 /**
@@ -154,6 +155,7 @@ export function measurePdfRuns(
   scale: number,
   faceId: (id: string) => string,
 ) {
+  ctx.fontKerning = "none";
   const loaded = new Set<string>();
   document.fonts.forEach((face) => {
     if (face.status === "loaded") loaded.add(face.family);
@@ -195,11 +197,10 @@ export function fitEditorRuns(
 ): void {
   const elements = Array.from(root.querySelectorAll<HTMLElement>("[data-lexical-text]"));
   const pieces = elements.map((element, index) => {
-    const css = getComputedStyle(element);
-    ctx.font = `${css.fontStyle} ${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
+    ctx.font = fontOf(element);
     const text = element.textContent ?? "";
     const metrics = measureInk(ctx, text);
-    const family = css.fontFamily.split(",")[0]?.trim().replace(/["']/gu, "");
+    const family = getComputedStyle(element).fontFamily.split(",")[0]?.trim().replace(/["']/gu, "");
     const first = index === 0;
     const last = index === elements.length - 1;
     const measured = inkWidth(metrics, first, last);

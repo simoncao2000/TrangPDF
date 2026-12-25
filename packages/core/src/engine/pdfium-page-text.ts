@@ -8,7 +8,7 @@
  * A line is usually one text object. A line whose font cannot draw spaces is written one object
  * per word (`pdfium-text-words.ts`); an id then stands for all of its words.
  */
-import { layoutBlock, type EditableBlock, type PlacedLine } from "../page-text/block-layout";
+import { blockFit, layoutBlock, type EditableBlock, type ItemFit, type PlacedLine } from "../page-text/block-layout";
 import type { TextMetrics } from "../page-text/wrap-text";
 import { BlockFaces, faceKey } from "./block-faces";
 import type { WrappedPdfiumModule } from "@embedpdf/pdfium";
@@ -1483,7 +1483,7 @@ export class PageTextObjects {
    * Writes a block's changed lines and switches their originals off.
    * @param page The destination page with its prepared faces.
    * @param block The edited block.
-   * @param options The prefix of the new ids, and the face of every word.
+   * @param options The prefix of the new ids, and the face of every letter.
    * @returns The new and the switched-off ids, or null (and an unchanged page) on failure.
    */
   rewriteBlock(
@@ -1520,6 +1520,21 @@ export class PageTextObjects {
       return { added: lines.map(({ id }) => id), hidden: changes.hide };
     } finally {
       if (!inserted) for (const { all } of lines) for (const handle of all) this.pdfium.FPDFPageObj_Destroy(handle);
+      for (const font of fonts.values()) this.pdfium.FPDFFont_Close(font);
+    }
+  }
+
+  /**
+   * @param page The page with its prepared faces.
+   * @param block A block as it was read.
+   * @param faces The face of every letter.
+   * @returns What this writer goes by when it writes the block's items.
+   */
+  measureBlock(page: PageContext, block: EditableBlock, faces: BlockFaces): ItemFit[] {
+    const fonts = new Map<string, number>();
+    try {
+      return blockFit(block, this.blockMetrics(page, faces, fonts));
+    } finally {
       for (const font of fonts.values()) this.pdfium.FPDFFont_Close(font);
     }
   }

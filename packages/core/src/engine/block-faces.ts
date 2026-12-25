@@ -1,5 +1,5 @@
 /** The faces chosen for the letters of a block that is about to be written. */
-import { textRunFont, type TextRun } from "../page-text/page-text";
+import { styleKey, type TextRun } from "../page-text/page-text";
 import { lettersOf } from "../page-text/wrap-text";
 
 /** What a run is written with. */
@@ -11,7 +11,7 @@ type Face = Pick<TextRun, "font" | "fontFamily">;
  * @returns A key equal for runs that measure alike.
  */
 export function faceKey(run: TextRun): string {
-  return JSON.stringify([textRunFont(run), run.fontSize, run.bold, run.italic]);
+  return `${run.fontSize} ${styleKey(run)}`;
 }
 
 /** Remembers the face of each style's letters, and the face that draws its blanks. */

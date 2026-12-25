@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
 import { editableBlock, itemsForKeys } from "./block-items";
-import { layoutBlock, moveBlock, type BlockRewrite, type EditableBlock } from "./block-layout";
+import { blockFit, layoutBlock, moveBlock, type BlockRewrite, type EditableBlock } from "./block-layout";
 import type { PageTextObject, TextRun } from "./page-text";
 import type { TextBlock } from "./text-blocks";
 import type { TextMetrics } from "./wrap-text";
@@ -164,4 +164,41 @@ it("sets a line in by the blanks typed before its first letter", () => {
     METRICS,
   )!;
   expect(write.map(({ pieces }) => pieces[0]!.x)).toEqual([10 + 2 * ADVANCE]);
+});
+
+it("tells a draft how wide the page writer sets an item", () => {
+  const [fit] = blockFit(blockOf(PARAGRAPH, 13), METRICS);
+  const letters = "thetidewentoutandwewalkedhome".length;
+  expect(Object.values(fit!.styles)).toEqual([{ letters: (letters * ADVANCE) / EM, space: ADVANCE / EM }]);
+  expect(fit).toMatchObject({ slack: 1.5, squeeze: 0 });
+});
+
+// Both new lines are a point wider than the column. Only the first has blanks enough to make up for it.
+const TIGHT = 12.8;
+const TOO_WIDE = "sea ran there longer shores";
+
+/** @param align How its lines are set. @returns The paragraph in a slightly narrower column. */
+function tightBlock(align: "left" | "justify"): EditableBlock {
+  const block = blockOf(PARAGRAPH, TIGHT);
+  return { ...block, items: block.items.map((item) => ({ ...item, align })) };
+}
+
+it("takes the room of a justified line out of its blanks", () => {
+  const typed = (align: "left" | "justify") =>
+    written(
+      layoutBlock(
+        retyped(tightBlock(align), () => `the tide went ${TOO_WIDE}`),
+        METRICS,
+      ),
+    )?.map(([text]) => text);
+  expect(typed("left")).toEqual(["sea ran there", "longer shores"]);
+  expect(typed("justify")).toEqual(["sea ran there", "longer", "shores"]);
+});
+
+it("sets a split-off paragraph like the one it came from", () => {
+  const block = tightBlock("justify");
+  const [first, second] = [...itemsForKeys(new Map([["a", block.items[0]!]]), ["a", "b"]).values()];
+  const split = { ...second!, runs: [{ ...first!.runs[0]!, text: TOO_WIDE }] };
+  const rewrite = layoutBlock({ ...block, items: [first!, split] }, METRICS);
+  expect(written(rewrite)?.map(([text]) => text)).toEqual(["sea ran there", "longer", "shores"]);
 });

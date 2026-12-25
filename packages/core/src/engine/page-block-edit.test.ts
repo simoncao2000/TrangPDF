@@ -110,6 +110,29 @@ describe.each(PAGES.map((name, index) => [name, index] as const))("blocks of the
     for (const block of paragraphs(at)) expect(await rewrite(at, block)).toEqual({ added: [], hidden: [] });
   });
 
+  it("measures every line as wide as the page has it, and leaves the page alone", async () => {
+    const at = open(pageIndex);
+    const before = pixels(at);
+    for (const block of paragraphs(at)) {
+      const measured = await engine.measurePageBlock(at, block);
+      if (!measured.ok) throw new Error(measured.error);
+      expect(measured.value).toHaveLength(block.items.length);
+      for (const [index, { source, align }] of block.items.entries()) {
+        const { styles } = measured.value[index]!;
+        const letters = Object.values(styles).reduce((sum, style) => sum + style.letters, 0);
+        const blanks = source.flatMap(({ runs }) => textOf(runs).trim().match(/\s/g) ?? []).length;
+        const { fontSize } = source[0]!.runs[0]!;
+        const space = Object.values(styles)[0]!.space;
+        const width = source.reduce((sum, line) => sum + line.right - line.left, 0);
+        const share = ((letters + blanks * space) * fontSize) / width;
+        expect(share).toBeLessThan(1.02);
+        // Justified lines are spread to the edge of their column.
+        expect(share).toBeGreaterThan(align === "justify" ? 0.9 : 0.98);
+      }
+    }
+    expect(differences(before, pixels(at))).toBe(0);
+  });
+
   it("rewraps from the edited line down and undoes exactly", async () => {
     const at = open(pageIndex);
     const before = pixels(at);

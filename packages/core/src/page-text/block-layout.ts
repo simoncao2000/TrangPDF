@@ -1,6 +1,6 @@
 /** An editable block of text, and where its lines go once it is written back. */
 import type { PdfPoint, PdfRect } from "@pdf-editor/shared";
-import { sameRunStyle, type LineWrap, type PageTextObject, type TextRun } from "./page-text";
+import { sameRunStyle, styleKey, type LineWrap, type PageTextObject, type TextRun } from "./page-text";
 import { baselineOf } from "./text-lines-merge";
 import {
   cutRuns,
@@ -232,9 +232,10 @@ interface Column {
  * @param item The item.
  * @param column The column.
  * @param metrics The faces' widths.
+ * @param like The item whose original lines tell its word gaps and room.
  * @returns The lines, or null when a face cannot write the text.
  */
-function wrapItem(item: BlockItem, column: Column, metrics: TextMetrics): WrappedLine[] | null {
+function wrapItem(item: BlockItem, column: Column, metrics: TextMetrics, like: BlockItem): WrappedLine[] | null {
   const continued = item.source.map(({ continuesWord }) => continuesWord);
   const original = joinLines(
     item.source.map(({ runs }) => runs),
@@ -248,17 +249,18 @@ function wrapItem(item: BlockItem, column: Column, metrics: TextMetrics): Wrappe
   // The line the change starts in, and none after it, is wrapped again.
   const kept = Math.max(0, original.starts.filter((start) => start <= shared).length - 1);
   const [, rest] = cutRuns(item.runs, original.starts[kept] ?? 0);
-  const usual = sourceSpace(item, metrics);
+  const usual = sourceSpace(like, metrics);
   const words = wordsOf(rest, metrics, usual);
   if (!words) return null;
   const lead = kept ? 0 : typedLead(item, metrics, usual);
-  const edge = column.right + slackOf(item, column, metrics);
+  const { slack, squeeze } = roomOf(like, column, metrics);
+  const edge = column.right + slack;
   const width = edge - item.restLeft;
   const first = edge - item.firstLeft - lead;
   const fits = item.fitWidth || column.fixed;
   const fitted = fits ? fitLongWords(words, Math.min(width, first), metrics) : words;
   if (!fitted) return null;
-  const wrapped = wrapWords(fitted, kept ? width : first, width).map((line, index) => {
+  const wrapped = wrapWords(fitted, kept ? width : first, width, squeeze).map((line, index) => {
     const source = item.source[kept + index];
     const runs = line.flatMap((word) => [...word.parts.map(({ run }) => run), ...word.blanks]);
     const continuesWord = line.at(-1)?.continuesWord;
@@ -296,6 +298,64 @@ function slackOf(item: BlockItem, column: Column, metrics: TextMetrics): number 
   // A line that was set a little tighter than its face must still fit once it is measured by it.
   const tighter = item.source.map((line) => advanceOf(line, metrics) - (line.right - line.left));
   return Math.max(item.fitWidth ? 0 : WRAP_SLACK_EM * (item.runs[0]?.fontSize ?? 0), ...tighter);
+}
+
+/** How much wider than its column an item's lines may be before they wrap, in points. */
+interface WrapRoom {
+  /** How far past the column's edge they may reach. */
+  readonly slack: number;
+  /** How much narrower each of their blanks may get. */
+  readonly squeeze: number;
+}
+
+/**
+ * @param item The item.
+ * @param column Its column.
+ * @param metrics The faces' widths.
+ * @returns The room its lines have. Justified lines end at the edge, so theirs comes out of their blanks.
+ */
+function roomOf(item: BlockItem, column: Column, metrics: TextMetrics): WrapRoom {
+  const slack = slackOf(item, column, metrics);
+  if (item.align !== "justify" || column.fixed) return { slack, squeeze: 0 };
+  const full = item.source.slice(0, -1).map(({ runs }) => textOf(runs).trim().match(/\s/g)?.length ?? 0);
+  const blanks = full.reduce((sum, count) => sum + count, 0);
+  return blanks ? { slack: ROUNDING, squeeze: (slack * full.length) / blanks } : { slack, squeeze: 0 };
+}
+
+/** How the page writer sets one style. */
+export interface StyleFit {
+  /** The advance of all letters the original lines have in it, in ems. */
+  readonly letters: number;
+  /** The advance of a blank, in ems. */
+  readonly space: number;
+}
+
+/** The page writer's own numbers for an item, by which a draft of it can look and wrap as the page will. */
+export interface ItemFit extends WrapRoom {
+  /** By `styleKey`. */
+  readonly styles: Readonly<Record<string, StyleFit>>;
+}
+
+/**
+ * @param block A block as it was read.
+ * @param metrics The faces' widths.
+ * @returns The numbers of each item.
+ */
+export function blockFit(block: EditableBlock, metrics: TextMetrics): ItemFit[] {
+  const column: Column = { right: block.right, fixed: !!block.fixedWidth, whole: false };
+  return block.items.map((item) => {
+    const usual = sourceSpace(item, metrics);
+    const words = item.source.flatMap(({ runs }) => wordsOf(runs, metrics, usual) ?? []);
+    const styles: Record<string, StyleFit> = {};
+    for (const { run, width } of words.flatMap(({ parts }) => parts)) {
+      const { letters, space } = styles[styleKey(run)] ?? {
+        letters: 0,
+        space: metrics.space({ ...run, text: " " }) / run.fontSize || usual,
+      };
+      styles[styleKey(run)] = { letters: letters + width / run.fontSize, space };
+    }
+    return { styles, ...roomOf(item, column, metrics) };
+  });
 }
 
 /**
@@ -404,9 +464,12 @@ function placeBlock(block: EditableBlock, metrics: TextMetrics, crowded: boolean
   const column: Column = { right: block.right, fixed: !!block.fixedWidth, whole };
   const { left } = blockEdges(block);
   let last: number | undefined;
+  // An item split off by Enter is set like the one above it.
+  let like = block.items[0]!;
   for (const [index, item] of block.items.entries()) {
+    if (item.source.length) like = item;
     const first: number = last === undefined ? block.baseline : last - item.spacing;
-    const lines = hasText(item) ? wrapItem(item, column, metrics) : [];
+    const lines = hasText(item) ? wrapItem(item, column, metrics, like) : [];
     if (!lines) return null;
     const baselines = baselinesOf(item, first, lines.length);
     const still = Math.abs((item.source[0]?.baseline ?? first) - first) <= SAME_PLACE;
@@ -423,7 +486,7 @@ function placeBlock(block: EditableBlock, metrics: TextMetrics, crowded: boolean
     const rewritten = marked || (item.marker && item.marker.id === undefined && !kept.has(item.source[0]!));
     for (const [row, line] of lines.entries()) {
       if (line.same && kept.has(line.same)) continue;
-      const words = line.words ?? wordsOf(line.runs, metrics, sourceSpace(item, metrics));
+      const words = line.words ?? wordsOf(line.runs, metrics, sourceSpace(like, metrics));
       if (!words) return null;
       const place = { first: row === 0, last: row === lines.length - 1 };
       const placed = line.lead ? { ...item, firstLeft: item.firstLeft + line.lead } : item;

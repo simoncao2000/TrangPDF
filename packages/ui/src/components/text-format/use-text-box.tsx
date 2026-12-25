@@ -2,7 +2,6 @@ import { displayedSize, screenDeltaToPdf, type ScreenPoint } from "@pdf-editor/c
 import type { LexicalEditor } from "lexical";
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { localRect } from "../page-text/block-geometry";
 import { onFrameEdge, TEXT_OUTLINE_GAP } from "./frame-edge";
 import { insetBox, pointerDelta } from "./frame-move";
 import { SnapGuides } from "./SnapGuides";
@@ -17,6 +16,7 @@ import {
 } from "./snap-guides";
 import { NO_GROWTH, sameEdges, textGrowth, type Edges, type Sides, type TextExtent } from "./text-box-geometry";
 import type { TextBoxControl } from "./TextBoxFrame";
+import { drawnExtent } from "./text-ink";
 
 const ZERO = { x: 0, y: 0 };
 
@@ -319,19 +319,6 @@ export function useTextBox(options: TextBoxOptions) {
 }
 
 /**
- * @param text A text node.
- * @param start The offset of the first character to measure.
- * @param end The offset after the last.
- * @returns A box-measuring view of what the node draws between them.
- */
-function lettersOf(text: ChildNode, start: number, end: number): Pick<Element, "getBoundingClientRect"> {
-  const range = document.createRange();
-  range.setStart(text, start);
-  range.setEnd(text, end);
-  return range;
-}
-
-/**
  * Follows what the drawn text takes up, so the outline can follow it: after typing, a font change, a late font or a
  * zoom.
  * @param editor The editor.
@@ -356,25 +343,8 @@ export function useTextGrowth(
       const root = editor.getRootElement();
       const from = origin.current;
       if (!live || !root || !from) return;
-      const drawn = Array.from(root.querySelectorAll<HTMLElement>("[data-lexical-text], br"));
-      if (!drawn.length) return;
-      // Blanks before the first letter are outside the box, as are those that part two words or end a line; only a
-      // blank at the very end, where the next letter goes, is inside it.
-      const boxes = drawn.flatMap((element, at) => {
-        const text = element.textContent ?? "";
-        const start = at ? 0 : text.length - text.trimStart().length;
-        const end = at === drawn.length - 1 ? text.length : text.trimEnd().length;
-        if (text && end <= start) return [];
-        const whole = !start && end === text.length;
-        return [localRect(whole ? element : lettersOf(element.firstChild!, start, end), from, view)];
-      });
-      if (!boxes.length) return;
-      const now: TextExtent = {
-        left: Math.min(...boxes.map(({ x }) => x)) / view.scale,
-        top: Math.min(...boxes.map(({ y }) => y)) / view.scale,
-        right: Math.max(...boxes.map(({ x, width }) => x + width)) / view.scale,
-        bottom: Math.max(...boxes.map(({ y, height }) => y + height)) / view.scale,
-      };
+      const now = drawnExtent(root, from, view);
+      if (!now) return;
       first.current ??= now;
       const next = textGrowth(first.current, now);
       setGrowth((before) => (JSON.stringify(before) === JSON.stringify(next) ? before : next));
