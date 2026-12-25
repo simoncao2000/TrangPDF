@@ -207,12 +207,33 @@ export function PageTextLayer({ page, zoom, width, height, onEmptyDoubleTap }: P
         lines.map((line) => movePageText(content, page.id, line, { dx, dy })),
       ),
     );
+  const [settling, setSettling] = useState<{ ids: readonly string[]; objects: typeof objects } | null>(null);
+  // Undo brings back the very list the change was made on, so the first other list ends the wait for good.
+  if (settling && settling.objects !== objects) setSettling(null);
+  /**
+   * Keeps the frames of changed lines away until the page's text is read again: until then they show the old place.
+   * @param lines The changed lines.
+   * @param commit Their write, including any preparation.
+   * @returns Its completion, whether or not it applied.
+   */
+  const settle = async (lines: readonly PageTextObject[], commit: Promise<void>) => {
+    const change = { ids: lines.map(({ id }) => id), objects };
+    setSettling(change);
+    await commit.catch(() => undefined);
+    // Nothing was written, so nothing will be read again.
+    if (annotationRevisionOf(session.store.getState(), page.id) === page.revision) {
+      setSettling((current) => (current === change ? null : current));
+    }
+  };
   const dragPicture = useRef<HTMLDivElement>(null);
   const commitPaint = useTextPaint(page.id);
   const drag = useTextDrag(
     frame,
     (lines, dx, dy) => {
-      void commitPaint(dragPicture.current, () => move(lines, dx, dy));
+      void settle(
+        lines,
+        commitPaint(dragPicture.current, () => move(lines, dx, dy)),
+      );
     },
     objects,
   );
@@ -371,7 +392,7 @@ export function PageTextLayer({ page, zoom, width, height, onEmptyDoubleTap }: P
   /** @param commit The preparation and write of a closed draft. @returns Nothing. */
   const prepareNextEdit = (commit: Promise<void>) => {
     closeEditor();
-    const pending = commit.catch(() => undefined);
+    const pending = settle(editing?.unit.members ?? [], commit);
     pendingCommit.current = pending;
     void pending.then(() => {
       if (pendingCommit.current === pending) pendingCommit.current = undefined;
@@ -568,7 +589,11 @@ export function PageTextLayer({ page, zoom, width, height, onEmptyDoubleTap }: P
     [units],
   );
 
-  const hidden = new Set(editing ? idsOf(editing.unit) : drag.moving?.lines.map(({ id }) => id));
+  const hidden = new Set([
+    ...(editing ? idsOf(editing.unit) : []),
+    ...(drag.moving?.lines ?? []).map(({ id }) => id),
+    ...(settling?.ids ?? []),
+  ]);
 
   return (
     <>

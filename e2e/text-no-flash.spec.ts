@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "playwright/test";
 import { TEXT_GAP, bounds, corpus, openPdf, palette, rendered } from "./helpers";
+import { control, drag, middle, press } from "./text-frames";
 
 interface InkFrame {
   readonly open: boolean;
@@ -368,9 +369,54 @@ test("dragging a typed paragraph keeps the untouched line as page pixels under t
   await editor.focus();
   await page.keyboard.press("ControlOrMeta+Enter");
   const retained = page.locator("[data-text-paint-preview]");
-  await expect(retained.locator("[data-page-picture]").first()).toBeVisible();
-  await expect(retained).toHaveAttribute("aria-hidden", "true");
-  await expect(retained).toHaveAttribute("inert", "");
-  await expect(retained.locator("[data-text-editor-outline]")).toHaveCount(0);
+  // It only stays until the page is painted, so one look must tell everything.
+  const inert = page.locator(
+    '[data-text-paint-preview][aria-hidden="true"][inert]:not(:has([data-text-editor-outline]))',
+  );
+  await expect(inert.locator("[data-page-picture]").first()).toBeVisible();
   await expect(retained).toHaveCount(0);
 });
+
+for (const how of ["dragged closed", "dragged while open", "typed longer"] as const) {
+  test(`a box that is ${how} never shows its frame at the old place again`, async ({ page }) => {
+    await editText(page, "text.pdf");
+    const target = page.getByRole("button", { name: /^Edit text: Tide tables/ });
+    const old = await bounds(target);
+    if (how !== "dragged closed") {
+      await press(target);
+      await expect(page.getByRole("textbox", { name: "Page text" })).toBeFocused();
+    }
+    await page.evaluate(() => {
+      const right = () => {
+        const frame = document.querySelector('[aria-label^="Edit text: Tide tables"]');
+        if (!frame || getComputedStyle(frame).visibility === "hidden") return null;
+        return frame.getBoundingClientRect().right;
+      };
+      const seen: (number | null)[] = [];
+      Object.assign(window, { frameEdges: () => seen });
+      /** @returns Nothing. */
+      const sample = () => {
+        seen.push(right());
+        requestAnimationFrame(sample);
+      };
+      sample();
+    });
+    if (how === "dragged closed") {
+      await drag(page, await middle(target), { x: 60, y: 40 });
+    } else {
+      if (how === "typed longer") await page.keyboard.insertText("wwwwww");
+      else await drag(page, await middle(control(page, "Move text box")), { x: 60, y: 40 });
+      await page.keyboard.press("ControlOrMeta+Enter");
+    }
+    await expect(async () => {
+      const box = await bounds(target);
+      expect(box.x + box.width).toBeGreaterThan(old.x + old.width + 20);
+    }).toPass({ timeout: 5000 });
+    await expect(target).toBeVisible();
+    const seen = await page.evaluate(() => (window as unknown as { frameEdges(): (number | null)[] }).frameEdges());
+    // From the first moment it is away, it only comes back where the text now is.
+    const after = seen.slice(seen.indexOf(null)).filter((edge) => edge !== null);
+    expect(after.length).toBeGreaterThan(0);
+    expect(Math.min(...after)).toBeGreaterThan(old.x + old.width + 20);
+  });
+}

@@ -18,7 +18,7 @@ interface ParagraphFrameProps extends Omit<
   /** The frame's text, with selected lines joined by a space. */
   readonly text: string;
   readonly frame: PageFrame;
-  /** Hides the frame while one of its lines is being edited or dragged. */
+  /** Hides the frame while one of its lines is edited or dragged, and until that change is read back. */
   readonly hidden?: boolean;
   readonly selected?: boolean;
   readonly onActivate?: () => void;
