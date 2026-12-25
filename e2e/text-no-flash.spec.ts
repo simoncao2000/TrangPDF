@@ -23,6 +23,12 @@ type Sampler = Window & { textFrames(): InkFrame[] };
 async function editText(page: Page, file: string, failRewrite = false) {
   await page.addInitScript((failRewrite) => {
     const NativeWorker = Worker;
+    /** @param ms The least wait. @param reply Runs after it, once frames were painted. @returns Nothing. */
+    const hold = (ms: number, reply: () => void) => {
+      /** @param frames The frames still to paint. @returns Nothing. */
+      const paint = (frames: number) => void (frames ? requestAnimationFrame(() => paint(frames - 1)) : reply());
+      setTimeout(paint, ms, 3);
+    };
     window.Worker = class DelayedPageWorker extends NativeWorker {
       private readonly renders = new Set<number>();
 
@@ -35,14 +41,14 @@ async function editText(page: Page, file: string, failRewrite = false) {
             ok: false,
             error: { code: "text-edit-failed", message: "Rejected" },
           };
-          setTimeout(() => this.dispatchEvent(new MessageEvent("message", { data })), 50);
+          hold(50, () => this.dispatchEvent(new MessageEvent("message", { data })));
         } else super.postMessage(message, transfer);
       }
 
       /** @param type The worker event. @param listener The engine listener. @returns Nothing. */
       override addEventListener(type: string, listener: (event: MessageEvent) => void) {
         super.addEventListener(type, (event: MessageEvent) => {
-          if (this.renders.delete(event.data.requestId)) setTimeout(() => listener(event), 150);
+          if (this.renders.delete(event.data.requestId)) hold(150, () => listener(event));
           else listener(event);
         });
       }
@@ -110,6 +116,7 @@ for (const { kind, file, label, key } of [
     await page.mouse.click(box.x + box.width / 2, box.y + 8);
     const editor = page.getByRole("textbox", { name: /^(Page|Paragraph) text$/ });
     await expect(editor).toBeFocused();
+    await sampled(page, { open: true });
     await page.keyboard.press("ControlOrMeta+a");
     if (kind === "italic") {
       await page.getByRole("toolbar", { name: "Text formatting" }).getByRole("button", { name: "Italic" }).click();
@@ -120,7 +127,7 @@ for (const { kind, file, label, key } of [
     }
     await page.keyboard.press(key);
     await expect(editor).toHaveCount(0);
-    await page.waitForFunction(() => (window as Sampler).textFrames().some(({ original }) => !original));
+    await sampled(page, { original: false });
     const frames = await readFrames(page);
     expect(frames).toContainEqual(expect.objectContaining({ open: true, original: true, ink: true, masks: 0 }));
     expect(frames).toContainEqual(expect.objectContaining({ retained: true, original: true }));
@@ -141,16 +148,24 @@ test("new text stays visible, and is drawn once, from its editor to the page", a
   await expect(editor).toBeFocused();
   await page.keyboard.type("Low tide");
   await sampleText(page, page.locator("[data-text-editor-outline]"));
-  await page.waitForFunction(() => (window as Sampler).textFrames().length > 0);
+  await sampled(page, { open: true });
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(editor).toHaveCount(0);
-  await page.waitForFunction(() => (window as Sampler).textFrames().some(({ ink }) => ink));
+  await sampled(page, { ink: true });
   const frames = await readFrames(page);
   expect(frames).toContainEqual(expect.objectContaining({ retained: true, ink: false }));
   expect(frames.filter(({ copies }) => copies > 1)).toEqual([]);
   expect(frames.filter(({ open, retained, ink }) => !open && !retained && !ink)).toEqual([]);
   expect(frames.filter(({ open, retained, ink }) => (open || retained) && ink)).toEqual([]);
 });
+
+/** @param page The browser. @param state What must be on screen. @returns When a frame with all of it was sampled. */
+async function sampled(page: Page, state: Partial<InkFrame>) {
+  await page.waitForFunction((state) => {
+    const wanted = Object.entries(state) as [keyof InkFrame, unknown][];
+    return (window as Sampler).textFrames().some((frame) => wanted.every(([key, value]) => frame[key] === value));
+  }, state);
+}
 
 /** @param page The browser. @returns The rendered frames since the editor opened. */
 async function readFrames(page: Page): Promise<InkFrame[]> {
@@ -168,6 +183,7 @@ test("a failed text edit removes its retained picture and leaves the old ink", a
   await page.mouse.click(box.x + box.width / 2, box.y + 8);
   const editor = page.getByRole("textbox", { name: "Page text" });
   await expect(editor).toBeFocused();
+  await sampled(page, { open: true });
   await page.keyboard.insertText("X");
   await page.keyboard.press("Enter");
   await expect(page.getByText("Couldn’t finish: edit text.")).toBeVisible();
@@ -212,6 +228,7 @@ test("moves the open line as page pixels and paints the same pixels at its new p
   const preview = page.locator("[data-page-text-editor] [data-page-picture]");
   await expect(preview).toHaveCount(1);
   expect(await preview.evaluate((node: HTMLCanvasElement) => node.width)).toBeGreaterThan(20);
+  await sampled(page, { open: true, masks: 1, raster: 1 });
   await editor.focus();
   await page.keyboard.press("Enter");
   await expect(editor).toHaveCount(0);
@@ -223,7 +240,6 @@ test("moves the open line as page pixels and paints the same pixels at its new p
   expect(after.length).toBe(before.length);
   expect(after.every((pixel, index) => pixel === before[index])).toBe(true);
   const frames = await readFrames(page);
-  expect(frames).toContainEqual(expect.objectContaining({ open: true, masks: 1, raster: 1 }));
   expect(frames).toContainEqual(expect.objectContaining({ retained: true, masks: 1, raster: 1 }));
   expect(frames.filter(({ masks, raster }) => masks && !raster)).toEqual([]);
 });
@@ -367,14 +383,14 @@ test("dragging a typed paragraph keeps the untouched line as page pixels under t
     "rgba(0, 0, 0, 0)",
   );
   await editor.focus();
+  // It only stays until the page is painted, so every frame from here on is looked at.
+  const retained = page.waitForFunction(() => {
+    const inert = '[data-text-paint-preview][aria-hidden="true"][inert]:not(:has([data-text-editor-outline]))';
+    return document.querySelector(`${inert} [data-page-picture]`)?.checkVisibility();
+  });
   await page.keyboard.press("ControlOrMeta+Enter");
-  const retained = page.locator("[data-text-paint-preview]");
-  // It only stays until the page is painted, so one look must tell everything.
-  const inert = page.locator(
-    '[data-text-paint-preview][aria-hidden="true"][inert]:not(:has([data-text-editor-outline]))',
-  );
-  await expect(inert.locator("[data-page-picture]").first()).toBeVisible();
-  await expect(retained).toHaveCount(0);
+  await retained;
+  await expect(page.locator("[data-text-paint-preview]")).toHaveCount(0);
 });
 
 for (const how of ["dragged closed", "dragged while open", "typed longer"] as const) {
@@ -408,15 +424,15 @@ for (const how of ["dragged closed", "dragged while open", "typed longer"] as co
       else await drag(page, await middle(control(page, "Move text box")), { x: 60, y: 40 });
       await page.keyboard.press("ControlOrMeta+Enter");
     }
-    await expect(async () => {
-      const box = await bounds(target);
-      expect(box.x + box.width).toBeGreaterThan(old.x + old.width + 20);
-    }).toPass({ timeout: 5000 });
-    await expect(target).toBeVisible();
-    const seen = await page.evaluate(() => (window as unknown as { frameEdges(): (number | null)[] }).frameEdges());
-    // From the first moment it is away, it only comes back where the text now is.
-    const after = seen.slice(seen.indexOf(null)).filter((edge) => edge !== null);
-    expect(after.length).toBeGreaterThan(0);
-    expect(Math.min(...after)).toBeGreaterThan(old.x + old.width + 20);
+    await expect(page.getByRole("button", { name: /^Undo/ }).first()).toBeEnabled();
+    const moved = old.x + old.width + 20;
+    const edges = await page.waitForFunction((moved) => {
+      const seen = (window as unknown as { frameEdges(): (number | null)[] }).frameEdges();
+      return (seen.at(-1) ?? 0) > moved && seen;
+    }, moved);
+    const seen = (await edges.jsonValue()) || [];
+    // Once it has left its old place, it only comes back where the text now is.
+    const left = seen.findIndex((edge) => edge === null || edge > moved);
+    expect(seen.slice(left).filter((edge) => edge !== null && edge <= moved)).toEqual([]);
   });
 }
