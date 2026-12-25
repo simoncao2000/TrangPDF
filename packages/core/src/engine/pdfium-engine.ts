@@ -3,7 +3,7 @@
  * (the worker in the app, Node in tests) and returns plain pixels, never DOM objects.
  */
 import type { EditableBlock } from "../page-text/block-layout";
-import { blockWords } from "../page-text/wrap-text";
+import { blockWords, lettersOf } from "../page-text/wrap-text";
 import { BlockFaces } from "./block-faces";
 import type { WrappedPdfiumModule } from "@embedpdf/pdfium";
 import { loadPdfium } from "./pdfium-loader";
@@ -35,9 +35,11 @@ import { PdfiumForms, type FormEnvironment, type FormFieldWriteError } from "./p
 import {
   fontRequestKey,
   PageTextObjects,
+  RIGHT_TO_LEFT,
   subsetKey,
   TextObjectIds,
   type HeldLineEdit,
+  type LineEditPlan,
   type PageContext,
 } from "./pdfium-page-text";
 import { FontSubsetCache, subsetFont } from "./font-subset";
@@ -98,6 +100,23 @@ interface OpenDoc {
 interface EditFonts {
   readonly borrowed: Map<string, number>;
   readonly sources: Map<string, { bytes: ArrayBuffer; text: string; weight: number }>;
+}
+
+/** Where faces are chosen, and what the choices collect. */
+interface FaceContext {
+  readonly at: PageAddress;
+  readonly page: PageContext;
+  readonly fonts: EditFonts;
+  readonly faces: BlockFaces;
+}
+
+/** A run in the face that writes it. */
+interface FaceChoice extends TextRunFontCheck {
+  readonly run: TextRun;
+  /** The document's own font object. */
+  readonly borrowed?: number;
+  /** The face stands in for one that lacks a letter. */
+  readonly standIn: boolean;
 }
 
 const QUARTER_TURN = 90;
@@ -549,16 +568,28 @@ export class PdfiumEngine {
     const fonts: EditFonts = { borrowed: new Map(), sources: new Map() };
     const subsets = new Map<string, ArrayBuffer>();
     const resolved: TextRun[] = [];
+    const slots: LineEditPlan["slots"][number][] = [];
     const fallbackSlots = new Set<number>();
     let missingCharacter: string | undefined;
     try {
       for (const [index, run] of runs.entries()) {
-        const choice =
-          plan.slots[index]!.retained !== undefined ? { run } : this.prepareEditRun({ at, page, fonts }, run);
-        if (!choice) return err("text-edit-failed");
-        if (choice.missingCharacter) fallbackSlots.add(index);
-        missingCharacter ??= choice.missingCharacter;
-        resolved.push(choice.run);
+        const slot = plan.slots[index]!;
+        if (slot.retained !== undefined) {
+          resolved.push(run);
+          slots.push(slot);
+          continue;
+        }
+        const faces = new BlockFaces();
+        const missing = this.chooseFaces({ at, page, fonts, faces }, run, lettersOf(run.text));
+        const pieces = faces.split(run).map((piece) => faces.resolve(piece));
+        // Only a run whose every letter needs a stand-in is fitted into the place of the original.
+        if (missing && pieces.length === 1) fallbackSlots.add(resolved.length);
+        missingCharacter ??= missing;
+        for (const [order, piece] of pieces.entries()) {
+          if (!piece) return err("text-edit-failed");
+          resolved.push(piece);
+          slots.push(order ? {} : slot);
+        }
       }
       for (const [key, { bytes, text, weight }] of fonts.sources) {
         subsets.set(key, await subsetFont(bytes, text, weight, true));
@@ -567,7 +598,7 @@ export class PdfiumEngine {
       return err("text-edit-failed");
     }
     const destination = { ...page, subsets, borrowed: fonts.borrowed, fallbackSlots };
-    const edit = this.textObjects.commitEdit(destination, plan, resolved);
+    const edit = this.textObjects.commitEdit(destination, { ...plan, slots }, resolved);
     if (!edit) return err("text-edit-failed");
     doc.edited.add(at.pageIndex);
     doc.textEdits.set(editId, { pageIndex: at.pageIndex, edit, applied: true });
@@ -575,26 +606,65 @@ export class PdfiumEngine {
   }
 
   /**
-   * Resolves a changed run through its document font, a standard face or an available bundled face.
+   * Chooses the face of each letter of a run, so that a letter its own face lacks changes only itself.
    * @param context The destination and the edit's staging resources.
    * @param run The requested run.
-   * @returns The resolved run and first missing document glyph, if any.
+   * @param letters The letters to choose for. Those no face can write are left out.
+   * @returns The first letter the document face lacks, if any.
    */
-  private prepareEditRun(
-    context: { at: PageAddress; page: PageContext; fonts: EditFonts },
-    run: TextRun,
-  ): (TextRunFontCheck & { run: TextRun }) | null {
-    const { at, page, fonts } = context;
+  private chooseFaces(context: FaceContext, run: TextRun, letters: readonly string[]): string | undefined {
+    const { page, fonts, faces } = context;
+    const all = [...new Set(letters)];
+    const whole = this.chooseFace(context, { ...run, text: all.join("") });
+    // Right-to-left text stays one object: its pieces would be placed in the wrong order.
+    const one = whole && (!whole.standIn || RIGHT_TO_LEFT.test(run.text)) ? whole : undefined;
+    let missingCharacter: string | undefined;
+    for (const text of all) {
+      const letter = { ...run, text };
+      const choice = one ?? this.chooseFace(context, letter);
+      if (!choice) continue;
+      missingCharacter ??= choice.missingCharacter;
+      this.stageFont(fonts, choice, text);
+      const spaced = !this.textObjects.checkDocumentFont(page, { ...choice.run, text: " " }).missingCharacter;
+      faces.add(letter, choice.run, { spaced, standIn: choice.standIn });
+    }
+    return missingCharacter;
+  }
+
+  /**
+   * Collects the font resource a chosen face needs.
+   * @param fonts The edit's staging resources.
+   * @param choice The chosen face.
+   * @param text What it will write.
+   * @returns Nothing.
+   */
+  private stageFont(fonts: EditFonts, { run: { font }, borrowed }: FaceChoice, text: string): void {
+    if (font?.kind !== "embedded") return;
+    if (borrowed) {
+      fonts.borrowed.set(fontRequestKey(font), borrowed);
+      return;
+    }
+    const { fontId, weight } = font;
+    const source = fonts.sources.get(subsetKey(font)) ?? { bytes: this.fontBytes.get(fontId)!, text: "", weight };
+    source.text += text;
+    fonts.sources.set(subsetKey(font), source);
+  }
+
+  /**
+   * Finds one face for a whole run: its document font, a standard face or an available bundled face.
+   * @param context The destination.
+   * @param run The requested run.
+   * @returns The run in that face and the first missing document glyph, if any.
+   */
+  private chooseFace({ at, page }: Pick<FaceContext, "at" | "page">, run: TextRun): FaceChoice | null {
     const { font, missingCharacter, fallbackFamily } = this.textObjects.checkDocumentFont(page, run);
     const reference = run.font;
-    if (font && reference?.kind === "embedded") {
-      fonts.borrowed.set(fontRequestKey(reference), font);
-      return { run };
-    }
+    const standIn = missingCharacter !== undefined;
+    if (font && reference?.kind === "embedded") return { run, borrowed: font, standIn };
     const fontFamily = fallbackFamily ?? run.fontFamily;
     const standard = { ...run, fontFamily, font: reference?.kind === "standard" ? reference : undefined };
     if (reference?.kind !== "embedded" || reference.documentFontId) {
-      if (this.textObjects.standardSupports(page, standard)) return { run: standard, missingCharacter };
+      if (this.textObjects.standardSupports(page, standard)) return { run: standard, missingCharacter, standIn };
     }
     const available = this.documentFonts.get(at.docId);
     const family = fontFamily === "Times" ? "lora" : fontFamily === "Courier" ? "jet-brains-mono" : "inter";
@@ -613,11 +683,8 @@ export class PdfiumEngine {
         weight: run.bold ? 700 : 400,
         italic: run.italic,
       } as const;
-      const key = subsetKey(embedded);
-      const source = fonts.sources.get(key) ?? { bytes, text: "", weight: embedded.weight };
-      source.text += run.text;
-      fonts.sources.set(key, source);
-      return { run: { ...run, font: embedded }, missingCharacter };
+      const asked = reference?.kind === "embedded" && reference.fontId === id;
+      return { run: { ...run, font: embedded }, missingCharacter, standIn: standIn || !asked };
     }
     return null;
   }
@@ -663,8 +730,8 @@ export class PdfiumEngine {
   }
 
   /**
-   * Chooses the face of every word a block may write, so a letter the document face lacks changes only its own word.
-   * Words are checked without their blanks: a face that draws no space can still be used.
+   * Chooses the face of every letter a block may write. Blanks are left out: a face that draws no space can still be
+   * used.
    * @param at An open document's page.
    * @param block The edited block.
    * @returns The chosen faces and the font resources they need.
@@ -682,14 +749,9 @@ export class PdfiumEngine {
       ...(marker ? [marker.run] : []),
     ]);
     for (const run of runs) {
-      for (const text of blockWords(run.text)) {
-        const word = { ...run, text };
-        if (faces.has(word)) continue;
-        const choice = this.prepareEditRun({ at, page, fonts }, word);
-        if (!choice) continue;
-        const spaced = !this.textObjects.checkDocumentFont(page, { ...choice.run, text: " " }).missingCharacter;
-        faces.add(word, choice.run, { spaced, fallback: choice.missingCharacter !== undefined });
-      }
+      const letters = blockWords(run.text).flatMap(lettersOf);
+      const unknown = letters.filter((text) => !faces.has({ ...run, text }));
+      if (unknown.length) this.chooseFaces({ at, page, fonts, faces }, run, unknown);
     }
     const subsets = new Map<string, ArrayBuffer>();
     try {

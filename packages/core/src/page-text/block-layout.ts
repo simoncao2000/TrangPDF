@@ -428,7 +428,7 @@ function placeBlock(block: EditableBlock, metrics: TextMetrics, crowded: boolean
       const place = { first: row === 0, last: row === lines.length - 1 };
       const placed = line.lead ? { ...item, firstLeft: item.firstLeft + line.lead } : item;
       const { start, stretch } = alignLine(placed, { words, ...place }, column, metrics);
-      const marker = rewritten && row === 0 ? [markerPiece(item.marker!, metrics)] : [];
+      const marker = rewritten && row === 0 ? markerPieces(item.marker!, metrics) : [];
       const pieces = [...marker, ...placeWords(words, start, stretch, metrics)];
       // The first line is measured from its marker, whether that is written again or stays.
       const inset = ((row === 0 ? item.marker?.x : undefined) ?? pieces[0]?.x ?? start) - left;
@@ -453,11 +453,14 @@ function placeBlock(block: EditableBlock, metrics: TextMetrics, crowded: boolean
 /**
  * @param marker An item's list marker.
  * @param metrics The faces' widths.
- * @returns The piece that draws it again.
+ * @returns The pieces that draw it again.
  */
-function markerPiece({ run, x, copyOf }: NonNullable<BlockItem["marker"]>, metrics: TextMetrics): PlacedPiece {
+function markerPieces({ run, x, copyOf }: NonNullable<BlockItem["marker"]>, metrics: TextMetrics): PlacedPiece[] {
   const plain = withoutOrigin(run);
-  return { run: metrics.face(plain), x, spaceAfter: true, ...(copyOf && { copyOf }) };
+  const words = copyOf ? null : wordsOf([plain], metrics, DEFAULT_SPACE_EM);
+  if (!words) return [{ run: metrics.face(plain), x, spaceAfter: true, ...(copyOf && { copyOf }) }];
+  const pieces = placeWords(words, x, 0, metrics);
+  return [...pieces.slice(0, -1), { ...pieces.at(-1)!, spaceAfter: true }];
 }
 
 /**

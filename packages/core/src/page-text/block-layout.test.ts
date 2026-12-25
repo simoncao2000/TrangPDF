@@ -9,6 +9,7 @@ const EM = 10;
 const ADVANCE = 5;
 /** Every letter and blank is as wide as any other. */
 const METRICS: TextMetrics = {
+  split: (run) => [run],
   width: ({ text }) => text.length * ADVANCE,
   space: () => ADVANCE,
   face: (run) => run,

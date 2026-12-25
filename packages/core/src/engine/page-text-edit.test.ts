@@ -35,9 +35,9 @@ it("rejects missing subset glyph overflow across a table divider without changin
 
     const before = engine.getTextObjects(at);
     if (!before.ok) throw new Error(before.error);
-    const [cell, neighbor, reference] = before.value;
+    const [cell, neighbor] = before.value;
     const run = cell?.runs?.[0];
-    if (!cell || !neighbor || !reference || !run) throw new Error("Expected two cells and reference text");
+    if (!cell || !neighbor || !run) throw new Error("Expected two cells");
     expect(cell.bounds.x + cell.bounds.width).toBeLessThan(dividerX);
     expect(neighbor.bounds.x).toBeGreaterThan(dividerX);
     const originalOrder = pageHandles(engine, page);
@@ -46,7 +46,7 @@ it("rejects missing subset glyph overflow across a table divider without changin
     if (!rendered.ok) throw new Error(rendered.error);
     const pixels = rendered.value.pixels.slice();
 
-    const result = await engine.editPageText(at, cell.id, "overflow", [{ ...run, text: reference.text }]);
+    const result = await engine.editPageText(at, cell.id, "overflow", [{ ...run, text: "CreeperPebbles" }]);
     expect(result).toEqual({ ok: false, error: "text-edit-failed" });
     expect(engine.getTextObjects(at)).toEqual(before);
     expect(pageHandles(engine, page)).toEqual(originalOrder);

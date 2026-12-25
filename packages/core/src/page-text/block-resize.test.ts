@@ -4,12 +4,13 @@ import { editableBlock } from "./block-items";
 import { layoutBlock, moveBlock, resizeBlock, type BlockRewrite, type EditableBlock } from "./block-layout";
 import type { PageTextObject, TextRun } from "./page-text";
 import { detectTextBlocks } from "./text-blocks";
-import { textOf, type TextMetrics } from "./wrap-text";
+import { fitLongWords, textOf, wordsOf, type TextMetrics } from "./wrap-text";
 
 const EM = 10;
 const ADVANCE = 5;
 /** Every letter and blank is as wide as any other. */
 const METRICS: TextMetrics = {
+  split: (run) => [run],
   width: ({ text }) => text.length * ADVANCE,
   space: () => ADVANCE,
   face: (run) => run,
@@ -222,12 +223,44 @@ it("goes back to one line with the original text after typing wraps it and delet
   expect(written(short)).toEqual([["count the stems", 20, 100]]);
 });
 
-it("writes a piece of a known word in that word's face", () => {
+/**
+ * @param standIns The letters its face lacks.
+ * @returns The faces of the lower-case letters and the hyphen in one style.
+ */
+function facesLacking(standIns: string): BlockFaces {
   const faces = new BlockFaces();
-  const word: TextRun = { ...PLAIN, text: "Extraordinarily", fontFamily: "Courier" };
-  faces.add(word, { ...word, fontFamily: "Times" }, { spaced: true, fallback: false });
-  expect(faces.resolve({ ...word, text: "Extra" })?.fontFamily).toBe("Times");
-  expect(faces.resolve({ ...word, text: "Zebra" })).toBeNull();
+  for (const text of "abcdefghijklmnopqrstuvwxyz-") {
+    const letter: TextRun = { ...PLAIN, text };
+    const standIn = standIns.includes(text);
+    faces.add(letter, { ...letter, fontFamily: standIn ? "Times" : "Courier" }, { spaced: true, standIn });
+  }
+  return faces;
+}
+
+it("writes only the letters a face lacks in the stand-in face", () => {
+  const faces = facesLacking("qz");
+  const word: TextRun = { ...PLAIN, text: "quizzes" };
+  const pieces = faces.split(word).map((piece) => faces.resolve(piece));
+  expect(pieces.map((piece) => [piece?.text, piece?.fontFamily])).toEqual([
+    ["q", "Times"],
+    ["ui", "Courier"],
+    ["zz", "Times"],
+    ["es", "Courier"],
+  ]);
+  expect(faces.resolve({ ...word, text: " " })?.fontFamily).toBe("Courier");
+  expect(faces.split({ ...word, text: "aß" }).map((piece) => faces.resolve(piece)?.text)).toEqual(["a", undefined]);
+});
+
+it("wraps a word with stand-in letters as one word, and still breaks it after its hyphen", () => {
+  const faces = facesLacking("z-");
+  const metrics: TextMetrics = { ...METRICS, split: (run) => faces.split(run), face: (run) => faces.resolve(run)! };
+  /** @param width The room. @returns The words' parts once they fit it. */
+  const parts = (width: number) =>
+    fitLongWords(wordsOf([{ ...PLAIN, text: "lazy far-off" }], metrics, 0)!, width, metrics)!.map((word) =>
+      word.parts.map(({ run }) => run.text),
+    );
+  expect(parts(100)).toEqual([["la", "z", "y"], ["far", "-"], ["off"]]);
+  expect(parts(3 * ADVANCE)).toEqual([["la", "z"], ["y"], ["far"], ["-"], ["off"]]);
 });
 
 it("keeps two wrapped paragraphs apart even when the upper one ends on a full line", () => {

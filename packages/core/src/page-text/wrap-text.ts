@@ -6,7 +6,9 @@ import { sameRunStyle, textRunFont, type TextRun } from "./page-text";
 
 /** Measures text in a run's face, in PDF points along the baseline. */
 export interface TextMetrics {
-  /** @param run A run without spaces. @returns Its advance, or null when its face cannot write it. */
+  /** @param run A run without spaces. @returns The run, cut wherever its letters are written in another face. */
+  split(run: TextRun): readonly TextRun[];
+  /** @param run A run without spaces, in one face. @returns Its advance, or null when no face can write it. */
   width(run: TextRun): number | null;
   /** @param run Blanks. @returns One space's advance; 0 when the face draws none. */
   space(run: TextRun): number;
@@ -16,6 +18,7 @@ export interface TextMetrics {
 
 /** Pieces of one or more styles with no blank between them, and the blanks after them. */
 export interface Word {
+  /** Each part is written in one face. */
   readonly parts: readonly { readonly run: TextRun; readonly width: number }[];
   readonly width: number;
   /** The advance of the blanks after the word. */
@@ -153,6 +156,16 @@ export function blockWords(text: string): string[] {
   return text.split(WORD_CUTS).filter((part) => part?.trim());
 }
 
+const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/**
+ * @param text Any text.
+ * @returns Its letters, each with the marks that belong to it.
+ */
+export function lettersOf(text: string): string[] {
+  return Array.from(segmenter.segment(text), ({ segment }) => segment);
+}
+
 /**
  * Splits runs into measured words, keeping the style of every piece.
  * @param runs The flow.
@@ -172,19 +185,23 @@ export function wordsOf(runs: readonly TextRun[], metrics: TextMetrics, emptySpa
         current.blanks.push(piece);
         continue;
       }
-      const width = metrics.width(piece);
-      if (width === null) return null;
-      const breaks = current && HYPHENATED_END.test(current.parts.at(-1)!.run.text) && /^\p{L}/u.test(text);
+      const parts: { run: TextRun; width: number }[] = [];
+      for (const part of metrics.split(piece)) {
+        const width = metrics.width(part);
+        if (width === null) return null;
+        parts.push({ run: part, width });
+      }
+      const width = parts.reduce((sum, part) => sum + part.width, 0);
+      const before = current ? textOf(current.parts.map(({ run }) => run)) : "";
+      const breaks = HYPHENATED_END.test(before) && /^\p{L}/u.test(text);
       if (current && !current.blanks.length && !breaks) {
-        current.parts.push({ run: piece, width });
+        current.parts.push(...parts);
         current.width += width;
-      } else words.push({ parts: [{ run: piece, width }], width, gap: 0, blanks: [] });
+      } else words.push({ parts, width, gap: 0, blanks: [] });
     }
   }
   return words;
 }
-
-const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 /**
  * Breaks words that cannot fit on an empty line at grapheme boundaries.
@@ -203,22 +220,23 @@ export function fitLongWords(words: readonly Word[], width: number, metrics: Tex
     let parts: Word["parts"][number][] = [];
     let used = 0;
     for (const { run } of word.parts) {
-      for (const { segment } of graphemes.segment(run.text)) {
-        const last = parts.at(-1);
-        const same = last && sameRunStyle(last.run, run);
-        const piece = { ...run, text: same ? last.run.text + segment : segment };
+      let started = false;
+      for (const letter of lettersOf(run.text)) {
+        const last = started ? parts.at(-1) : undefined;
+        const piece = { ...run, text: (last?.run.text ?? "") + letter };
         const length = metrics.width(piece);
         if (length === null) return null;
-        const total = used + length - (same ? last.width : 0);
+        const total = used + length - (last?.width ?? 0);
+        started = true;
         if (total <= width) {
-          if (same) parts.pop();
+          if (last) parts.pop();
           parts.push({ run: piece, width: length });
           used = total;
           continue;
         }
         if (parts.length) fitted.push({ parts, width: used, gap: 0, blanks: [], continuesWord: true });
-        const next = { ...run, text: segment };
-        const advance = same ? metrics.width(next) : length;
+        const next = { ...run, text: letter };
+        const advance = last ? metrics.width(next) : length;
         if (advance === null || advance > width) return null;
         parts = [{ run: next, width: advance }];
         used = advance;

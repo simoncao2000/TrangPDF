@@ -75,7 +75,7 @@ const UNDERLINE = -2;
 const RUN_WITH_TRAILING_SPACE = -3;
 /** A line stretched or squeezed by more than this share of its height keeps its own writer. */
 const SCALE_TOLERANCE = 0.02;
-const RIGHT_TO_LEFT = /[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u;
+export const RIGHT_TO_LEFT = /[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u;
 const RUN_FAMILIES = { Helvetica: "sans", Times: "serif", Courier: "mono" } as const;
 /** How far (in points, both ways) switched-off objects are moved: well off any page. */
 const PARKING_OFFSET = -100_000;
@@ -1573,7 +1573,7 @@ export class PageTextObjects {
   /**
    * Measures words and spaces on scratch objects.
    * @param page The page with its prepared faces.
-   * @param faces The face of every word.
+   * @param faces The face of every letter.
    * @param fonts Font handles owned by this write.
    * @returns The widths; each is measured once.
    */
@@ -1591,6 +1591,7 @@ export class PageTextObjects {
       return value;
     };
     return {
+      split: (run) => faces.split(run),
       face: (run) => faces.resolve(run) ?? run,
       width: (run) => {
         const written = faces.resolve(run);

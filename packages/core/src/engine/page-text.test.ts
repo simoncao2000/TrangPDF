@@ -478,8 +478,9 @@ it("reports the first missing glyph and falls back from a document subset", asyn
   }).promise;
   expect(result.missingCharacter).toBe("Z");
   const [edited] = (await engine.call("getTextObjects", target).promise).slice(-1);
-  expect(edited?.text).toBe("ABZQ");
-  expect(edited?.runs?.[0]?.font).toMatchObject({ name: "Helvetica" });
+  expect(edited?.runs?.map(({ text }) => text)).toEqual(["AB", "ZQ"]);
+  expect(edited?.runs?.[0]?.font).toEqual(line.runs![0]!.font);
+  expect(edited?.runs?.[1]?.font).toMatchObject({ name: "Helvetica" });
   await engine.call("close", { docId: saved }).promise;
   await engine.call("close", { docId }).promise;
 });
@@ -537,14 +538,17 @@ it("fits missing subset glyphs at the saved baseline scale", async () => {
   const [source, next, reference] = await engine.call("getTextObjects", at).promise;
   const run = source!.runs![0]!;
   expect(await engine.call("checkPageTextFont", { ...at, run: { ...run, text: "Ti" } }).promise).toEqual({});
-  const text = reference!.text;
+  // None of these letters is in the subset. The reference shows them at their natural width.
+  const text = "CreeperPebbles";
+  const inReference = { ...at, id: reference!.id, editId: "reference", runs: [{ ...reference!.runs![0]!, text }] };
+  await engine.call("editPageText", inReference).promise;
   const result = await engine.call("editPageText", {
     ...at,
     id: source!.id,
     editId: "scaled",
     runs: [{ ...run, text }],
   }).promise;
-  expect(result.missingCharacter).toBe("M");
+  expect(result.missingCharacter).toBe("C");
   const { bytes } = await engine.call("assemble", { parts: [{ ...at, rotation: 0 }] }).promise;
   const [widths, referenceWidths] = await glyphWidths(bytes, [0, 2]);
   expect(widths).toHaveLength(text.length);
@@ -558,15 +562,15 @@ it("fits missing subset glyphs at the saved baseline scale", async () => {
   expect(edited!.runs![0]!.originalWidth).toBeCloseTo(edited!.bounds.width, 4);
   expect(edited!.text).toBe(text);
   expect(edited!.bounds.width / natural!.bounds.width).toBeCloseTo(0.8 * 0.9, 3);
-  // The next object starts at the pen position. Times-Roman advances total 10.775 em for this text.
+  // The next object starts at the pen position. Times-Roman advances total 6.276 em for this text.
   const advance = following!.runs![0]!.baseline!.x - edited!.runs![0]!.baseline!.x;
-  expect(Math.abs(advance / (10.775 * 10.1 * 0.72) - 1)).toBeLessThan(0.005);
+  expect(Math.abs(advance / (6.276 * 10.1 * 0.72) - 1)).toBeLessThan(0.005);
   expect(following!.runs![0]!.baseline!.x).toBeGreaterThan(next!.runs![0]!.baseline!.x);
-  expect(natural!.bounds).toEqual(reference!.bounds);
   expect(edited!.runs![0]!.font).toMatchObject({ name: "Times-Roman" });
   await engine.call("togglePageTextEdit", { ...at, editId: "scaled", applied: false }).promise;
+  await engine.call("togglePageTextEdit", { ...at, editId: "reference", applied: false }).promise;
   expect(await engine.call("getTextObjects", at).promise).toEqual([source!, next!, reference!]);
-  await engine.call("editPageText", { ...at, id: source!.id, editId: "short", runs: [{ ...run, text: "M" }] }).promise;
+  await engine.call("editPageText", { ...at, id: source!.id, editId: "short", runs: [{ ...run, text: "C" }] }).promise;
   const short = await engine.call("assemble", { parts: [{ ...at, rotation: 0 }] }).promise;
   const [shortWidths] = await glyphWidths(short.bytes, [0]);
   expect(shortWidths![0]! / referenceWidths![0]!).toBeCloseTo(0.8, 3);
