@@ -238,20 +238,19 @@ function trackingOf(lines: readonly HTMLElement[], fit: ItemFit, view: EditorVie
 /**
  * Sets flowing text the way the page writer will write it, so that it looks and wraps the same.
  * @param elements The elements that are on no original line.
- * @param fit How the page writer sets their item.
+ * @param fit How the page writer sets their item, when the page has text to tell it from.
  * @param view The editor's view.
  * @returns Nothing.
  */
 function setAsWritten(elements: readonly HTMLElement[], fit: DraftFit | undefined, view: EditorView): void {
-  if (!fit) return;
-  const squeeze = view.fixed ? 0 : fit.squeeze * view.scale;
+  const squeeze = view.fixed ? 0 : (fit?.squeeze ?? 0) * view.scale;
   for (const element of elements) {
     const { key, em } = styleOf(element, view.source);
-    const style = key === undefined ? undefined : fit.styles[key];
+    const space = (key === undefined ? undefined : fit?.styles[key])?.space ?? fit?.space;
     const spacing = Number(element.style.getPropertyValue(LETTER_SPACING));
-    const tracking = ((key === undefined ? undefined : fit.tracking?.[key]) ?? spacing) * em;
+    const tracking = ((key === undefined ? undefined : fit?.tracking?.[key]) ?? spacing) * em;
     const blank = blankWidth(fontOf(element));
-    const gap = style && blank !== undefined ? style.space * em - blank - tracking : 0;
+    const gap = space !== undefined && blank !== undefined ? space * em - blank - tracking : 0;
     element.style.letterSpacing = `${tracking}px`;
     element.style.wordSpacing = `${gap - squeeze}px`;
   }

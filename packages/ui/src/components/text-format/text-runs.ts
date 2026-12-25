@@ -174,16 +174,25 @@ export function editedPageTextRuns(state: EditorState, source: readonly TextRun[
  * @returns The node's runs.
  */
 export function $readPageTextRuns(parent: ElementNode, source: readonly TextRun[], defaults: RunStyle): TextRun[] {
-  return parent.getAllTextNodes().flatMap((node) => {
-    const text = node.getTextContent();
-    if (!text) return [];
-    const css = node.getStyle();
-    const style = readRunStyle(css, node, defaults);
-    const original = source[Number(getStyleObjectFromCSS(css)[SOURCE_RUN])];
-    if (!original) return runsForText(style, text);
-    const { bold, italic, underline, fontSize, color } = style;
-    return [{ ...original, bold, italic, underline, fontSize, color, text }];
-  });
+  return parent.getAllTextNodes().flatMap((node) => $nodeRuns(node, source, defaults));
+}
+
+/**
+ * Reads one text node, keeping the font identity of an original run.
+ * @param node The node.
+ * @param source The runs used to initialise the editor.
+ * @param defaults The style for text without declarations.
+ * @returns Its runs: more than one where a letter needs another font, none without text.
+ */
+export function $nodeRuns(node: TextNode, source: readonly TextRun[], defaults: RunStyle): TextRun[] {
+  const text = node.getTextContent();
+  if (!text) return [];
+  const css = node.getStyle();
+  const style = readRunStyle(css, node, defaults);
+  const original = source[Number(getStyleObjectFromCSS(css)[SOURCE_RUN])];
+  if (!original) return runsForText(style, text);
+  const { bold, italic, underline, fontSize, color } = style;
+  return [{ ...original, bold, italic, underline, fontSize, color, text }];
 }
 
 /**

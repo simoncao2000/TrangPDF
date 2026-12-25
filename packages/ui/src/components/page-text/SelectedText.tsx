@@ -90,6 +90,20 @@ interface SelectionMenuProps {
 }
 
 /**
+ * @param text The text to copy.
+ * @param html The same with its look, if it is known.
+ * @returns Once it is on the clipboard, without its look where the browser takes only plain text.
+ */
+async function writeClipboard(text: string, html: string | null | undefined): Promise<void> {
+  if (!html || typeof ClipboardItem === "undefined") return navigator.clipboard.writeText(text);
+  const item = new ClipboardItem({
+    "text/plain": new Blob([text], { type: "text/plain" }),
+    "text/html": new Blob([html], { type: "text/html" }),
+  });
+  return navigator.clipboard.write([item]).catch(() => navigator.clipboard.writeText(text));
+}
+
+/**
  * Copy, Highlight, Comment and Format for the selected text.
  * @param props The selection and where the menu's bottom-left corner goes.
  * @returns The menu.
@@ -115,7 +129,7 @@ function SelectionMenu({ selection, left, top, onFormat }: SelectionMenuProps) {
       .split("\n")
       .map((line) => line.trim())
       .join("\n");
-    void navigator.clipboard.writeText(text).then(
+    void writeClipboard(text, useTextSelection.getState().html?.()).then(
       () => showToast("Copied"),
       () => showToast("Couldn’t copy the text.", { tone: "error" }),
     );

@@ -171,6 +171,13 @@ it("tells a draft how wide the page writer sets an item", () => {
   const letters = "thetidewentoutandwewalkedhome".length;
   expect(Object.values(fit!.styles)).toEqual([{ letters: (letters * ADVANCE) / EM, space: ADVANCE / EM }]);
   expect(fit).toMatchObject({ slack: 1.5, squeeze: 0 });
+  expect(fit!.space).toBeUndefined();
+});
+
+it("tells a draft how wide blanks are in a line set with wide ones", () => {
+  const block = blockOf(PARAGRAPH, 13);
+  const items = block.items.map((item) => ({ ...item, source: item.source.map((line) => ({ ...line, space: 0.9 })) }));
+  expect(blockFit({ ...block, items }, METRICS)[0]!.space).toBe(0.9);
 });
 
 // Both new lines are a point wider than the column. Only the first has blanks enough to make up for it.

@@ -21,13 +21,10 @@ import { LexicalErrorBoundary } from "@lexical/react/LexicalErrorBoundary";
 import { RichTextPlugin } from "@lexical/react/LexicalRichTextPlugin";
 import { SelectionAlwaysOnDisplay } from "@lexical/react/LexicalSelectionAlwaysOnDisplay";
 import {
-  $getSelection,
-  $isRangeSelection,
   COMMAND_PRIORITY_HIGH,
   INSERT_LINE_BREAK_COMMAND,
   INSERT_PARAGRAPH_COMMAND,
   mergeRegister,
-  PASTE_COMMAND,
   type LexicalEditor,
 } from "lexical";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -37,6 +34,7 @@ import { documentChoiceId } from "../text-format/font-model";
 import { TEXT_OUTLINE_GAP, textFrameRect } from "../text-format/frame-edge";
 import { pageSides, scaleSides, textBoxRect, type Edges } from "../text-format/text-box-geometry";
 import { TextBoxFrame } from "../text-format/TextBoxFrame";
+import { copiedHtml } from "../text-format/copied-text";
 import { useTextBox, useTextGrowth, type PenOffset } from "../text-format/use-text-box";
 import { DraftBox } from "../text-format/DraftBox";
 import { registerEditFonts } from "../text-format/register-edit-fonts";
@@ -54,6 +52,7 @@ import { focusZoomFactor, TOUCH_POINTER_QUERY } from "./focus-zoom";
 import { useItemFits, useLineEdgeKeys, usePlacedCaret, useRevealOnTouch, useSourceFaces } from "./page-editor-hooks";
 import { PageTextControls } from "./PageTextControls";
 import { useBlockItems } from "./use-block-items";
+import { usePaste } from "./use-paste";
 
 /** What closing the editor asks for. */
 export interface BlockDraft {
@@ -108,6 +107,7 @@ export function TextDraft(props: TextDraftProps) {
         editorState: () => {
           $loadBlock(pieces, faceId, defaults);
         },
+        html: copiedHtml(source, defaults),
         onError: (error) => {
           throw error;
         },
@@ -141,12 +141,12 @@ function baselineOfCopy(paragraph: HTMLElement, host: HTMLElement, view: EditorV
 }
 
 /**
- * Makes Enter and pasted line breaks start a new paragraph, and pastes plain text only.
+ * Makes Enter start a new paragraph, with or without Shift.
  * @param editor The editor.
- * @param commitLine Given for a lone line: Enter commits it and pasted line breaks become spaces.
+ * @param commitLine Given for a lone line: Enter commits it.
  * @returns Nothing.
  */
-function usePlainParagraphs(editor: LexicalEditor, commitLine?: () => void): void {
+function useParagraphKeys(editor: LexicalEditor, commitLine?: () => void): void {
   useEffect(
     () =>
       mergeRegister(
@@ -160,30 +160,6 @@ function usePlainParagraphs(editor: LexicalEditor, commitLine?: () => void): voi
           () => {
             if (!commitLine) return false;
             queueMicrotask(commitLine);
-            return true;
-          },
-          COMMAND_PRIORITY_HIGH,
-        ),
-        editor.registerCommand(
-          PASTE_COMMAND,
-          (event) => {
-            if (!$isRangeSelection($getSelection()) || !("clipboardData" in event) || !event.clipboardData)
-              return false;
-            event.preventDefault();
-            const value = event.clipboardData.getData("text/plain").replaceAll("\0", "");
-            if (commitLine) {
-              $getSelection()!.insertText(value.replace(/\r\n?|\n/g, " "));
-              return true;
-            }
-            const lines = value.trimEnd().split(/\r\n?|\n/);
-            for (const [index, line] of lines.entries()) {
-              // Inserting a paragraph replaces the selection.
-              const selection = $getSelection();
-              if (!$isRangeSelection(selection)) break;
-              if (index) selection.insertParagraph();
-              const target = index ? $getSelection() : selection;
-              if ($isRangeSelection(target)) target.insertText(line);
-            }
             return true;
           },
           COMMAND_PRIORITY_HIGH,
@@ -413,7 +389,8 @@ function Draft({
 
   /** @returns Nothing. */
   const commitLine = useCallback(() => finish(true), [finish]);
-  usePlainParagraphs(editor, loneLine ? commitLine : undefined);
+  useParagraphKeys(editor, loneLine ? commitLine : undefined);
+  const paste = usePaste(editor, { session, pageId, oneLine: loneLine });
 
   const sized = shaped.fixedWidth ? blockEdges(shaped) : undefined;
   // Text that starts at the column's left never reaches further left; only centred and right aligned text does.
@@ -527,6 +504,7 @@ function Draft({
         pageId={pageId}
         revision={revision}
         box={JSON.stringify([offset, rect])}
+        paste={paste}
         finish={finish}
       />
     </div>

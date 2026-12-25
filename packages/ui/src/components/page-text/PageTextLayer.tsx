@@ -41,6 +41,7 @@ import { TOUCH_POINTER_QUERY } from "./focus-zoom";
 import { DraggedText } from "./DraggedText";
 import { PageTextEditor } from "./PageTextEditor";
 import { PhoneBlockControls } from "./PhoneBlockControls";
+import { paragraphsHtml } from "../text-format/copied-text";
 import { showPhoneParagraphStrip } from "../text-format/phone-format-dock";
 import { ParagraphFrame } from "./ParagraphFrame";
 import { SelectedText } from "./SelectedText";
@@ -49,6 +50,7 @@ import { useBlockSelection } from "./use-block-selection";
 import { readingOrder, selectionLineIds, spanIds, unionBounds } from "./line-range";
 import { useLineRangeGesture } from "./use-line-range-gesture";
 import { useSelectText } from "./use-select-text";
+import { selectedRuns } from "./selected-runs";
 import { useTextPaint } from "../viewer/page-paint";
 import { useTextDrag } from "./use-text-drag";
 
@@ -120,6 +122,15 @@ export function PageTextLayer({ page, zoom, width, height, onEmptyDoubleTap }: P
     () => (selection && !formatting ? selectionLineIds(objects, selection.rects, frame) : []),
     [selection, formatting, objects, frame],
   );
+  const setSelectionHtml = useTextSelection((state) => state.setHtml);
+  useEffect(() => {
+    if (!selection || !objects.length) return;
+    setSelectionHtml(() => {
+      const paragraphs = selectedRuns(selection, objects, units);
+      return paragraphs && paragraphsHtml(paragraphs);
+    });
+    return () => setSelectionHtml(null);
+  }, [objects, selection, setSelectionHtml, units]);
   const selectionBounds = useMemo(() => {
     if (!selection || formatting) return undefined;
     const lines = lineIds.length

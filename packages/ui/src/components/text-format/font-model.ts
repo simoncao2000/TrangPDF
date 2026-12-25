@@ -295,6 +295,11 @@ export async function activateLocalFont(
   return id;
 }
 
+/** @returns The id and name of every device font and font file in use. */
+export function localFontIds(): [id: string, name: string][] {
+  return [...localFaces].map(([id, { name }]) => [id, name]);
+}
+
 /**
  * Drops the browser face and cached bytes for a removed font file.
  * @param id The removed font file id.
@@ -360,6 +365,23 @@ export async function activateDocumentFont(
     session,
     unsubscribe,
   });
+}
+
+/**
+ * Makes one of the page's own fonts ready to show and to write with, also when the browser cannot use its program.
+ * @param font The font.
+ * @param activation The draft's page, session and lifetime.
+ * @returns The browser family id.
+ */
+export async function activatePageFont(
+  font: PageFont,
+  activation: { pageId: string; session: DocumentSession; signal: AbortSignal },
+): Promise<string> {
+  const choice = pageFontChoice(documentChoiceId(activation.session, activation.pageId, font.id), font);
+  await activateDocumentFont(choice, activation).catch(() =>
+    activateDocumentFont({ ...choice, document: { ...font, bytes: undefined, preview: undefined } }, activation),
+  );
+  return choice.id;
 }
 
 /**

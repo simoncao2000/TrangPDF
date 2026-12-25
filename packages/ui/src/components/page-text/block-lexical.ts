@@ -22,7 +22,7 @@ export const KEPT_LINE = "--pdf-line";
 /** Marks the blank an original line ends with. */
 export const LINE_END = "--pdf-line-end";
 /** Everything that holds a node on its original line. */
-const KEPT_STYLES = [KEPT_LINE, LINE_END, "white-space"];
+export const KEPT_STYLES = [KEPT_LINE, LINE_END, "white-space"];
 
 /** What the nodes of each original line looked like when the editor opened, by paragraph key. */
 type LoadedLines = ReadonlyMap<string, readonly (readonly string[])[]>;
@@ -127,8 +127,10 @@ function $releaseEditedLines(paragraph: ElementNode, lines: readonly (readonly s
   }
   for (const node of children.slice(start)) {
     if (!$isTextNode(node)) continue;
-    const style = getStyleObjectFromCSS(node.getStyle());
-    if (!KEPT_STYLES.some((name) => name in style)) continue;
+    const css = node.getStyle();
+    // Each changed node comes here for its whole paragraph, so after a long paste parsing every style takes seconds.
+    if (!css.includes(KEPT_LINE)) continue;
+    const style = getStyleObjectFromCSS(css);
     const rest = Object.entries(style).filter(([name]) => !KEPT_STYLES.includes(name));
     node.setStyle(rest.map(([name, value]) => `${name}: ${value};`).join(" "));
   }

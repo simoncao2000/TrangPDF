@@ -14,9 +14,13 @@ import { TextStyleMenu } from "../text-format/TextStyleMenu";
 import { useMenuPresence } from "../text-format/use-menu-presence";
 import { useTextPageColors } from "../text-format/use-text-page-colors";
 import { focusPageTextDraft, useTextStyle, type FormatToggle } from "../text-format/use-text-style";
+import { PasteOptions } from "./PasteOptions";
+import type { PasteChoice } from "./use-paste";
 
 /** A press this far (in pixels) from the box still puts the caret in its text. */
 const CARET_REACH = 24;
+/** The least room above the box for the bar, and for the bar with the paste options over it. */
+const BAR_ROOM = { alone: 54, withPaste: 98 };
 
 /**
  * The editable column is wider than its text, so a press in it may be well outside the box the user sees.
@@ -35,13 +39,14 @@ function isBesideBox(event: Event, root: HTMLElement | null): boolean {
 
 /**
  * Positions the shared text controls and keeps interactions with them inside the draft.
- * @param props The editor, page, revision and completion callback.
+ * @param props The editor, page, revision, the last paste and the completion callback.
  * @returns A floating bar on desktop or keyboard dock on phones.
  */
 export function PageTextControls({
   editor,
   pageId,
   revision,
+  paste,
   finish,
   box,
 }: {
@@ -50,6 +55,8 @@ export function PageTextControls({
   readonly editor: LexicalEditor;
   readonly pageId: string;
   readonly revision: number;
+  /** The text just pasted, while its look can still be chosen. */
+  readonly paste: PasteChoice | null;
   finish(keep: boolean): void;
 }) {
   const wide = useMediaQuery(WIDE_LAYOUT_QUERY);
@@ -157,6 +164,7 @@ export function PageTextControls({
           else finish(false);
         }}
       >
+        {paste && !panel && <PasteOptions {...paste} />}
         <PhoneFormatStrip
           style={style}
           panel={panel}
@@ -224,7 +232,7 @@ export function PageTextControls({
   }
 
   if (!anchor) return null;
-  const above = anchor.top >= 54;
+  const above = anchor.top >= (paste ? BAR_ROOM.withPaste : BAR_ROOM.alone);
   const left = Math.max(8, anchor.left);
   const top = above ? anchor.top - 10 : anchor.bottom + 10;
   return createPortal(
@@ -246,6 +254,11 @@ export function PageTextControls({
         else finish(false);
       }}
     >
+      {paste && (
+        <div className={`absolute left-0 ${above ? "bottom-full mb-1" : "top-full mt-1"}`}>
+          <PasteOptions {...paste} />
+        </div>
+      )}
       <FormatBar
         style={style}
         panel={panel}

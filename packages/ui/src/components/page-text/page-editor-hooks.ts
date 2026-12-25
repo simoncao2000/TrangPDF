@@ -12,12 +12,7 @@ import {
   type LexicalEditor,
 } from "lexical";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import {
-  activateDocumentFont,
-  documentChoiceId,
-  pageFontChoice,
-  releaseDocumentFonts,
-} from "../text-format/font-model";
+import { activatePageFont, releaseDocumentFonts } from "../text-format/font-model";
 import { getNextTextStyle, refreshTextStyle } from "../text-format/use-text-style";
 import type { DraftFit } from "./block-geometry";
 import { caretAtPoint, collapsedTextSelection } from "./caret-at-point";
@@ -83,17 +78,7 @@ export function useSourceFaces(session: DocumentSession, pageId: string, source:
         .then(async (fonts) => {
           if (controller.signal.aborted) return;
           await Promise.allSettled(
-            fonts
-              .filter(({ id }) => ids.has(id))
-              .map((font) => {
-                const choice = pageFontChoice(documentChoiceId(session, pageId, font.id), font);
-                return activateDocumentFont(choice, activation).catch(() =>
-                  activateDocumentFont(
-                    { ...choice, document: { ...font, bytes: undefined, preview: undefined } },
-                    activation,
-                  ),
-                );
-              }),
+            fonts.filter(({ id }) => ids.has(id)).map((font) => activatePageFont(font, activation)),
           );
         })
         .catch(() => undefined)
