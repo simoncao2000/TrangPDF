@@ -7,7 +7,7 @@ import { blockWords, lettersOf } from "../page-text/wrap-text";
 import { BlockFaces } from "./block-faces";
 import type { WrappedPdfiumModule } from "@embedpdf/pdfium";
 import { loadPdfium } from "./pdfium-loader";
-import { trimForm } from "./trim-form";
+import { trimCopy } from "./trim-copy";
 import {
   err,
   ok,
@@ -997,9 +997,13 @@ export class PdfiumEngine {
     for (let index = 0; index < this.pdfium.FPDF_GetPageCount(base.handle); index++)
       (wanted.has(index) ? kept : left).push(this.pdfium.EPDFDoc_GetPageObjectNumberByIndex(base.handle, index));
     const copy = this.saveCopy(base.handle);
-    if (!copy || (!left.length && !flatten)) return copy;
+    if (!copy) return null;
     try {
-      const trimmed = trimForm(copy, { kept, left, flatten });
+      const trimmed = trimCopy(copy, {
+        kept,
+        left,
+        flatten,
+      });
       if (!left.length || parts.every((part) => part.docId === docId)) return trimmed;
       // Imported pages keep references by number into their own file. PDFium then also writes the
       // objects of this file with those numbers, so the ones just taken out have to be gone before.
