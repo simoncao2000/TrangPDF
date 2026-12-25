@@ -117,6 +117,41 @@ for (const where of ["desktop", "phone gestures"]) {
     await expect.poll(async () => largestDifference(page, before, await page.screenshot({ clip }))).toBeLessThan(16);
   });
 
+  test(`${where}: a larger size spreads the lines, which stay as they were typed`, async ({ page }, info) => {
+    await openForEditing(page, await letter(info));
+    const home = await bounds(frameOf(page, VOLUNTEERS));
+    await openFrame(page, frameOf(page, VOLUNTEERS));
+    await page.keyboard.press("ControlOrMeta+a");
+    const size = page.getByRole("toolbar", { name: "Text formatting" }).getByRole("textbox", { name: "Font size" });
+    await size.focus();
+    await size.fill("22");
+    await size.press("Enter");
+    const outline = page.locator("[data-text-editor-outline]");
+    await expect.poll(async () => (await bounds(outline)).height).toBeGreaterThan(home.height * 2.5);
+    const open = await bounds(outline);
+    await editorOf(page).focus();
+    await commit(page);
+    const height = async () => (await frameOf(page, VOLUNTEERS).boundingBox())?.height ?? 0;
+    await expect.poll(height).toBeGreaterThan(home.height * 2);
+    const closed = await bounds(frameOf(page, VOLUNTEERS));
+    expect(Math.abs(closed.height - open.height)).toBeLessThan(3);
+    expect(Math.abs(closed.y - open.y)).toBeLessThan(3);
+  });
+
+  test(`${where}: an empty line between paragraphs is still there after closing`, async ({ page }, info) => {
+    await openForEditing(page, await letter(info));
+    await openFrame(page, frameOf(page, VOLUNTEERS));
+    await editorOf(page).press("ControlOrMeta+a");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("After an empty line");
+    const typed = await bounds(editorOf(page).locator("p").nth(2));
+    await commit(page);
+    const closed = await bounds(frameOf(page, /^Edit text: After an empty line/));
+    expect(Math.abs(closed.y + closed.height / 2 - (typed.y + typed.height / 2))).toBeLessThan(3);
+  });
+
   test(`${where}: a paragraph rewraps as one, undoes in one step and stays one after saving`, async ({
     page,
   }, info) => {
@@ -218,4 +253,15 @@ test("Home and End move the caret within its line and leave the page still", asy
   await expect(added).toBeFocused();
   await page.keyboard.type("Fresh words");
   await checkKeys(added, /^Fresh words$/);
+});
+
+test("typing in a justified paragraph changes no letter spacing", async ({ page }) => {
+  await openForEditing(page, corpus("text-blocks.pdf"));
+  await openFrame(page, page.getByRole("button", { name: /^Edit text: The survey crew/ }).first());
+  await page.keyboard.type("x");
+  const spacings = () =>
+    editorOf(page)
+      .locator("[data-lexical-text]")
+      .evaluateAll((runs) => runs.map((run) => Math.abs(parseFloat(getComputedStyle(run).letterSpacing) || 0)));
+  await expect.poll(async () => Math.max(...(await spacings()))).toBeLessThan(0.05);
 });

@@ -25,6 +25,7 @@ export {
   blockEdges,
   hasText,
   moveBlock,
+  pitchOf,
   resizeBlock,
   type BlockItem,
   type EditableBlock,

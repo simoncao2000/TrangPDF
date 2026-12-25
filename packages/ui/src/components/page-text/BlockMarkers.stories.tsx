@@ -17,7 +17,8 @@ function item(text: string): BlockItem {
   const style = { fontSize: 12, bold: false, italic: false, underline: false, color: { r: 0, g: 0, b: 0 } };
   const run: TextRun = { ...style, text, fontFamily: "Helvetica" };
   const marker = { run, x: 4 };
-  return { runs: [run], firstLeft: 20, restLeft: 20, align: "left", pitch: PITCH, spacing: PITCH, marker, source: [] };
+  const lines = { pitch: PITCH, fontSize: 12, spacing: PITCH, source: [] };
+  return { runs: [run], firstLeft: 20, restLeft: 20, align: "left", marker, ...lines };
 }
 
 const MARKERS = ["1.", "2.", "•"];
@@ -28,6 +29,7 @@ export const Default: Story = {
     <div className="bg-white relative h-24 w-40">
       <BlockMarkers
         items={new Map(MARKERS.map((text) => [text, item(text)]))}
+        pitch={PITCH}
         tops={new Map(MARKERS.map((text, index) => [text, index * PITCH * 1.5]))}
         scale={1.5}
         left={0}

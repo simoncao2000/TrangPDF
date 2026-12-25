@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import { editableBlock, itemsForKeys } from "./block-items";
-import { blockFit, layoutBlock, moveBlock, type BlockRewrite, type EditableBlock } from "./block-layout";
-import type { PageTextObject, TextRun } from "./page-text";
+import { blockFit, layoutBlock, moveBlock, pitchOf, type BlockRewrite, type EditableBlock } from "./block-layout";
+import { TEXT_RUN_LINE_HEIGHT, type PageTextObject, type TextRun } from "./page-text";
 import type { TextBlock } from "./text-blocks";
 import type { TextMetrics } from "./wrap-text";
 
@@ -201,4 +201,30 @@ it("sets a split-off paragraph like the one it came from", () => {
   const split = { ...second!, runs: [{ ...first!.runs[0]!, text: TOO_WIDE }] };
   const rewrite = layoutBlock({ ...block, items: [first!, split] }, METRICS);
   expect(written(rewrite)?.map(([text]) => text)).toEqual(["sea ran there", "longer", "shores"]);
+});
+
+/** @param fontSize The size of its text. @returns The first paragraph with all of its text in that size. */
+function sized(fontSize: number): EditableBlock {
+  const block = blockOf(PARAGRAPH, 13);
+  const [item] = block.items;
+  return { ...block, items: [{ ...item!, runs: item!.runs.map((piece) => ({ ...piece, fontSize })) }] };
+}
+
+it("spreads lines with larger letters and closes them with smaller ones", () => {
+  const baselines = (fontSize: number) => layoutBlock(sized(fontSize), METRICS)?.write.map((line) => line.baseline);
+  expect(baselines(2 * EM)).toEqual([100, 76, 52]);
+  expect(baselines(EM / 2)).toEqual([100, 94, 88]);
+});
+
+it("keeps lines apart after a large initial is deleted", () => {
+  const [item] = sized(EM).items;
+  expect(pitchOf({ ...item!, fontSize: 3 * EM })).toBeCloseTo(TEXT_RUN_LINE_HEIGHT * EM);
+});
+
+it("leaves an empty line where a paragraph has no text", () => {
+  const block = blockOf(PARAGRAPH, 13);
+  const [first, empty, last] = [...itemsForKeys(new Map([["a", block.items[0]!]]), ["a", "b", "c"]).values()];
+  const end = { ...last!, runs: [{ ...first!.runs[0]!, text: "at dusk" }] };
+  const rewrite = layoutBlock({ ...block, items: [first!, empty!, end] }, METRICS);
+  expect(written(rewrite)).toEqual([["at dusk", 0, 76 - 2 * 12]]);
 });

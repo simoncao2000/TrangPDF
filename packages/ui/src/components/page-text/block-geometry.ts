@@ -1,7 +1,7 @@
 /** Where a block's paragraphs and original lines sit inside its editor. */
 import { styleKey, type BlockItem, type EditableBlock, type ItemFit, type TextRun } from "@pdf-editor/core";
 import { blankWidth, fontOf } from "../text-format/text-ink";
-import { SOURCE_RUN } from "../text-format/text-runs";
+import { SOURCE_RUN, type RunStyle } from "../text-format/text-runs";
 import { KEPT_LINE, LINE_END } from "./block-lexical";
 
 /** Covers the rounding between the browser's widths and the page writer's when text wraps, in points. */
@@ -27,6 +27,8 @@ export interface EditorView {
   readonly fits: Map<BlockItem, DraftFit>;
   /** The runs the editor was seeded with. */
   readonly source: readonly TextRun[];
+  /** The style of text that names none. */
+  readonly defaults: RunStyle;
   /** The right edge of the column, in points, against the block's own left edge. */
   readonly right: number;
   /** The user sized the box: it wraps at exactly this width. */
@@ -124,12 +126,14 @@ function columnOf(item: BlockItem, { right, fixed, fits }: Pick<EditorView, "rig
  * @param item The item.
  * @param previous The item above it, if any.
  * @param at The block's left edge in PDF space and the editor's view.
+ * @param pitch The distance between its lines now, in points.
  * @returns The CSS of its paragraph.
  */
 export function itemStyle(
   item: BlockItem,
   previous: BlockItem | undefined,
   at: Pick<EditorView, "right" | "scale" | "fixed" | "fits"> & { readonly left: number },
+  pitch: number,
 ): string {
   const column = columnOf(item, at);
   const indent = item.align === "left" || item.align === "justify" ? item.firstLeft - item.restLeft : 0;
@@ -137,7 +141,7 @@ export function itemStyle(
     `margin: ${gapAbove(item, previous) * at.scale}px 0 0 ${(column.left - at.left) * at.scale}px;`,
     `width: ${column.width * at.scale}px;`,
     `text-indent: ${indent * at.scale}px;`,
-    `line-height: ${item.pitch * at.scale}px;`,
+    `line-height: ${pitch * at.scale}px;`,
     `text-align: ${item.align};`,
     // As the page writer does: in a bounded column a word wider than the column is broken.
     `overflow-wrap: ${at.fixed || item.fitWidth ? "anywhere" : "normal"};`,
@@ -258,12 +262,14 @@ function setAsWritten(elements: readonly HTMLElement[], fit: DraftFit | undefine
  * @param paragraph The paragraph's element.
  * @param item Its item.
  * @param view The editor's scale, turn and column, and what it learned about each item's face.
+ * @param pitch The distance between its lines now, in points; another one than the page's moves them all.
  * @returns The elements of each line that is still in place, top to bottom.
  */
 export function fitOriginalLines(
   paragraph: HTMLElement,
   item: BlockItem,
   view: EditorView,
+  pitch: number,
 ): (readonly HTMLElement[])[] {
   const { scale, fits } = view;
   const column = columnOf(item, view);
@@ -278,6 +284,9 @@ export function fitOriginalLines(
     const words = own.filter(({ style }) => !style.getPropertyValue(LINE_END));
     return words.length ? [{ line, index, words, end: own.find((element) => !words.includes(element)) }] : [];
   });
+  // The browser must not spread the blanks of a justified line while it is measured.
+  const { textAlign } = paragraph.style;
+  paragraph.style.textAlign = "left";
   const widths = lines.map(({ words }) =>
     words.reduce((sum, element) => sum + localRect(element, paragraph, view).width, 0),
   );
@@ -286,6 +295,7 @@ export function fitOriginalLines(
     const words = lines.flatMap((line) => line.words);
     fits.set(item, { ...fit, tracking: trackingOf(words, fit, view) });
   }
+  paragraph.style.textAlign = textAlign;
   if (view.rewrap) {
     setAsWritten(elements, fits.get(item), view);
     return [];
@@ -317,15 +327,16 @@ export function fitOriginalLines(
     else words.at(-1)!.style.marginRight = `${rest}px`;
   }
   const starts = lines.map(({ words }) => localRect(words[0]!, paragraph, view).x);
+  const moved = pitch !== item.pitch;
   for (const [at, { line, index, words }] of lines.entries()) {
-    const drift = item.source[0]!.baseline - index * item.pitch - line.baseline;
+    const drift = moved ? 0 : item.source[0]!.baseline - index * item.pitch - line.baseline;
     for (const { style } of words) {
       style.position = "relative";
       style.left = `${(line.left - column.left) * scale - starts[at]!}px`;
       style.top = `${drift * scale}px`;
     }
   }
-  return lines.map(({ words }) => words);
+  return moved ? [] : lines.map(({ words }) => words);
 }
 
 /**

@@ -222,9 +222,10 @@ function checkedBlock(block: EditableBlock): EditableBlock {
   let count = 0;
   let characters = 0;
   for (const item of block.items) {
-    const numbers = [item?.firstLeft, item?.restLeft, item?.pitch, item?.spacing, item?.marker?.x ?? 0];
+    const lefts = [item?.firstLeft, item?.restLeft, item?.marker?.x ?? 0];
+    const numbers = [...lefts, item?.pitch, item?.fontSize, item?.spacing];
     const lists = [item?.runs, item?.source].every(Array.isArray);
-    if (!numbers.every(Number.isFinite) || item.pitch <= 0 || !lists) throw invalidTextRuns();
+    if (!numbers.every(Number.isFinite) || item.pitch <= 0 || item.fontSize <= 0 || !lists) throw invalidTextRuns();
   }
   return mapBlockRuns(block, (run) => {
     const checked = checkedTextRun(run);

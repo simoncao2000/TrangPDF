@@ -5,8 +5,9 @@ import type { KeyedItems } from "./use-block-items";
 interface BlockMarkersProps {
   /** The item each editor paragraph carries, by paragraph key. */
   readonly items: KeyedItems;
-  /** Where each paragraph starts, in layout pixels. */
+  /** Where each paragraph's first line starts, in layout pixels, and how tall it counts, in points. */
   readonly tops: ReadonlyMap<string, number>;
+  readonly pitch: number;
   /** Layout pixels per point. */
   readonly scale: number;
   /** The block's left edge in PDF space. */
@@ -37,8 +38,8 @@ function markerStyle(run: TextRun, scale: number, faceId: (id: string) => string
  * @param props The items, their places and the font lookup.
  * @returns The markers, placed over the editor.
  */
-export function BlockMarkers({ items, tops, scale, left, faceId }: BlockMarkersProps) {
-  return [...items].map(([key, { marker, pitch }]) => {
+export function BlockMarkers({ items, tops, pitch, scale, left, faceId }: BlockMarkersProps) {
+  return [...items].map(([key, { marker }]) => {
     const top = tops.get(key);
     if (!marker || marker.bounds || marker.copyOf !== undefined || top === undefined) return null;
     return (

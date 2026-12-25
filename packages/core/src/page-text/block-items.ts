@@ -2,7 +2,7 @@
 import type { PdfRect } from "@pdf-editor/shared";
 import { lineClearance } from "./line-clearance";
 import { TEXT_RUN_LINE_HEIGHT, type PageTextObject, type TextRun } from "./page-text";
-import type { BlockItem, EditableBlock, ItemAlign, SourceLine } from "./block-layout";
+import { largestSize, type BlockItem, type EditableBlock, type ItemAlign, type SourceLine } from "./block-layout";
 import type { TextBlock, TextBlockLine } from "./text-blocks";
 import { baselineOf, BULLET, markerGlyphOf } from "./text-lines-merge";
 import { cutRuns, joinLines, mergeRuns, textOf, withoutOrigin } from "./wrap-text";
@@ -172,11 +172,13 @@ export function editableBlock(block: TextBlock, objects: readonly PageTextObject
     const edge = middle ? (column?.left ?? Math.min(...rows.map(({ left }) => left))) : undefined;
     const firstLeft = edge ?? head!.left;
     const flow = byId.get(head!.ids[0]!)?.flow;
+    const { runs } = joinLines(
+      rows.map((row) => row.runs),
+      rows.map(({ continuesWord }) => continuesWord),
+    );
     return {
-      runs: joinLines(
-        rows.map(({ runs }) => runs),
-        rows.map(({ continuesWord }) => continuesWord),
-      ).runs,
+      runs,
+      fontSize: largestSize(runs) || head!.em,
       firstLeft,
       // Without a marker to hang from, the later lines of a sized box start at its left edge.
       restLeft: edge ?? second?.left ?? (column && !head!.marker ? column.left : firstLeft),

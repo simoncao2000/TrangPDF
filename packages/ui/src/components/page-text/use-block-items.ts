@@ -1,16 +1,18 @@
-import { itemsForKeys, type BlockItem, type EditableBlock } from "@pdf-editor/core";
+import { itemsForKeys, pitchOf, type BlockItem, type EditableBlock } from "@pdf-editor/core";
 import type { EditorState, LexicalEditor } from "lexical";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { blockLeft, fitOriginalLines, itemStyle, originalHeight, showInk, type EditorView } from "./block-geometry";
-import { paragraphKeys } from "./block-lexical";
+import { editedItems, paragraphKeys } from "./block-lexical";
 
 /** The items the editor's paragraphs carry: by paragraph key, in paragraph order. */
 export type KeyedItems = ReadonlyMap<string, BlockItem>;
 
 /** Where the laid-out text ended up. */
 interface BlockLayout {
-  /** Where each paragraph starts, in layout pixels below the first. */
+  /** Where each paragraph's first line starts, in layout pixels below the first, were it as tall as that one. */
   readonly tops: ReadonlyMap<string, number>;
+  /** How tall the lines of the first paragraph are now, in points. */
+  readonly pitch: number;
   /** How much taller than the original the text is, in layout pixels. */
   readonly growth: number;
   /** How many original lines still show page pixels, by item. */
@@ -31,8 +33,8 @@ export interface BlockItemsView extends BlockLayout {
  * @param layout A layout.
  * @returns The same as plain data, to compare it by value.
  */
-function plain({ tops, growth, kept }: BlockLayout) {
-  return [[...tops], growth, [...kept.values()]];
+function plain({ tops, pitch, growth, kept }: BlockLayout) {
+  return [[...tops], pitch, growth, [...kept.values()]];
 }
 
 /**
@@ -48,6 +50,7 @@ export function useBlockItems(editor: LexicalEditor, block: EditableBlock, view:
   const originalTops = useRef(new Map<BlockItem, number>());
   const [layout, setLayout] = useState<BlockLayout>({
     tops: new Map(),
+    pitch: block.items[0]!.pitch,
     growth: 0,
     kept: new Map(),
     originalTops: new Map(),
@@ -67,27 +70,30 @@ export function useBlockItems(editor: LexicalEditor, block: EditableBlock, view:
       }
       const edges = { ...view, left: blockLeft(block) };
       const tops = new Map<string, number>();
+      const pitches = editedItems(state, latest.current, view).map(pitchOf);
       const kept = new Map<BlockItem, number>();
       let previous: BlockItem | undefined;
-      for (const [key, item] of latest.current) {
+      for (const [index, [key, item]] of [...latest.current].entries()) {
         const element = editor.getElementByKey(key);
         if (!element) continue;
         // An item split off by Enter is set like the one above it.
         const above = previous && view.fits.get(previous);
         if (above && !view.fits.has(item)) view.fits.set(item, above);
-        element.style.cssText = itemStyle(item, previous, edges);
-        const lines = fitOriginalLines(element, item, view);
+        const pitch = pitches[index]!;
+        element.style.cssText = itemStyle(item, previous, edges, pitch);
+        const lines = fitOriginalLines(element, item, view, pitch);
         for (const words of lines) showInk(words, true);
         kept.set(item, view.ready ? lines.length : item.source.length);
-        tops.set(key, element.offsetTop);
+        const top = element.offsetTop + ((pitch - pitches[0]!) * view.scale) / 2;
+        tops.set(key, top);
         if (originalTops.current.size < block.items.length && block.items.includes(item)) {
-          if (!originalTops.current.has(item)) originalTops.current.set(item, element.offsetTop / view.scale);
+          if (!originalTops.current.has(item)) originalTops.current.set(item, top / view.scale);
         }
         previous = item;
       }
       const height = editor.getRootElement()?.offsetHeight ?? 0;
       const growth = Math.max(0, Math.round(height - originalHeight(block.items) * view.scale));
-      const next = { tops, growth, kept, originalTops: originalTops.current };
+      const next = { tops, pitch: pitches[0]!, growth, kept, originalTops: originalTops.current };
       setLayout((before) => (JSON.stringify(plain(before)) === JSON.stringify(plain(next)) ? before : next));
     };
     reconcile(editor.getEditorState());

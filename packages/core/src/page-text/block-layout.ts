@@ -1,6 +1,13 @@
 /** An editable block of text, and where its lines go once it is written back. */
 import type { PdfPoint, PdfRect } from "@pdf-editor/shared";
-import { sameRunStyle, styleKey, type LineWrap, type PageTextObject, type TextRun } from "./page-text";
+import {
+  sameRunStyle,
+  styleKey,
+  TEXT_RUN_LINE_HEIGHT,
+  type LineWrap,
+  type PageTextObject,
+  type TextRun,
+} from "./page-text";
 import { baselineOf } from "./text-lines-merge";
 import {
   cutRuns,
@@ -43,8 +50,10 @@ export interface BlockItem {
   readonly fitWidth?: true;
   /** Ties its lines together on the page. */
   readonly flow?: string;
-  /** The distance between this item's own baselines. */
+  /** The distance between this item's own baselines while its largest letters have `fontSize`; see `pitchOf`. */
   readonly pitch: number;
+  /** The size of its largest letters as it was read. */
+  readonly fontSize: number;
   /** The distance from the previous item's last baseline to this item's first (unused for the first item). */
   readonly spacing: number;
   /** The list marker. Without an `id` it shares a fragment with the text, so rewriting that line rewrites it too. */
@@ -113,6 +122,8 @@ const ALIGN_SLACK_EM = 0.3;
 const SAME_BASELINE_EM = 0.1;
 /** Positions this close (in points) are the same. */
 const SAME_PLACE = 0.05;
+/** Font sizes this close (in points) are the same. */
+const SAME_SIZE = 0.01;
 /** A sized box wraps at its width; this much covers the arithmetic. */
 const ROUNDING = 0.01;
 
@@ -122,6 +133,34 @@ const ROUNDING = 0.01;
  */
 export function hasText(item: BlockItem): boolean {
   return item.runs.some(({ text }) => text.trim());
+}
+
+/**
+ * @param runs Styled text.
+ * @returns The size of its largest letters, or 0 when it has none.
+ */
+export function largestSize(runs: readonly TextRun[]): number {
+  return Math.max(0, ...runs.map(({ fontSize }) => fontSize));
+}
+
+/**
+ * @param item An item.
+ * @returns The distance between its baselines for the text it has now: lines spread and close up with its largest
+ * letters, but never closer than usual, as they would after a large initial is deleted.
+ */
+export function pitchOf({ runs, pitch, fontSize }: BlockItem): number {
+  const size = largestSize(runs);
+  if (!size || Math.abs(size - fontSize) < SAME_SIZE) return pitch;
+  return Math.max((pitch * size) / fontSize, Math.min(pitch, size * TEXT_RUN_LINE_HEIGHT));
+}
+
+/**
+ * @param item An item.
+ * @param above The item above it.
+ * @returns The distance from that item's last baseline to this one's first, for the text both have now.
+ */
+function spacingOf(item: BlockItem, above: BlockItem): number {
+  return item.spacing + (pitchOf(above) - above.pitch + pitchOf(item) - item.pitch) / 2;
 }
 
 /**
@@ -297,7 +336,7 @@ function slackOf(item: BlockItem, column: Column, metrics: TextMetrics): number 
   if (column.fixed) return ROUNDING;
   // A line that was set a little tighter than its face must still fit once it is measured by it.
   const tighter = item.source.map((line) => advanceOf(line, metrics) - (line.right - line.left));
-  return Math.max(item.fitWidth ? 0 : WRAP_SLACK_EM * (item.runs[0]?.fontSize ?? 0), ...tighter);
+  return Math.max(item.fitWidth ? 0 : WRAP_SLACK_EM * item.fontSize, ...tighter);
 }
 
 /** How much wider than its column an item's lines may be before they wrap, in points. */
@@ -463,15 +502,17 @@ function placeBlock(block: EditableBlock, metrics: TextMetrics, crowded: boolean
   const whole = !!block.resizedFrom;
   const column: Column = { right: block.right, fixed: !!block.fixedWidth, whole };
   const { left } = blockEdges(block);
-  let last: number | undefined;
+  let above: { readonly item: BlockItem; readonly baseline: number } | undefined;
   // An item split off by Enter is set like the one above it.
   let like = block.items[0]!;
   for (const [index, item] of block.items.entries()) {
     if (item.source.length) like = item;
-    const first: number = last === undefined ? block.baseline : last - item.spacing;
+    const first: number = above ? above.baseline - spacingOf(item, above.item) : block.baseline;
     const lines = hasText(item) ? wrapItem(item, column, metrics, like) : [];
     if (!lines) return null;
-    const baselines = baselinesOf(item, first, lines.length);
+    // A paragraph without text is an empty line.
+    const baselines = baselinesOf(item, first, Math.max(1, lines.length));
+    above = { item, baseline: baselines.at(-1)! };
     const still = Math.abs((item.source[0]?.baseline ?? first) - first) <= SAME_PLACE;
     // Lines the detector could not put back together by itself are tied, and then all of them carry the tie.
     // One line that became several has no spacing or edge of its own for the detector to go by.
@@ -479,7 +520,8 @@ function placeBlock(block: EditableBlock, metrics: TextMetrics, crowded: boolean
     const anew = !still || !lines.some(({ same }) => same);
     const wrapped = lines.length > 1 && (crowded || anew || item.source.length < 2);
     const tied = !item.flow && (column.fixed || !!item.fitWidth || wrapped);
-    const kept = new Set(still && !whole && !tied ? lines.flatMap(({ same }) => same ?? []) : []);
+    const spread = pitchOf(item) !== item.pitch;
+    const kept = new Set(still && !whole && !tied && !spread ? lines.flatMap(({ same }) => same ?? []) : []);
     // A bullet that stays where it is keeps its own object; its place in the box never changes by itself.
     const sideways = !!block.resizedFrom && Math.abs(left - block.resizedFrom.left) > SAME_PLACE;
     const marked = item.marker && (sideways || !still || !item.source.length || !lines.length);
@@ -508,7 +550,6 @@ function placeBlock(block: EditableBlock, metrics: TextMetrics, crowded: boolean
     }
     hide.push(...item.source.filter((line) => !kept.has(line)).flatMap(({ ids }) => ids));
     if (marked && item.marker!.id !== undefined && item.source.length) hide.push(item.marker!.id);
-    if (lines.length) last = baselines.at(-1)!;
   }
   return { write, hide };
 }
@@ -536,7 +577,7 @@ export function blockEdges(block: EditableBlock): { readonly left: number; reado
 }
 
 /**
- * Finds an item's baselines: the original ones while it stays in place, evenly spaced ones below and after a move.
+ * Finds an item's baselines: the original ones while its letters keep their size, and evenly spaced ones below.
  * @param item The item.
  * @param first Its first baseline now.
  * @param count How many lines it has now.
@@ -544,9 +585,10 @@ export function blockEdges(block: EditableBlock): { readonly left: number; reado
  */
 function baselinesOf(item: BlockItem, first: number, count: number): number[] {
   const shift = first - (item.source[0]?.baseline ?? first);
-  const known = item.source.map(({ baseline }) => baseline + shift);
-  const base = known.at(-1) ?? first + item.pitch;
-  return Array.from({ length: count }, (_, row) => known[row] ?? base - (row - known.length + 1) * item.pitch);
+  const pitch = pitchOf(item);
+  const known = pitch === item.pitch ? item.source.map(({ baseline }) => baseline + shift) : [];
+  const base = known.at(-1) ?? first + pitch;
+  return Array.from({ length: count }, (_, row) => known[row] ?? base - (row - known.length + 1) * pitch);
 }
 
 /**

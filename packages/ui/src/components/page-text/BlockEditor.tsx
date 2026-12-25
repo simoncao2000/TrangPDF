@@ -283,6 +283,7 @@ function Draft({
       rewrap,
       fits: fits ?? new Map(),
       source,
+      defaults,
     };
     const { runs } = letterRuns(firstLine?.runs ?? []);
     const unchanged = runs.length === source.length && runs.every(({ text }, index) => text === source[index]!.text);
@@ -297,10 +298,24 @@ function Draft({
         fit: (paragraph: HTMLElement) => fitEditorRuns(paragraph, ctx, metrics, firstLine.bounds.width * scale),
       },
     };
-  }, [scale, inflate, frame.rotation, ready, right, fixed, rewrap, fits, loneLine, firstLine, source, faceId]);
+  }, [
+    scale,
+    inflate,
+    frame.rotation,
+    ready,
+    right,
+    fixed,
+    rewrap,
+    fits,
+    loneLine,
+    firstLine,
+    source,
+    defaults,
+    faceId,
+  ]);
   useEffect(() => keepOriginalLines(editor), [editor]);
   const layout = useBlockItems(editor, editable, view);
-  const { items, latest, tops, growth, kept } = layout;
+  const { items, latest, tops, pitch, growth, kept } = layout;
   /** The lone line is still fitted to the page's own; once edited it flows like any paragraph. */
   const fitted = loneLine && !!kept.get(editable.items[0]!);
   const ink = blockInk({ block: editable, objects, frame, offset, layout, scale, resizeShift: textLeft - left });
@@ -314,7 +329,7 @@ function Draft({
       ? baselineOfCopy(paragraph as HTMLElement, text.current, view)
       : localRect(probe.current, text.current, view);
     text.current.style.top = `${baseline - mark.y - mark.height}px`;
-  }, [baseline, editor, fitted, view]);
+  }, [baseline, editor, fitted, pitch, view]);
   /** @param point The opening click in client pixels. @returns The index of the list item hit, if any. */
   const itemAt = useCallback(
     (point: ScreenPoint) => {
@@ -466,11 +481,7 @@ function Draft({
             finish(commit);
           }}
         >
-          <div
-            aria-hidden="true"
-            className="invisible absolute"
-            style={{ lineHeight: `${editable.items[0]!.pitch * scale}px` }}
-          >
+          <div aria-hidden="true" className="invisible absolute" style={{ lineHeight: `${pitch * scale}px` }}>
             <span ref={probe} className="inline-block size-0" />
           </div>
           <RichTextPlugin
@@ -488,7 +499,7 @@ function Draft({
             }
             ErrorBoundary={LexicalErrorBoundary}
           />
-          <BlockMarkers items={items} tops={tops} scale={scale} left={left} faceId={faceId} />
+          <BlockMarkers items={items} tops={tops} pitch={pitch} scale={scale} left={left} faceId={faceId} />
         </div>
         <TextBoxFrame
           ref={outlineRef}
