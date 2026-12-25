@@ -224,17 +224,27 @@ export function mapBlockRuns(block: EditableBlock, change: (run: TextRun) => Tex
 }
 
 /**
- * Finds how wide an item's blanks are: as its lines were set, or as the face draws them when that is the same. The
- * blanks of a justified line are stretched, so there the face goes first.
+ * @param item An item.
+ * @returns How wide the blanks of its lines were set, in ems, and whether the face's own width goes first: the blanks
+ * of a justified line are stretched, and a line may not tell.
+ */
+function setSpaceOf(item: BlockItem): { usual: number; plain: boolean } {
+  const spaced = item.source.filter(({ runs }) => /\S\s+\S/.test(textOf(runs)));
+  const spaces = spaced.flatMap(({ space }) => space ?? []);
+  return {
+    usual: median(spaces) ?? DEFAULT_SPACE_EM,
+    plain: item.align === "justify" || spaces.length * 2 <= spaced.length,
+  };
+}
+
+/**
+ * Finds how wide an item's blanks are: as its lines were set, or as the face draws them when that is the same.
  * @param item The item.
  * @param metrics The faces' widths.
  * @returns Tells how wide one blank of a run is.
  */
 function blanksOf(item: BlockItem, metrics: TextMetrics): (blanks: TextRun) => number {
-  const spaced = item.source.filter(({ runs }) => /\S\s+\S/.test(textOf(runs)));
-  const spaces = spaced.flatMap(({ space }) => space ?? []);
-  const usual = median(spaces) ?? DEFAULT_SPACE_EM;
-  const plain = item.align === "justify" || spaces.length * 2 <= spaced.length;
+  const { usual, plain } = setSpaceOf(item);
   return (blanks) => {
     const own = metrics.space(blanks);
     const set = usual * blanks.fontSize;
@@ -420,6 +430,8 @@ export interface StyleFit {
 export interface ItemFit extends WrapRoom {
   /** By `fitKey`. */
   readonly styles: Readonly<Record<string, StyleFit>>;
+  /** The advance of a blank in any other style, in ems, where the lines were not set with the face's own. */
+  readonly space?: number;
 }
 
 /**
@@ -446,7 +458,8 @@ export function blockFit(block: EditableBlock, metrics: TextMetrics): ItemFit[] 
       const space = blankWidth({ ...run, text: " " }) / run.fontSize;
       styles[fitKey(run)] = { letters: letters + width / run.fontSize, space };
     }
-    return { styles, ...roomOf(item, column, metrics) };
+    const { usual, plain } = setSpaceOf(item);
+    return { styles, ...(!plain && { space: usual }), ...roomOf(item, column, metrics) };
   });
 }
 

@@ -66,6 +66,7 @@ export {
   canEmbedLocalFont,
   canSubsetFont,
   fontName,
+  fontTable,
   MAX_FONT_BYTES,
   missingFontCharacter,
   validFontBytes,

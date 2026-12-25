@@ -7,7 +7,7 @@ import { addFontFile } from "./font-files";
 import { useEditorServices } from "../../editor/hooks";
 import {
   activateFont,
-  activateDocumentFont,
+  activatePageFont,
   activateLocalFont,
   BUNDLED_FONTS,
   bundledFontBytes,
@@ -292,12 +292,7 @@ export function FontPicker(props: FontPickerProps) {
       const context = { pageId, session, signal: controller.signal };
       const documentFont = row.font.document;
       if (pageText && documentFont) {
-        await activateDocumentFont(row.font, context).catch(() =>
-          activateDocumentFont(
-            { ...row.font, document: { ...documentFont, bytes: undefined, preview: undefined } },
-            context,
-          ),
-        );
+        await activatePageFont(documentFont, context);
         if (controller.signal.aborted) return;
         const { family, bold, italic: slanted } = documentFont.style;
         onPick({

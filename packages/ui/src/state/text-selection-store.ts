@@ -16,10 +16,15 @@ export interface PageTextSelection {
 
 export interface TextSelectionState {
   readonly selection: PageTextSelection | null;
+  /** Writes the selection as HTML with its look, once the page's text has been read. */
+  readonly html: (() => string | null) | null;
   select(selection: PageTextSelection | null): void;
+  setHtml(html: TextSelectionState["html"]): void;
 }
 
 export const useTextSelection = create<TextSelectionState>((set) => ({
   selection: null,
-  select: (selection) => set({ selection }),
+  html: null,
+  select: (selection) => set({ selection, html: null }),
+  setHtml: (html) => set({ html }),
 }));

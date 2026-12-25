@@ -2,6 +2,7 @@ import { TEXT_OUTLINE_GAP, textFrameRect } from "../text-format/frame-edge";
 import { screenBoxOf } from "../text-format/snap-guides";
 import { pageSides, scaleSides, textBoxRect } from "../text-format/text-box-geometry";
 import { TextBoxFrame } from "../text-format/TextBoxFrame";
+import { copiedHtml } from "../text-format/copied-text";
 import { penOffset, useTextBox, useTextGrowth } from "../text-format/use-text-box";
 import {
   CSS_PIXELS_PER_POINT,
@@ -19,14 +20,7 @@ import { ContentEditable } from "@lexical/react/LexicalContentEditable";
 import { LexicalErrorBoundary } from "@lexical/react/LexicalErrorBoundary";
 import { RichTextPlugin } from "@lexical/react/LexicalRichTextPlugin";
 import { SelectionAlwaysOnDisplay } from "@lexical/react/LexicalSelectionAlwaysOnDisplay";
-import {
-  $getSelection,
-  $isRangeSelection,
-  COMMAND_PRIORITY_HIGH,
-  INSERT_LINE_BREAK_COMMAND,
-  INSERT_PARAGRAPH_COMMAND,
-  PASTE_COMMAND,
-} from "lexical";
+import { COMMAND_PRIORITY_HIGH, INSERT_LINE_BREAK_COMMAND, INSERT_PARAGRAPH_COMMAND } from "lexical";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useEditorServices } from "../../editor/hooks";
 import { useMediaQuery } from "../../hooks/use-media-query";
@@ -48,6 +42,7 @@ import { markDraftSelection, useTextPaint } from "../viewer/page-paint";
 import { DraggedText } from "./DraggedText";
 import { PageTextControls } from "./PageTextControls";
 import { focusZoomFactor, TOUCH_POINTER_QUERY } from "./focus-zoom";
+import { usePaste } from "./use-paste";
 
 import { usePageTextObjects } from "../annotations/use-page-annotations";
 
@@ -92,6 +87,7 @@ export function PageTextEditor(props: PageTextEditorProps) {
         namespace: "ExistingPageText",
         theme: { text: { bold: "font-bold", italic: "italic", underline: "underline" } },
         editorState: () => $loadPageTextRuns(letters.runs, (id) => documentChoiceId(session, pageId, id)),
+        html: copiedHtml(letters.runs, defaults),
         onError: (error) => {
           throw error;
         },
@@ -253,22 +249,6 @@ function Draft({
   );
 
   useEffect(() => {
-    const paste = editor.registerCommand(
-      PASTE_COMMAND,
-      (event) => {
-        const selection = $getSelection();
-        if (!$isRangeSelection(selection) || !("clipboardData" in event) || !event.clipboardData) return false;
-        event.preventDefault();
-        selection.insertText(
-          event.clipboardData
-            .getData("text/plain")
-            .replace(/\r\n?|\n/g, " ")
-            .replaceAll("\0", ""),
-        );
-        return true;
-      },
-      COMMAND_PRIORITY_HIGH,
-    );
     /** @returns Whether the browser's Enter action was handled. */
     const enter = () => {
       queueMicrotask(() => finish(true));
@@ -277,11 +257,11 @@ function Draft({
     const lineBreak = editor.registerCommand(INSERT_LINE_BREAK_COMMAND, enter, COMMAND_PRIORITY_HIGH);
     const paragraph = editor.registerCommand(INSERT_PARAGRAPH_COMMAND, enter, COMMAND_PRIORITY_HIGH);
     return () => {
-      paste();
       lineBreak();
       paragraph();
     };
   }, [editor, finish]);
+  const paste = usePaste(editor, { session, pageId, oneLine: true });
 
   const rect = textBoxRect(
     { width: width * inflate, height: height * inflate },
@@ -369,6 +349,7 @@ function Draft({
         pageId={pageId}
         revision={revision}
         box={JSON.stringify([offset, rect])}
+        paste={paste}
         finish={finish}
       />
     </div>

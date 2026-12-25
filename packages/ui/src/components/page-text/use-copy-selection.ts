@@ -15,9 +15,11 @@ export function useCopySelection(): void {
 
   useEffect(() => {
     const onCopy = (event: ClipboardEvent) => {
-      const { selection } = useTextSelection.getState();
+      const { selection, html } = useTextSelection.getState();
       if (!selection || isTyping(document.activeElement) || !(window.getSelection()?.isCollapsed ?? true)) return;
       event.clipboardData?.setData("text/plain", selection.text);
+      const formatted = html?.();
+      if (formatted) event.clipboardData?.setData("text/html", formatted);
       event.preventDefault();
     };
     const onKeyDown = (event: KeyboardEvent) => {

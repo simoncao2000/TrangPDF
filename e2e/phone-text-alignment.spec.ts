@@ -517,7 +517,9 @@ test("editor startup preserves glyph widths for embedded TJ gaps", async ({ page
   await expect(run).toHaveCount(2);
   const replacement = run.first();
   await expect(replacement).toHaveCSS("font-family", /jet-brains-mono/);
-  await expect(replacement).toHaveCSS("word-spacing", "0px");
+  // The page writer keeps the line's gaps in any font; this one draws 600 units of them itself.
+  const swapped = await replacement.evaluate((piece) => parseFloat(getComputedStyle(piece).wordSpacing));
+  expect(swapped).toBeCloseTo(((800 - 600) / 1000) * size, 2);
   await expect(replacement).toHaveCSS("transform", "none");
   await expect(run.last()).toHaveCSS("word-spacing", `${spacing}px`);
 });
