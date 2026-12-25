@@ -1,3 +1,4 @@
+import { samples } from "../testing/corpus-pages";
 import { inflateSync } from "node:zlib";
 import { beforeAll, expect, it } from "bun:test";
 import { corpusFile, pdfiumWasm } from "../testing/fixtures";
@@ -27,14 +28,15 @@ function courierPage(stream: string): ArrayBuffer {
 }
 
 /**
- * Opens a document and lists its first page's text.
+ * Opens a document and lists the selected page’s text.
  * @param bytes The PDF.
+ * @param pageIndex Source page.
  * @returns The page address and its text regions.
  */
-function open(bytes: ArrayBuffer) {
+function open(bytes: ArrayBuffer, pageIndex = 0) {
   const opened = engine.open(bytes);
   if (!opened.ok) throw new Error(opened.error);
-  const at = { docId: opened.value.docId, pageIndex: 0 };
+  const at = { docId: opened.value.docId, pageIndex };
   return { at, texts: texts(at) };
 }
 
@@ -104,5 +106,5 @@ it("does not rewrite a page that was only looked at", () => {
 });
 
 it("still reads the corpus page whose word gaps are pen moves as one line", () => {
-  expect(open(corpusFile("latex-spaces.pdf")).texts).toHaveLength(1);
+  expect(open(corpusFile(samples.latex.file), samples.latex.pageIndex).texts).toHaveLength(1);
 });

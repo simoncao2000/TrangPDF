@@ -1,3 +1,4 @@
+import { samples } from "../packages/core/src/testing/corpus-pages";
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -15,6 +16,7 @@ import {
   palette,
   pinch,
   rendered,
+  singlePage,
   sign,
   stroke,
 } from "./helpers";
@@ -42,15 +44,16 @@ function compact(text: string) {
 }
 
 test("text round trip", async ({ page }, info) => {
-  for (const name of ["latex-spaces", "fonts-truetype-subset", "fonts-cid-unicode", "fonts-standard14"]) {
+  for (const sample of [samples.latex, samples.trueType, samples.cid, samples.standard]) {
+    const name = `${sample.file}-${sample.pageIndex + 1}`;
     await test.step(name, async () => {
       await page.goto("/app");
-      const source = corpus(name + ".pdf");
+      const source = await singlePage(info, sample);
       await openPdf(page, source);
       await palette(page, ">Edit text");
       const original = compact(await layer(page));
       const extracted = compact(inspectPdf(source).text);
-      const word = name === "fonts-cid-unicode" ? "Biển" : "Lighthouse";
+      const word = sample === samples.cid ? "Biển" : "Lighthouse";
       const edit = await editWord(page, word);
       const first = edit.before.match(/\p{L}[\p{L}\p{M}]*/u)![0];
       expect(original).toContain(first);
@@ -101,9 +104,9 @@ async function highlightTide(page: Page) {
 }
 
 test("flatten export in Quick Look and the app", async ({ page }, info) => {
-  await openPdf(page, corpus("form-all-fields.pdf"));
-  await page.getByLabel("full_name", { exact: true }).fill("Ada Harbour");
-  await page.getByLabel("contact", { exact: true }).check();
+  await openPdf(page, await singlePage(info, samples.fields));
+  await page.getByLabel("all_full_name", { exact: true }).fill("Ada Harbour");
+  await page.getByLabel("all_contact", { exact: true }).check();
   await sign(page, false);
   await palette(page, ">Select");
   await expect(page.locator('[data-annotation][aria-label="Signature"]')).toHaveCount(1);
@@ -123,7 +126,7 @@ test("flatten export in Quick Look and the app", async ({ page }, info) => {
   await page.goto("/app");
   await openPdf(page, path);
   const png = (await readFile(path + ".png")).toString("base64");
-  const samples = await (
+  const inkSamples = await (
     await rendered(page)
   ).evaluate(async (app: HTMLCanvasElement, data) => {
     const image = new Image();
@@ -153,7 +156,7 @@ test("flatten export in Quick Look and the app", async ({ page }, info) => {
       });
     });
   }, png);
-  for (const areas of samples) for (const ink of areas) expect(ink).toBeGreaterThan(2);
+  for (const areas of inkSamples) for (const ink of areas) expect(ink).toBeGreaterThan(2);
 });
 
 test("1000 pages, scroll and zoom", async ({ page }, info) => {

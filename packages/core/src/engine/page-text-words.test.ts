@@ -2,6 +2,7 @@
  * A line of a font whose space has no width, as pdfTeX writes them. Earlier versions of the app wrote such a line one
  * marked object per word, and files saved that way must still open, move and be edited as one line.
  */
+import { samples } from "../testing/corpus-pages";
 import { beforeEach, expect, it } from "bun:test";
 import { editableBlock } from "../page-text/block-items";
 import type { PageTextObject } from "../page-text/page-text";
@@ -17,14 +18,14 @@ let engine: EngineClient;
 let at: { docId: string; pageIndex: number };
 let line: PageTextObject;
 
-/** @param docId An open document. @returns The lines of its first page. */
+/** @param docId An open document. @returns The lines of its selected page. */
 const lines = (docId = at.docId): Promise<PageTextObject[]> =>
-  engine.call("getTextObjects", { docId, pageIndex: 0 }).promise;
+  engine.call("getTextObjects", { docId, pageIndex: docId === at.docId ? at.pageIndex : 0 }).promise;
 
 beforeEach(async () => {
   engine = await createTestEngine();
-  const { docId } = await engine.call("open", { source: { bytes: corpusFile("text-word-marks.pdf") } }).promise;
-  at = { docId, pageIndex: 0 };
+  const { docId } = await engine.call("open", { source: { bytes: corpusFile(samples.marks.file) } }).promise;
+  at = { docId, pageIndex: samples.marks.pageIndex };
   [line] = (await lines()) as [PageTextObject];
 });
 

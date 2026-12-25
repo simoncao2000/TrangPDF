@@ -1,3 +1,4 @@
+import { samples } from "../testing/corpus-pages";
 import { beforeAll, expect, it } from "bun:test";
 import labels from "../../../../test-corpus/text-blocks.json";
 import { corpusFile, pdfiumWasm } from "../testing/fixtures";
@@ -5,13 +6,13 @@ import { PdfiumEngine } from "../engine/pdfium-engine";
 import type { PageTextObject } from "./page-text";
 import { detectTextBlocks, type BlockChoices } from "./text-blocks";
 
-const PAGES = ["paper", "tables", "invoice", "slide", "letter"];
+const PAGES = ["paper", "tables", "invoice", "slide", "letter"] as const;
 let engine: PdfiumEngine;
 let docId: string;
 
 beforeAll(async () => {
   engine = await PdfiumEngine.create(pdfiumWasm());
-  const opened = engine.open(corpusFile("text-blocks.pdf"));
+  const opened = engine.open(corpusFile(samples.paper.file));
   if (!opened.ok) throw new Error(opened.error);
   docId = opened.value.docId;
 });
@@ -38,14 +39,15 @@ function blocksOf(objects: readonly PageTextObject[], choices?: BlockChoices): s
     .sort();
 }
 
-for (const [index, name] of PAGES.entries()) {
+for (const name of PAGES) {
+  const index = samples[name].pageIndex;
   it(`finds the labelled blocks of the ${name}`, () => {
     expect(blocksOf(objectsOf(index))).toEqual(labels[index]!.map((lines) => lines.join("\n")).sort());
   });
 }
 
 it("follows the user's own joins and splits", () => {
-  const objects = objectsOf(0);
+  const objects = objectsOf(samples.paper.pageIndex);
   const blocks = detectTextBlocks(objects);
   const paragraph = blocks.find(({ lines }) => lines.length > 3)!;
   const [first, second] = blocks.filter(({ lines }) => lines.length === 1);
@@ -185,7 +187,7 @@ it("wraps a labelled entry within its own lines, not under the next column", () 
 });
 
 it("keeps recorded groups while one of them is dragged over another", () => {
-  const objects = objectsOf(4);
+  const objects = objectsOf(samples.letter.pageIndex);
   const blocks = detectTextBlocks(objects);
   const choices = {
     apart: new Set(blocks.filter(({ lines }) => lines.length < 2).flatMap(({ lineIds }) => lineIds)),

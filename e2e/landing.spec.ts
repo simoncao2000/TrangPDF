@@ -226,7 +226,7 @@ test("landing direct editor visit opens the document picker", async ({ page }) =
 
 for (const [file, title] of [
   ["damaged.pdf", /PDF is damaged/],
-  ["encrypted-aes256.pdf", /is locked/],
+  ["encrypted.pdf", /is locked/],
 ] as const) {
   test(`landing handoff shows the editor dialog for ${file}`, async ({ page }) => {
     await page.goto("/");

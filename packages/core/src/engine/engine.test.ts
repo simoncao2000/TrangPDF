@@ -1,4 +1,5 @@
 /** End-to-end protocol tests: EngineClient → engine host → real PDFium, over an in-memory transport. */
+import { samples } from "../testing/corpus-pages";
 import { beforeAll, describe, expect, it } from "bun:test";
 import { blankPagePdf } from "../document/blank-page";
 import { pageSizeOf } from "../geometry/coordinates";
@@ -86,7 +87,7 @@ describe("engine protocol", () => {
   });
 
   it("asks for a password, rejects a wrong one, then opens from the bytes it kept", async () => {
-    const first = await openFailure("encrypted-harbour.pdf");
+    const first = await openFailure("encrypted.pdf");
     expect(first.code).toBe("password-required");
     expect(first.lockedId).toBeTruthy();
 
@@ -179,8 +180,16 @@ describe("assemble (save pipeline)", () => {
     ["blank page in a rotated tree", ["rotated", "blank", 0, 0], { rotation: 0, width: 792, height: 612 }],
     ["unrotated merge in a rotated tree", ["rotated", "text", 0, 0], { rotation: 0, width: 612, height: 792 }],
     ["merge with an extra turn", ["rotated", "text", 0, 90], { rotation: 90, width: 792, height: 612 }],
-    ["merge with its own rotation", ["rotated", "rotated", 3, 0], { rotation: 270, width: 792, height: 612 }],
-    ["merge with an inherited rotation", ["text", "rotated", 4, 0], { rotation: 90, width: 792, height: 612 }],
+    [
+      "merge with its own rotation",
+      ["rotated", "rotated", samples.threeQuarter.pageIndex, 0],
+      { rotation: 270, width: 792, height: 612 },
+    ],
+    [
+      "merge with an inherited rotation",
+      ["text", "rotated", samples.inherited.pageIndex, 0],
+      { rotation: 90, width: 792, height: 612 },
+    ],
     ["blank page in a cropped tree", ["cropped", "blank", 0, 0], { rotation: 0, width: 792, height: 612 }],
     ["merge with an inherited crop", ["rotated", "cropped", 0, 0], { rotation: 0, width: 490, height: 680 }],
   ] as const)(
@@ -194,7 +203,7 @@ describe("assemble (save pipeline)", () => {
     async (_name, input, expected) => {
       const [baseFile, foreignFile, pageIndex, rotation] = input;
       const fixtures = {
-        rotated: corpusFile("pages-rotated.pdf"),
+        rotated: corpusFile(samples.upright.file),
         text: corpusFile("text.pdf"),
         blank: blankPagePdf({ width: 792, height: 612 }),
         cropped: inheritedCropPdf(),
@@ -219,9 +228,7 @@ describe("assemble (save pipeline)", () => {
   );
 
   it("keeps an encrypted file encrypted when building, and verifies it with its password", async () => {
-    const first = await rejection(
-      engine.call("open", { source: { bytes: corpusFile("encrypted-harbour.pdf") } }).promise,
-    );
+    const first = await rejection(engine.call("open", { source: { bytes: corpusFile("encrypted.pdf") } }).promise);
     const opened = await engine.call("open", { source: { lockedId: first.lockedId! }, password: "harbour" }).promise;
     const { bytes } = await engine.call("assemble", { parts: [{ docId: opened.docId, pageIndex: 1, rotation: 0 }] })
       .promise;
@@ -239,4 +246,23 @@ describe("assemble (save pipeline)", () => {
     );
     expect(error.code).toBe("unknown-document");
   });
+});
+
+it("reads rotated, cropped and extreme page sizes from an object stream and the latest revision", async () => {
+  const { docId, pages } = await engine.call("open", { source: { bytes: corpusFile(samples.upright.file) } }).promise;
+  try {
+    expect(pages.map(({ rotation }) => rotation)).toEqual([0, 90, 180, 270, 90, 0, 0, 0, 0, 0, 0]);
+    expect(pages[samples.crop.pageIndex]?.cropBox).toEqual({ x: 36, y: 48, width: 504, height: 672 });
+    expect(pages.slice(samples.a4.pageIndex).map(({ cropBox }) => [cropBox.width, cropBox.height])).toEqual([
+      [595, 842],
+      [612, 792],
+      [842, 1191],
+      [100, 100],
+      [792, 612],
+    ]);
+    const lines = await engine.call("getTextObjects", { docId, pageIndex: samples.landscape.pageIndex }).promise;
+    expect(lines.map(({ text }) => text)).toEqual(["Revision 1"]);
+  } finally {
+    await engine.call("close", { docId }).promise;
+  }
 });

@@ -1,4 +1,5 @@
 /** Editing and adding a page's own text through the engine, on a page with two lines of Helvetica. */
+import { samples } from "../testing/corpus-pages";
 import { beforeAll, describe, expect, it } from "bun:test";
 import { init } from "@embedpdf/pdfium";
 import { PdfiumHeap } from "./pdfium-heap";
@@ -446,8 +447,8 @@ it("reopens a line with both its original run and the newly inserted run", async
 });
 
 it("fits missing subset glyphs at the saved baseline scale", async () => {
-  const { docId } = await engine.call("open", { source: { bytes: corpusFile("fonts-subset-edit.pdf") } }).promise;
-  const at = { docId, pageIndex: 0 };
+  const { docId } = await engine.call("open", { source: { bytes: corpusFile(samples.subset.file) } }).promise;
+  const at = { docId, pageIndex: samples.subset.pageIndex };
   const [source, next, reference] = await engine.call("getTextObjects", at).promise;
   const run = source!.runs![0]!;
   expect(await engine.call("checkPageTextFont", { ...at, run: { ...run, text: "Ti" } }).promise).toEqual({});
@@ -470,7 +471,7 @@ it("fits missing subset glyphs at the saved baseline scale", async () => {
     expect(width / referenceWidths![index]!).toBeCloseTo(0.72, 3);
   }
   const saved = (await engine.call("open", { source: { bytes } }).promise).docId;
-  const [edited, following, natural] = await engine.call("getTextObjects", { ...at, docId: saved }).promise;
+  const [edited, following, natural] = await engine.call("getTextObjects", { docId: saved, pageIndex: 0 }).promise;
   expect(run.originalWidth).toBeCloseTo(source!.bounds.width, 4);
   expect(edited!.runs![0]!.originalWidth).toBeCloseTo(edited!.bounds.width, 4);
   expect(edited!.text).toBe(text);
@@ -495,16 +496,17 @@ it("fits missing subset glyphs at the saved baseline scale", async () => {
  * Reads glyph boxes from the two comparison objects in the saved fixture.
  * @param bytes The saved document.
  * @param indexes The page object indexes to compare.
+ * @param pageIndex Source page.
  * @returns Ink widths in character order for each object.
  */
-async function glyphWidths(bytes: ArrayBuffer, indexes: number[]) {
+async function glyphWidths(bytes: ArrayBuffer, indexes: number[], pageIndex = 0) {
   const pdfium = await init({ wasmBinary: pdfiumWasm() });
   pdfium.PDFiumExt_Init();
   const heap = new PdfiumHeap(pdfium);
   return heap.withBuffer(bytes.byteLength, (ptr) => {
     pdfium.pdfium.HEAPU8.set(new Uint8Array(bytes), ptr);
     const doc = pdfium.FPDF_LoadMemDocument(ptr, bytes.byteLength, "");
-    const page = pdfium.FPDF_LoadPage(doc, 0);
+    const page = pdfium.FPDF_LoadPage(doc, pageIndex);
     const text = pdfium.FPDFText_LoadPage(page);
     try {
       return indexes.map((index) =>
@@ -528,13 +530,15 @@ async function glyphWidths(bytes: ArrayBuffer, indexes: number[]) {
 }
 
 it("preserves the exact glyph widths of latex-spaces through an engine save", async () => {
-  const original = corpusFile("latex-spaces.pdf");
-  const expected = await glyphWidths(original, [0]);
+  const original = corpusFile(samples.latex.file);
+  const expected = await glyphWidths(original, [0], samples.latex.pageIndex);
   const { docId } = await engine.call("open", { source: { bytes: original } }).promise;
   try {
-    const [line] = await engine.call("getTextObjects", { docId, pageIndex: 0 }).promise;
+    const [line] = await engine.call("getTextObjects", { docId, pageIndex: samples.latex.pageIndex }).promise;
     expect(line!.text).toBe("Dean List 7 times recipient");
-    const { bytes } = await engine.call("assemble", { parts: [{ docId, pageIndex: 0, rotation: 0 }] }).promise;
+    const { bytes } = await engine.call("assemble", {
+      parts: [{ docId, pageIndex: samples.latex.pageIndex, rotation: 0 }],
+    }).promise;
     expect(expected[0]!.length).toBeGreaterThan(20);
     expect(await glyphWidths(bytes, [0])).toEqual(expected);
   } finally {

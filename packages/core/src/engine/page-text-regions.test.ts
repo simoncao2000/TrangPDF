@@ -1,3 +1,4 @@
+import { samples } from "../testing/corpus-pages";
 import { beforeAll, describe, expect, it } from "bun:test";
 import { editableBlock } from "../page-text/block-items";
 import type { EditableBlock } from "../page-text/block-layout";
@@ -717,7 +718,7 @@ it("sends a horizontally scaled line to the line writer", () => {
 });
 
 it("sends a right-to-left line to the line writer", () => {
-  const at = { docId: value(engine.open(corpusFile("text-rtl-arabic.pdf"))).docId, pageIndex: 0 };
+  const at = { docId: value(engine.open(corpusFile(samples.arabic.file))).docId, pageIndex: samples.arabic.pageIndex };
   const lines = value(engine.getTextObjects(at)).filter(({ text }) => /\p{Script=Arabic}/u.test(text));
   expect(lines.length).toBeGreaterThan(0);
   expect(lines.every(({ lineWriterOnly }) => lineWriterOnly)).toBe(true);

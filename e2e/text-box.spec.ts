@@ -1,3 +1,4 @@
+import { samples } from "../packages/core/src/testing/corpus-pages";
 import { execFileSync } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { expect, test, type Page, type TestInfo } from "playwright/test";
@@ -203,8 +204,8 @@ function suite(where: string) {
   });
 
   for (const [file, name, stays] of [
-    ["text-blocks.pdf", "Shifting Shores: Ten Seasons of Tide Counts", "middle"],
-    ["text-blocks.pdf", "L. Nguyen and M. Tran", "middle"],
+    [samples.paper.file, "Shifting Shores: Ten Seasons of Tide Counts", "middle"],
+    [samples.paper.file, "L. Nguyen and M. Tran", "middle"],
     ["text.pdf", "Tide tables for the headland", "start"],
   ] as const) {
     test(`${where}: the frame of "${name}" stays as it is when the box closes`, async ({ page }) => {
@@ -358,8 +359,8 @@ suite("desktop");
 suite("phone gestures");
 
 for (const { kind, file, text, points } of [
-  { kind: "line", file: "text-spaced.pdf", text: "Loose letters", points: "30" },
-  { kind: "paragraph", file: "text-blocks.pdf", text: "The survey crew", points: "18" },
+  { kind: "line", file: samples.spacing, text: "Loose letters", points: "30" },
+  { kind: "paragraph", file: samples.paper, text: "The survey crew", points: "18" },
   { kind: "list item", file: null, text: "Listed words", points: "30" },
   { kind: "turned line", file: null, text: "Turned words", points: "30" },
 ]) {
@@ -379,7 +380,7 @@ for (const { kind, file, text, points } of [
       const { width, height } = await bounds(target);
       return Math.min(width, height);
     };
-    await openForEditing(page, file ? corpus(file) : await blankLines(info));
+    await openForEditing(page, file ? corpus(file.file) : await blankLines(info), file?.pageIndex);
     // Not by role: other paragraphs start alike, and this one is away until its change is read back.
     const frame = page.locator(`[aria-label^="Edit text: "][aria-label*="${text}"]`).first();
     const home = await thickness(frame);

@@ -15,9 +15,9 @@ import { createMemoryHistory, EditorProvider, EditorRouter, type EditorServices 
 import { useEffect, useState, type ReactNode } from "react";
 import threePages from "../../../test-corpus/three-pages.pdf?url";
 import textPdf from "../../../test-corpus/text.pdf?url";
-import paragraphsPdf from "../../../test-corpus/text-blocks.pdf?url";
+import paragraphsPdf from "../../../test-corpus/text-layouts.pdf?url";
 import formPdf from "../../../test-corpus/form.pdf?url";
-import encryptedPdf from "../../../test-corpus/encrypted-harbour.pdf?url";
+import encryptedPdf from "../../../test-corpus/encrypted.pdf?url";
 import { useAnnotationUi } from "../src/state/annotation-store";
 import { useTextSelection } from "../src/state/text-selection-store";
 import { useViewer } from "../src/state/viewer-store";

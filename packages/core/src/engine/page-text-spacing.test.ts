@@ -1,4 +1,5 @@
 /** Lines whose letters or words are set apart keep that when they are edited, restyled and saved. */
+import { samples } from "../testing/corpus-pages";
 import { beforeEach, describe, expect, it } from "bun:test";
 import type { TextRun } from "@pdf-editor/shared";
 import { editableBlock } from "../page-text/block-items";
@@ -17,7 +18,7 @@ let at: { docId: string; pageIndex: number };
 
 /** @param docId An open document. @returns The lines of its page. */
 const lines = (docId = at.docId): Promise<PageTextObject[]> =>
-  engine.call("getTextObjects", { docId, pageIndex: 0 }).promise;
+  engine.call("getTextObjects", { docId, pageIndex: docId === at.docId ? at.pageIndex : 0 }).promise;
 
 /**
  * @param word A word.
@@ -25,7 +26,12 @@ const lines = (docId = at.docId): Promise<PageTextObject[]> =>
  * @returns Where the word starts and ends, wherever it is on the page.
  */
 async function find(word: string, docId = at.docId): Promise<{ left: number; right: number }[]> {
-  const found = await engine.call("findText", { docId, pageIndexes: [0], query: word, limit: 9 }).promise;
+  const found = await engine.call("findText", {
+    docId,
+    pageIndexes: [docId === at.docId ? at.pageIndex : 0],
+    query: word,
+    limit: 9,
+  }).promise;
   return found.map(({ rects: [rect] }) => ({ left: rect!.x, right: rect!.x + rect!.width }));
 }
 
@@ -50,8 +56,8 @@ async function reopened(): Promise<string> {
 beforeEach(async () => {
   edits = 0;
   engine = await createTestEngine();
-  const { docId } = await engine.call("open", { source: { bytes: corpusFile("text-spaced.pdf") } }).promise;
-  at = { docId, pageIndex: 0 };
+  const { docId } = await engine.call("open", { source: { bytes: corpusFile(samples.spacing.file) } }).promise;
+  at = { docId, pageIndex: samples.spacing.pageIndex };
 });
 
 describe.each([

@@ -1,11 +1,22 @@
+import { samples } from "../packages/core/src/testing/corpus-pages";
 import { devices, expect, test, type Locator, type Page } from "playwright/test";
-import { TEXT_GAP, bounds, caretInsideWord, corpus, expectTouchControls, openPdf, palette, rendered } from "./helpers";
+import {
+  TEXT_GAP,
+  bounds,
+  caretInsideWord,
+  corpus,
+  expectTouchControls,
+  openPdf,
+  palette,
+  rendered,
+  singlePage,
+} from "./helpers";
 
 /** `embedded` counts the document faces the line is set in. */
 const fixtures = [
-  { name: "fonts-truetype-subset", line: /^Edit text: Harbour/, baseline: 152, embedded: 6 },
-  { name: "fonts-standard14", line: /^Edit text: Courier$/, baseline: 62, embedded: 0 },
-  { name: "fonts-cid-unicode", line: /^Edit text: Tiếng/, baseline: 152, embedded: 1 },
+  { name: "fonts-truetype-subset", sample: samples.trueType, line: /^Edit text: Harbour/, baseline: 152, embedded: 6 },
+  { name: "fonts-standard14", sample: samples.standard, line: /^Edit text: Courier$/, baseline: 62, embedded: 0 },
+  { name: "fonts-cid-unicode", sample: samples.cid, line: /^Edit text: Tiếng/, baseline: 152, embedded: 1 },
 ] as const;
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
@@ -19,9 +30,9 @@ async function zoomTo(page: Page, zoom: number) {
   }
 }
 
-for (const { name, line, baseline, embedded } of fixtures) {
+for (const { name, sample, line, baseline, embedded } of fixtures) {
   for (const zoom of [0.5, 1]) {
-    test(`phone gestures align PDF text in ${name} at ${zoom * 100}%`, async ({ page, browser, baseURL }) => {
+    test(`phone gestures align PDF text in ${name} at ${zoom * 100}%`, async ({ page, browser, baseURL }, info) => {
       expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
       await page.addInitScript(() => {
         const load = FontFace.prototype.load;
@@ -35,11 +46,12 @@ for (const { name, line, baseline, embedded } of fixtures) {
         };
       });
       await page.goto("/app");
-      await openPdf(page, corpus(name + ".pdf"));
+      const path = await singlePage(info, sample);
+      await openPdf(page, path);
       await zoomTo(page, zoom);
       await palette(page, ">Edit text");
       const target = page.getByRole("button", { name: line }).first();
-      const canvas = await rendered(page, 1);
+      const canvas = await rendered(page);
       const pdf = await pdfInk(target);
       expect(pdf.right).toBeGreaterThan(pdf.left);
       const frame = (await target.boundingBox())!;
@@ -84,7 +96,7 @@ for (const { name, line, baseline, embedded } of fixtures) {
         const desktop = await browser.newPage({ baseURL, viewport: { width: 1280, height: 900 } });
         try {
           await desktop.goto("/app");
-          await openPdf(desktop, corpus(name + ".pdf"));
+          await openPdf(desktop, path);
           await palette(desktop, ">Edit text");
           const desktopTarget = desktop.getByRole("button", { name: line }).first();
           const desktopFrame = (await desktopTarget.boundingBox())!;
@@ -105,7 +117,7 @@ for (const { name, line, baseline, embedded } of fixtures) {
 
 test("phone gestures place the caret at 200% page zoom", async ({ page }) => {
   await page.goto("/app");
-  await openPdf(page, corpus("fonts-standard14.pdf"));
+  await openPdf(page, corpus(samples.standard.file));
   await zoomTo(page, 2);
   await palette(page, ">Edit text");
   const line = page.getByRole("button", { name: "Edit text: Courier", exact: true });
@@ -118,11 +130,13 @@ test("phone gestures place the caret at 200% page zoom", async ({ page }) => {
 
 test("phone gestures place the caret on a rotated page", async ({ page }) => {
   await page.goto("/app");
-  await openPdf(page, corpus("pages-rotated.pdf"));
-  await palette(page, ":3");
-  await rendered(page, 3);
+  await openPdf(page, corpus(samples.upright.file));
+  await palette(page, `:${samples.half.pageIndex + 1}`);
+  await rendered(page, samples.half.pageIndex + 1);
   await palette(page, ">Edit text");
-  const line = page.getByRole("button", { name: "Edit text: Page 3", exact: true });
+  const line = page
+    .getByRole("group", { name: `Page ${samples.half.pageIndex + 1}`, exact: true })
+    .getByRole("button", { name: "Edit text: Page 3", exact: true });
   await line.tap();
   const editor = page.getByRole("textbox", { name: "Page text" });
   await expect(editor).toBeFocused();
@@ -132,7 +146,7 @@ test("phone gestures place the caret on a rotated page", async ({ page }) => {
 test("phone gestures scroll when a touch starts on a line and moves past tap slop", async ({ page }, info) => {
   test.skip(info.project.name !== "pixel-7", "Native touch dragging requires Chromium CDP");
   await page.goto("/app");
-  await openPdf(page, corpus("fonts-standard14.pdf"));
+  await openPdf(page, corpus(samples.standard.file));
   await zoomTo(page, 1);
   await palette(page, ">Edit text");
   const line = page.getByRole("button", { name: "Edit text: Courier-Oblique", exact: true });
@@ -164,7 +178,7 @@ test("phone gestures format a selected text range and restore the tool dock", as
   test.skip(browserName !== "chromium", "Playwright native touch dragging requires Chromium CDP");
   await page.setViewportSize(devices["Pixel 7"].viewport);
   await page.goto("/app");
-  await openPdf(page, corpus("fonts-standard14.pdf"));
+  await openPdf(page, corpus(samples.standard.file));
   await palette(page, ">Edit text");
 
   const first = page.getByRole("button", { name: "Edit text: Courier", exact: true }).first();
@@ -262,7 +276,7 @@ async function expectSameFrame(before: number[], outline: Locator) {
 test("phone gestures hold one line, then move and clear a range", async ({ page, browserName }) => {
   test.skip(browserName !== "chromium", "Playwright native touch dragging requires Chromium CDP");
   await page.goto("/app");
-  await openPdf(page, corpus("fonts-standard14.pdf"));
+  await openPdf(page, corpus(samples.standard.file));
   await palette(page, ">Edit text");
   const lines = ["Courier", "Courier-Bold", "Courier-Oblique"].map((name) =>
     page.getByRole("button", { name: `Edit text: ${name}`, exact: true }).first(),
@@ -434,8 +448,10 @@ function draftInk(root: Locator) {
 
 test("editor startup preserves glyph widths for embedded TJ gaps", async ({ page }) => {
   await page.goto("/app");
-  await openPdf(page, corpus("fonts-embedded-tj.pdf"));
+  await openPdf(page, corpus(samples.embedded.file));
   await zoomTo(page, 1);
+  await palette(page, `:${samples.embedded.pageIndex + 1}`);
+  await rendered(page, samples.embedded.pageIndex + 1);
   await palette(page, ">Edit text");
   const target = page.getByRole("button", { name: "Edit text: Tide tables today", exact: true });
   await target.scrollIntoViewIfNeeded();

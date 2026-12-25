@@ -1,31 +1,10 @@
-import { execFileSync } from "node:child_process";
-import { mkdir } from "node:fs/promises";
-import { expect, test, type Locator, type Page, type TestInfo } from "playwright/test";
-import { TEXT_GAP, bounds, corpus, download, openPdf, palette, rendered } from "./helpers";
+import { samples } from "../packages/core/src/testing/corpus-pages";
+import { expect, test, type Locator, type Page } from "playwright/test";
+import { TEXT_GAP, bounds, corpus, download, openPdf, palette, rendered, singlePage } from "./helpers";
 import { onPaper } from "./text-frames";
 
-/** The letter page of the text block sample. */
-const LETTER = 4;
 const VOLUNTEERS = /^Edit text: Volunteers kept/;
 const CAPTION = /^Edit text: Figure 1\. The lower shelf/;
-
-/**
- * @param info The test's artifact directory.
- * @returns A one-page PDF: a letter with paragraphs, a caption and single lines.
- */
-async function letter(info: TestInfo): Promise<string> {
-  await mkdir(info.outputDir, { recursive: true });
-  const path = info.outputPath("letter.pdf");
-  const script = [
-    "import sys",
-    "from pypdf import PdfReader, PdfWriter",
-    "pdf = PdfWriter()",
-    "pdf.add_page(PdfReader(sys.argv[1]).pages[int(sys.argv[3])])",
-    "pdf.write(sys.argv[2])",
-  ].join("\n");
-  execFileSync("python3", ["-c", script, corpus("text-blocks.pdf"), path, String(LETTER)]);
-  return path;
-}
 
 /** @param page Browser tab. @param path PDF to open. @returns When its text can be edited. */
 async function openForEditing(page: Page, path: string) {
@@ -98,7 +77,7 @@ function largestDifference(page: Page, before: Buffer, after: Buffer): Promise<n
 // The project settings run the "phone gestures" half on the phones and the rest on the desktop.
 for (const where of ["desktop", "phone gestures"]) {
   test(`${where}: opening a paragraph changes none of its pixels`, async ({ page }, info) => {
-    await openForEditing(page, await letter(info));
+    await openForEditing(page, await singlePage(info, samples.letter));
     const frame = frameOf(page, VOLUNTEERS);
     await frame.scrollIntoViewIfNeeded();
     const box = await bounds(frame);
@@ -119,7 +98,7 @@ for (const where of ["desktop", "phone gestures"]) {
   });
 
   test(`${where}: a larger size spreads the lines, which stay as they were typed`, async ({ page }, info) => {
-    await openForEditing(page, await letter(info));
+    await openForEditing(page, await singlePage(info, samples.letter));
     const home = await bounds(frameOf(page, VOLUNTEERS));
     await openFrame(page, frameOf(page, VOLUNTEERS));
     await page.keyboard.press("ControlOrMeta+a");
@@ -140,7 +119,7 @@ for (const where of ["desktop", "phone gestures"]) {
   });
 
   test(`${where}: an empty line between paragraphs is still there after closing`, async ({ page }, info) => {
-    await openForEditing(page, await letter(info));
+    await openForEditing(page, await singlePage(info, samples.letter));
     await openFrame(page, frameOf(page, VOLUNTEERS));
     await editorOf(page).press("ControlOrMeta+a");
     await page.keyboard.press("ArrowRight");
@@ -156,7 +135,7 @@ for (const where of ["desktop", "phone gestures"]) {
   test(`${where}: a paragraph rewraps as one, undoes in one step and stays one after saving`, async ({
     page,
   }, info) => {
-    await openForEditing(page, await letter(info));
+    await openForEditing(page, await singlePage(info, samples.letter));
     const frame = frameOf(page, VOLUNTEERS);
     const original = await frame.getAttribute("aria-label");
     const top = (await bounds(frame)).y;
@@ -177,7 +156,7 @@ for (const where of ["desktop", "phone gestures"]) {
   });
 
   test(`${where}: Enter starts a paragraph and Backspace joins it again`, async ({ page }, info) => {
-    await openForEditing(page, await letter(info));
+    await openForEditing(page, await singlePage(info, samples.letter));
     const editor = await openFrame(page, frameOf(page, VOLUNTEERS));
     const text = await editor.textContent();
     await caretAt(editor, "Volunteers".length);
@@ -190,7 +169,7 @@ for (const where of ["desktop", "phone gestures"]) {
   });
 
   test(`${where}: a longer paragraph that covers other text says so`, async ({ page }, info) => {
-    await openForEditing(page, await letter(info));
+    await openForEditing(page, await singlePage(info, samples.letter));
     await openFrame(page, frameOf(page, CAPTION));
     await page.keyboard.type("a much longer caption than the page has room for ".repeat(6));
     await commit(page);
@@ -203,7 +182,7 @@ test.describe("with a mouse", () => {
   test.use({ hasTouch: false });
 
   test("lines can be split and merged by hand", async ({ page }, info) => {
-    await openForEditing(page, await letter(info));
+    await openForEditing(page, await singlePage(info, samples.letter));
     const frame = frameOf(page, CAPTION);
     await frame.focus();
     await page.keyboard.press("Shift+Space");
@@ -215,7 +194,7 @@ test.describe("with a mouse", () => {
 });
 
 test("Home and End move the caret within its line and leave the page still", async ({ page }, info) => {
-  await openForEditing(page, await letter(info));
+  await openForEditing(page, await singlePage(info, samples.letter));
   const selected = () => page.evaluate(() => window.getSelection()!.toString());
   /**
    * @param editor The open editor.
@@ -257,7 +236,7 @@ test("Home and End move the caret within its line and leave the page still", asy
 });
 
 test("typing in a justified paragraph changes no letter spacing", async ({ page }) => {
-  await openForEditing(page, corpus("text-blocks.pdf"));
+  await openForEditing(page, corpus(samples.paper.file));
   await openFrame(page, page.getByRole("button", { name: /^Edit text: The survey crew/ }).first());
   await page.keyboard.type("x");
   const spacings = () =>

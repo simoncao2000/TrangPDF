@@ -1,4 +1,5 @@
 /** Form field reads and writes through EngineClient, the worker host, and PDFium. */
+import { samples } from "../testing/corpus-pages";
 import { init, type WrappedPdfiumModule } from "@embedpdf/pdfium";
 import type { PdfRect } from "@pdf-editor/shared";
 import { beforeAll, expect, it } from "bun:test";
@@ -15,13 +16,13 @@ beforeAll(async () => {
 });
 
 /**
- * Opens the first page of a fixture.
- * @param fixture The PDF file name in the corpus.
- * @returns Its first page address.
+ * Opens the requested page of a fixture.
+ * @param fixture The corpus file and source page.
+ * @returns Its page address.
  */
-async function open(fixture: string): Promise<PageAddress> {
-  const opened = await engine.call("open", { source: { bytes: corpusFile(fixture) } }).promise;
-  return { docId: opened.docId, pageIndex: 0 };
+async function open(fixture: { file: string; pageIndex: number }): Promise<PageAddress> {
+  const opened = await engine.call("open", { source: { bytes: corpusFile(fixture.file) } }).promise;
+  return { docId: opened.docId, pageIndex: fixture.pageIndex };
 }
 
 const defaultState = {
@@ -134,7 +135,7 @@ async function countDarkWidgetPixels(at: PageAddress, rect: PdfRect): Promise<nu
 }
 
 it("skips untyped widgets, preserves page order, and keeps IDs across reads", async () => {
-  const at = await open("form.pdf");
+  const at = await open(samples.widgets);
   try {
     const fields = await engine.call("getFormFields", at).promise;
     expect(fields).toHaveLength(widgets.length);
@@ -150,7 +151,7 @@ it("skips untyped widgets, preserves page order, and keeps IDs across reads", as
 
 it("can open, read a held page, and close the same form twice", async () => {
   for (let attempt = 0; attempt < 2; attempt++) {
-    const at = await open("form.pdf");
+    const at = await open(samples.widgets);
     try {
       await engine.call("getTextObjects", at).promise;
       const fields = await engine.call("getFormFields", at).promise;
@@ -163,7 +164,7 @@ it("can open, read a held page, and close the same form twice", async () => {
 });
 
 it("returns no fields for a document without a form and reports a closed document", async () => {
-  const at = await open("text.pdf");
+  const at = await open(samples.plain);
   try {
     expect(await engine.call("getFormFields", at).promise).toEqual([]);
   } finally {
@@ -175,15 +176,15 @@ it("returns no fields for a document without a form and reports a closed documen
 });
 
 it("reads a standard face, automatic size, and non-black colour from the form appearance", async () => {
-  const pdf = corpusFile("form.pdf");
+  const pdf = corpusFile(samples.widgets.file);
   const bytes = Buffer.from(pdf);
   // Keep the PDF objects at the offsets in its xref table.
-  bytes.write("/Cour 00 Tf 1 g", bytes.indexOf("/Helv 12 Tf 0 g"));
-  bytes.write("/Cour", bytes.indexOf("/Helv 11 0 R"));
+  bytes.write("\\057Cour 00 Tf 1 g", bytes.indexOf("\\057Helv 12 Tf 0 g"));
+  bytes.write("/Cour", bytes.indexOf("/Helv "));
   bytes.write("/Courier  ", bytes.indexOf("/Helvetica"));
   const { docId } = await engine.call("open", { source: { bytes: pdf } }).promise;
   try {
-    const [text] = await engine.call("getFormFields", { docId, pageIndex: 0 }).promise;
+    const [text] = await engine.call("getFormFields", { docId, pageIndex: samples.widgets.pageIndex }).promise;
     expect(text).toMatchObject({ fontName: "Courier", fontSize: 0, textColor: { r: 255, g: 255, b: 255 } });
   } finally {
     await engine.call("close", { docId }).promise;
@@ -191,7 +192,7 @@ it("reads a standard face, automatic size, and non-black colour from the form ap
 });
 
 it("sets text, checkbox, radio, and choice values and clears the checkbox", async () => {
-  const at = await open("form.pdf");
+  const at = await open(samples.widgets);
   try {
     const contactId = await fill(at);
     expect(await engine.call("getFormFields", at).promise).toMatchObject(filledWidgets);
@@ -204,7 +205,7 @@ it("sets text, checkbox, radio, and choice values and clears the checkbox", asyn
 });
 
 it("rejects an unknown widget id", async () => {
-  const at = await open("form.pdf");
+  const at = await open(samples.widgets);
   try {
     await expect(
       engine.call("setFormField", { ...at, id: "missing-widget", value: "Minh N." }).promise,
@@ -215,7 +216,7 @@ it("rejects an unknown widget id", async () => {
 });
 
 it("clears a choice before and after it has a selection", async () => {
-  const at = await open("form.pdf");
+  const at = await open(samples.widgets);
   const id = widgets[5].id;
   try {
     const initial = await engine.call("getFormFields", at).promise;
@@ -249,13 +250,13 @@ it("clears a choice before and after it has a selection", async () => {
 });
 
 it("rejects writing a read-only text widget and preserves its value", async () => {
-  const bytes = corpusFile("form.pdf");
+  const bytes = corpusFile(samples.widgets.file);
   const pdf = Buffer.from(bytes);
-  const flags = pdf.indexOf("/Ff 2 /V ()");
+  const flags = pdf.indexOf("/Ff 2\n/V ()");
   expect(flags).toBeGreaterThanOrEqual(0);
-  pdf.write("/Ff 3 /V ()", flags);
+  pdf.write("/Ff 3\n/V ()", flags);
   const { docId } = await engine.call("open", { source: { bytes } }).promise;
-  const at = { docId, pageIndex: 0 };
+  const at = { docId, pageIndex: samples.widgets.pageIndex };
   try {
     const [name] = await engine.call("getFormFields", at).promise;
     expect(name).toMatchObject({ name: "full_name", readOnly: true, value: "" });
@@ -270,7 +271,7 @@ it("rejects writing a read-only text widget and preserves its value", async () =
 });
 
 it("keeps edited form values after assembly and reopening", async () => {
-  const at = await open("form.pdf");
+  const at = await open(samples.widgets);
   try {
     await fill(at);
     const saved = await reopen(at, false);
@@ -285,7 +286,7 @@ it("keeps edited form values after assembly and reopening", async () => {
 });
 
 it("renders the filled name and flattens the text and choice as searchable page text", async () => {
-  const at = await open("form.pdf");
+  const at = await open(samples.widgets);
   try {
     const before = await countDarkWidgetPixels(at, widgets[0].rect);
     await fill(at);
@@ -306,7 +307,7 @@ it("renders the filled name and flattens the text and choice as searchable page 
 });
 
 it("preserves all 14 fields on ordinary export and flattens them into searchable page content", async () => {
-  const at = await open("form-all-fields.pdf");
+  const at = await open(samples.fields);
   try {
     await fill(at);
     const parts = [{ ...at, rotation: 0 }] as const;
@@ -344,7 +345,7 @@ it("preserves all 14 fields on ordinary export and flattens them into searchable
 });
 
 it("rejects an unexpected trailer without a root", () => {
-  const bytes = Buffer.from(corpusFile("form-all-fields.pdf"));
+  const bytes = Buffer.from(corpusFile(samples.fields.file));
   const index = bytes.lastIndexOf("/Root");
   expect(index).toBeGreaterThan(0);
   bytes.write("/Boot", index);
@@ -380,7 +381,7 @@ async function inspectCopy<T>(
 
 it("preserves password protection when flattening an encrypted AcroForm", async () => {
   const password = "harbour";
-  const encrypted = await inspectCopy(corpusFile("form-all-fields.pdf"), "", (pdfium, doc) => {
+  const encrypted = await inspectCopy(corpusFile(samples.fields.file), "", (pdfium, doc) => {
     expect(pdfium.EPDF_SetEncryption(doc, password, "owner", -4)).toBeTruthy();
     const writer = pdfium.PDFiumExt_OpenFileWriter();
     try {
@@ -399,8 +400,10 @@ it("preserves password protection when flattening an encrypted AcroForm", async 
   });
   const { docId } = await engine.call("open", { source: { bytes: encrypted }, password }).promise;
   try {
-    const { bytes } = await engine.call("assemble", { parts: [{ docId, pageIndex: 0, rotation: 0 }], flatten: true })
-      .promise;
+    const { bytes } = await engine.call("assemble", {
+      parts: [{ docId, pageIndex: samples.fields.pageIndex, rotation: 0 }],
+      flatten: true,
+    }).promise;
     await inspectCopy(bytes, password, (pdfium, doc) => {
       expect(pdfium.EPDF_IsEncrypted(doc)).toBeTruthy();
       expect(pdfium.FPDF_GetFormType(doc)).toBe(0);
@@ -410,5 +413,18 @@ it("preserves password protection when flattening an encrypted AcroForm", async 
     });
   } finally {
     await engine.call("close", { docId }).promise;
+  }
+});
+
+it("reads prefilled values and discovers widgets without appearance streams", async () => {
+  const at = await open(samples.prefilled);
+  try {
+    const [name, contact] = await engine.call("getFormFields", at).promise;
+    expect(name?.value).toBe("Ada Harbour");
+    expect(contact?.checked).toBe(true);
+    const fields = await engine.call("getFormFields", { ...at, pageIndex: samples.missing.pageIndex }).promise;
+    expect(fields.map(({ kind }) => kind)).toEqual(widgets.map(({ kind }) => kind));
+  } finally {
+    await engine.call("close", { docId: at.docId }).promise;
   }
 });

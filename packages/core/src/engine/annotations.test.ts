@@ -1,5 +1,6 @@
 /** Annotation calls end to end: EngineClient → engine host → real PDFium. */
 import { beforeAll, describe, expect, it } from "bun:test";
+import { samples } from "../testing/corpus-pages";
 import type { Annotation, EditableAnnotation, HighlightAnnotation } from "../annotations/annotation";
 import { corpusFile, createTestEngine, type FakeBitmap } from "../testing/fixtures";
 import { EngineCallError, type EngineClient } from "./engine-client";
@@ -273,4 +274,64 @@ it("keeps a mark the file hides hidden after its page is drawn", async () => {
   const size = { width: 61, height: 79 };
   await engine.call("renderPage", { docId, pageIndex: 0, ...size, hideEditable: true }).promise;
   expect((await list(docId)).map(({ id }) => id)).toEqual([highlight.id]);
+});
+
+it("recognizes imported markup and shapes while leaving links out of the comment list", async () => {
+  const docId = await open(samples.kinds.file);
+  try {
+    const items = await list(docId, samples.kinds.pageIndex);
+    expect(items.map(({ kind }) => kind)).toEqual([
+      "highlight",
+      "underline",
+      "strikeout",
+      "squiggly",
+      "ink",
+      "square",
+      "circle",
+      "arrow",
+      "other",
+      "textBox",
+      "note",
+      "other",
+    ]);
+  } finally {
+    await engine.call("close", { docId }).promise;
+  }
+});
+
+it("attaches a reply to the rich note and excludes hidden notes", async () => {
+  const docId = await open(samples.threads.file);
+  try {
+    expect(await list(docId, samples.threads.pageIndex)).toMatchObject([
+      {
+        comment: { body: [{ text: "Review " }, { text: "this page", bold: true }] },
+        replies: [{ body: [{ text: "First reply" }] }],
+      },
+    ]);
+    const notes = await list(docId, samples.flags.pageIndex);
+    expect(notes.map(({ rect }) => rect.y)).toEqual([673, 623]);
+  } finally {
+    await engine.call("close", { docId }).promise;
+  }
+});
+
+it("renders translucent images and masked blends without introducing selectable text", async () => {
+  const docId = await open(samples.images.file);
+  try {
+    const at = { docId, pageIndex: samples.images.pageIndex };
+    expect(await engine.call("getTextObjects", at).promise).toEqual([]);
+    const { bitmap } = await engine.call("renderPage", { ...at, width: 612, height: 792 }).promise;
+    const { pixels } = bitmap as unknown as FakeBitmap;
+    for (const [x, y, r, g, b] of [
+      [120, 252, 131, 180, 223],
+      [330, 400, 208, 141, 50],
+      [385, 420, 229, 87, 85],
+    ] as const) {
+      const start = (y * 612 + x) * 4;
+      expect([...pixels.slice(start, start + 4)]).toEqual([r, g, b, 255]);
+    }
+    bitmap.close();
+  } finally {
+    await engine.call("close", { docId }).promise;
+  }
 });

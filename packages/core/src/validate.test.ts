@@ -13,7 +13,7 @@ describe("inspectPdfBytes", () => {
   });
 
   it("rejects an image renamed to .pdf", () => {
-    expect(inspectPdfBytes(corpusFile("not-a-pdf.pdf"))).toBe("not-pdf");
+    expect(inspectPdfBytes(Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10).buffer)).toBe("not-pdf");
   });
 
   it("rejects an empty file", () => {

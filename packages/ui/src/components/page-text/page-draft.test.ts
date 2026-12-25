@@ -1,3 +1,4 @@
+import { samples } from "../../../../core/src/testing/corpus-pages";
 import { expect, test } from "bun:test";
 import { createDocumentSession, detectTextBlocks, editableBlock } from "@pdf-editor/core";
 import { addedText } from "../../../../core/src/testing/added-text";
@@ -7,11 +8,11 @@ import { mark, textObject } from "../../../stories/sample-data";
 import { annotationTakesHit, pageHit } from "./page-hit";
 import { selectWord } from "./select-word";
 
-/** @param name The corpus document. @returns An open session and its first page. */
-async function openPage(name: string) {
+/** @param name The corpus document. @param pageIndex Source page. @returns An open session and its selected page. */
+async function openPage(name: string, pageIndex = 0) {
   const session = createDocumentSession(await createTestEngine());
   await session.load({ name, bytes: corpusFile(name) });
-  return { session, page: session.store.getState().pages[0]!.id };
+  return { session, page: session.store.getState().pages[pageIndex]!.id };
 }
 
 test("Select distinguishes empty paper from text and selects the clicked word", async () => {
@@ -71,7 +72,7 @@ test("Edit text reaches a line through highlight markup while Select targets the
 });
 
 test("shifts an untouched line when typing and dragging a paragraph", async () => {
-  const { session, page } = await openPage("text-tagged-letters.pdf");
+  const { session, page } = await openPage(samples.tagged.file, samples.tagged.pageIndex);
   try {
     const before = await session.readTextObjects(page);
     const group = detectTextBlocks(before).find(({ lines }) => lines.length === 2)!;

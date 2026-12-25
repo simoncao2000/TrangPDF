@@ -1,3 +1,4 @@
+import { samples } from "../testing/corpus-pages";
 import { beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { createDocumentSession } from "../document/document-session";
 import { editableBlock } from "../page-text/block-items";
@@ -99,9 +100,11 @@ async function rewrite(at: Address, block: EditableBlock, idBase: string) {
   return { added, hidden, after };
 }
 
-describe.each([0, 4])("a resized paragraph of block page %d", (pageIndex) => {
+const resizePages = [samples.paper.pageIndex, samples.letter.pageIndex];
+
+describe.each(resizePages)("a resized paragraph of block page %d", (pageIndex) => {
   it("keeps its lines and column through save, and its column through a later edit", async () => {
-    const at = open("text-blocks.pdf", pageIndex);
+    const at = open(samples.paper.file, pageIndex);
     const objects = read(at);
     const detected = detectTextBlocks(objects).find(({ lines }) => lines.length > 2)!;
     const block = editableBlock(detected, objects);

@@ -1,3 +1,4 @@
+import { samples } from "../testing/corpus-pages";
 import { beforeAll, describe, expect, it } from "bun:test";
 import { editableBlock } from "../page-text/block-items";
 import type { BlockItem, EditableBlock } from "../page-text/block-layout";
@@ -9,7 +10,7 @@ import { PdfiumEngine } from "./pdfium-engine";
 
 type Address = { docId: string; pageIndex: number };
 
-const PAGES = ["paper", "tables", "invoice", "slide", "letter"];
+const PAGES = ["paper", "tables", "invoice", "slide", "letter"] as const;
 let engine: PdfiumEngine;
 
 beforeAll(async () => {
@@ -21,7 +22,7 @@ beforeAll(async () => {
  * @returns A fresh copy of the block corpus.
  */
 function open(pageIndex: number): Address {
-  const opened = engine.open(corpusFile("text-blocks.pdf"));
+  const opened = engine.open(corpusFile(samples.paper.file));
   if (!opened.ok) throw new Error(opened.error);
   return { docId: opened.value.docId, pageIndex };
 }
@@ -104,7 +105,7 @@ function letters(objects: readonly PageTextObject[]): string {
   return [...text.replace(/[\s\u200b]+/g, "")].sort().join("");
 }
 
-describe.each(PAGES.map((name, index) => [name, index] as const))("blocks of the %s", (_name, pageIndex) => {
+describe.each(PAGES.map((name) => [name, samples[name].pageIndex] as const))("blocks of the %s", (_name, pageIndex) => {
   it("changes nothing when nothing was edited", async () => {
     const at = open(pageIndex);
     for (const block of paragraphs(at)) expect(await rewrite(at, block)).toEqual({ added: [], hidden: [] });

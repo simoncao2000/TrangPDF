@@ -1,3 +1,4 @@
+import { samples } from "../packages/core/src/testing/corpus-pages";
 import { expect, test, type Locator } from "playwright/test";
 import { caretInsideWord, corpus, openPdf, palette } from "./helpers";
 
@@ -14,7 +15,7 @@ async function geometry(locator: Locator) {
 
 test("marquee selects three lines, centers the range, and undoes it in one step", async ({ page }) => {
   await page.goto("/app");
-  await openPdf(page, corpus("fonts-standard14.pdf"));
+  await openPdf(page, corpus(samples.standard.file));
   await palette(page, ">Edit text");
   const lines = names.map((name) => page.getByRole("button", { name: `Edit text: ${name}`, exact: true }));
   const [first, , third] = lines;
@@ -65,7 +66,7 @@ test("marquee selects three lines, centers the range, and undoes it in one step"
 
 test("Shift toggles lines and dragging the range moves its members together", async ({ page }) => {
   await page.goto("/app");
-  await openPdf(page, corpus("fonts-standard14.pdf"));
+  await openPdf(page, corpus(samples.standard.file));
   await palette(page, ">Edit text");
   const [first, second, third] = names.map((name) =>
     page.getByRole("button", { name: `Edit text: ${name}`, exact: true }),
@@ -106,7 +107,7 @@ test("Shift toggles lines and dragging the range moves its members together", as
 
 test("keyboard extends and toggles a text range and announces its size", async ({ page }) => {
   await page.goto("/app");
-  await openPdf(page, corpus("fonts-standard14.pdf"));
+  await openPdf(page, corpus(samples.standard.file));
   await palette(page, ">Edit text");
   const first = page.getByRole("button", { name: "Edit text: Courier", exact: true });
   const range = page.getByRole("button", { name: "Selected text range" });
@@ -136,7 +137,7 @@ test("keyboard extends and toggles a text range and announces its size", async (
 
 test("editing a selected line and undoing leaves no stale range highlight", async ({ page }) => {
   await page.goto("/app");
-  await openPdf(page, corpus("fonts-standard14.pdf"));
+  await openPdf(page, corpus(samples.standard.file));
   await palette(page, ">Edit text");
   const first = page.getByRole("button", { name: "Edit text: Courier", exact: true });
   const second = page.getByRole("button", { name: "Edit text: Courier-Bold", exact: true });

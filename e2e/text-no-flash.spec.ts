@@ -1,3 +1,4 @@
+import { samples } from "../packages/core/src/testing/corpus-pages";
 import { expect, test, type Locator, type Page } from "playwright/test";
 import { TEXT_GAP, bounds, corpus, openPdf, palette, rendered } from "./helpers";
 import { control, drag, drawnDraft, middle, press } from "./text-frames";
@@ -28,7 +29,7 @@ interface Trouble {
  * @param trouble Whether edits are rejected, or fonts arrive only after a second.
  * @returns When the original page is sharp.
  */
-async function editText(page: Page, file: string, trouble: Trouble = {}) {
+async function editText(page: Page, file: { file: string; pageIndex: number }, trouble: Trouble = {}) {
   await page.addInitScript(({ failRewrite, lateFonts }) => {
     const NativeWorker = Worker;
     /** @param ms The least wait. @param reply Runs after it, once frames were painted. @returns Nothing. */
@@ -65,8 +66,9 @@ async function editText(page: Page, file: string, trouble: Trouble = {}) {
     };
   }, trouble);
   await page.goto("/app");
-  await openPdf(page, corpus(file));
-  await rendered(page);
+  await openPdf(page, corpus(file.file));
+  if (file.pageIndex) await palette(page, `:${file.pageIndex + 1}`);
+  await rendered(page, file.pageIndex + 1);
   await palette(page, ">Edit text");
 }
 
@@ -74,8 +76,8 @@ async function editText(page: Page, file: string, trouble: Trouble = {}) {
 async function sampleText(page: Page, target: Locator) {
   await target.scrollIntoViewIfNeeded();
   const rect = await bounds(target);
-  await page.evaluate((rect) => {
-    const paper = document.querySelector("[data-page]")!;
+  await target.evaluate((node, rect) => {
+    const paper = node.closest("[data-page]")!;
     const canvas = paper.querySelector<HTMLCanvasElement>("[data-page-canvas]")!;
     const context = canvas.getContext("2d")!;
     const box = canvas.getBoundingClientRect();
@@ -111,15 +113,15 @@ async function sampleText(page: Page, target: Locator) {
 }
 
 for (const { kind, file, label, key, lateFonts } of [
-  { kind: "line", file: "text.pdf", label: /^Edit text: Tide tables/, key: "Enter" },
-  { kind: "paragraph", file: "text-blocks.pdf", label: /^Edit text: The survey crew/, key: "ControlOrMeta+Enter" },
+  { kind: "line", file: samples.plain, label: /^Edit text: Tide tables/, key: "Enter" },
+  { kind: "paragraph", file: samples.paper, label: /^Edit text: The survey crew/, key: "ControlOrMeta+Enter" },
   {
     kind: "bullet",
-    file: "text-word-list.pdf",
+    file: samples.wordList,
     label: /^Edit text: .*Count the young trees/,
     key: "ControlOrMeta+Enter",
   },
-  { kind: "italic", file: "fonts-standard14.pdf", label: /^Edit text: Courier$/, key: "Enter" },
+  { kind: "italic", file: samples.standard, label: /^Edit text: Courier$/, key: "Enter" },
 ].flatMap((text) => [
   { ...text, lateFonts: false },
   { ...text, lateFonts: true },
@@ -160,7 +162,7 @@ for (const { kind, file, label, key, lateFonts } of [
 }
 
 test("new text stays visible, and is drawn once, from its editor to the page", async ({ page }) => {
-  await editText(page, "text.pdf");
+  await editText(page, samples.plain);
   await palette(page, ">Add text");
   const paper = await bounds(await rendered(page));
   await page.mouse.click(paper.x + paper.width * 0.2, paper.y + paper.height * 0.4);
@@ -196,7 +198,7 @@ async function readFrames(page: Page): Promise<InkFrame[]> {
 }
 
 test("a failed text edit removes its retained picture and leaves the old ink", async ({ page }) => {
-  await editText(page, "text.pdf", { failRewrite: true });
+  await editText(page, samples.plain, { failRewrite: true });
   const target = page.getByRole("button", { name: /^Edit text: Tide tables/ });
   await sampleText(page, target);
   const box = await bounds(target);
@@ -215,10 +217,10 @@ test("a failed text edit removes its retained picture and leaves the old ink", a
 });
 
 test("moves the open line as page pixels and paints the same pixels at its new place", async ({ page }) => {
-  await editText(page, "fonts-type3.pdf");
+  await editText(page, samples.type3);
   await page.getByRole("button", { name: /^Zoom:/ }).click();
   await page.getByRole("menuitemradio", { name: "75%" }).click();
-  const canvas = await rendered(page);
+  const canvas = await rendered(page, samples.type3.pageIndex + 1);
   await expect
     .poll(() =>
       canvas.evaluate((node: HTMLCanvasElement) => {
@@ -233,6 +235,7 @@ test("moves the open line as page pixels and paints the same pixels at its new p
   const target = page.getByRole("button", { name: /^Edit text: AAA$/ });
   await sampleText(page, target);
   const original = await bounds(target);
+  const sheet = await bounds(canvas);
   const before = await crop(canvas, original);
   await page.mouse.click(original.x + original.width / 2, original.y + 8);
   const editor = page.getByRole("textbox", { name: "Page text" });
@@ -256,7 +259,7 @@ test("moves the open line as page pixels and paints the same pixels at its new p
   await expect(page.locator("[data-text-paint-preview]")).toHaveCount(0);
   const moved = await bounds(target);
   const after = await crop(canvas, moved);
-  expect(moved.y - original.y).toBeCloseTo(by.y, 0);
+  expect(moved.y - (await bounds(canvas)).y - (original.y - sheet.y)).toBeCloseTo(by.y, 0);
   expect(after.length).toBe(before.length);
   expect(after.every((pixel, index) => pixel === before[index])).toBe(true);
   const frames = await readFrames(page);
@@ -282,19 +285,24 @@ async function crop(canvas: Locator, rect: { x: number; y: number; width: number
   }, rect);
 }
 
-for (const { pointer, file } of ["text-loose-bullets.pdf", "text-word-list.pdf"].flatMap((file) => [
+for (const { pointer, file } of [samples.bullets, samples.wordList].flatMap((file) => [
   { file, pointer: "mouse" },
   { file, pointer: "phone gestures" },
 ])) {
-  test(`${pointer} open the marker's item at its start in ${file}`, async ({ page }, info) => {
+  test(`${pointer} open the marker's item at its start in ${file.file} page ${file.pageIndex + 1}`, async ({
+    page,
+  }, info) => {
     await editText(page, file);
-    const target = page.getByRole("button", { name: /^Edit text: .*Count the young trees/ }).first();
+    const target = page
+      .locator(`[data-page][aria-label="Page ${file.pageIndex + 1}"]`)
+      .getByRole("button", { name: /^Edit text: .*Count the young trees/ })
+      .first();
     await target.scrollIntoViewIfNeeded();
     const box = await bounds(target);
     const start = box.x + TEXT_GAP;
     const point = { x: start + 5, y: box.y + box.height / 2 };
     const clip = { x: Math.floor(start + 3), y: Math.floor(point.y - 3), width: 5, height: 6 };
-    const canvas = page.locator("[data-page] [data-page-canvas]").first();
+    const canvas = await rendered(page, file.pageIndex + 1);
     const originalCanvas = await bounds(canvas);
     const before = await page.screenshot({ clip, caret: "hide" });
     const touch = await page.evaluate(() => matchMedia("(pointer: coarse)").matches);
@@ -346,12 +354,14 @@ async function grayInk(page: Page, png: Buffer) {
 }
 
 for (const { file, label, faces } of [
-  { file: "fonts-type3.pdf", label: /^Edit text: AAA$/, faces: 0 },
-  { file: "fonts-standard14.pdf", label: /^Edit text: Courier$/, faces: 0 },
-  { file: "fonts-cid-unicode.pdf", label: /^Edit text: Tiếng/, faces: 1 },
-  { file: "fonts-truetype-subset.pdf", label: /^Edit text: Harbour/, faces: 6 },
+  { file: samples.type3, label: /^Edit text: AAA$/, faces: 0 },
+  { file: samples.standard, label: /^Edit text: Courier$/, faces: 0 },
+  { file: samples.cid, label: /^Edit text: Tiếng/, faces: 1 },
+  { file: samples.trueType, label: /^Edit text: Harbour/, faces: 6 },
 ]) {
-  test(`keeps the original ${file} ink until the first letter`, async ({ page }, info) => {
+  test(`keeps the original ${file.file} page ${file.pageIndex + 1} ink until the first letter`, async ({
+    page,
+  }, info) => {
     await editText(page, file);
     const target = page.getByRole("button", { name: label }).first();
     const box = await bounds(target);
@@ -383,7 +393,7 @@ for (const { file, label, faces } of [
 }
 
 test("dragging a typed paragraph keeps the untouched line as page pixels under the draft", async ({ page }) => {
-  await editText(page, "text-blocks.pdf");
+  await editText(page, samples.paper);
   const target = page.getByRole("button", { name: /^Edit text: The survey crew/ }).first();
   const box = await bounds(target);
   await page.mouse.click(box.x + box.width / 2, box.y + 8);
@@ -415,7 +425,7 @@ test("dragging a typed paragraph keeps the untouched line as page pixels under t
 
 for (const how of ["dragged closed", "dragged while open", "typed longer"] as const) {
   test(`a box that is ${how} never shows its frame at the old place again`, async ({ page }) => {
-    await editText(page, "text.pdf");
+    await editText(page, samples.plain);
     const target = page.getByRole("button", { name: /^Edit text: Tide tables/ });
     const old = await bounds(target);
     if (how !== "dragged closed") {

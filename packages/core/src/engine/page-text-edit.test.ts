@@ -1,3 +1,4 @@
+import { samples } from "../testing/corpus-pages";
 import { expect, it, spyOn } from "bun:test";
 import { corpusFile, pdfiumWasm } from "../testing/fixtures";
 import { PdfiumEngine } from "./pdfium-engine";
@@ -16,14 +17,14 @@ function pageHandles(engine: PdfiumEngine, page: number): number[] {
 
 it("rejects missing subset glyph overflow across a table divider without changing the page", async () => {
   const engine = await PdfiumEngine.create(pdfiumWasm());
-  const opened = engine.open(corpusFile("fonts-subset-edit.pdf"));
+  const opened = engine.open(corpusFile(samples.subset.file));
   if (!opened.ok) throw new Error(opened.error);
   const { docId } = opened.value;
-  const at = { docId, pageIndex: 0 };
+  const at = { docId, pageIndex: samples.subset.pageIndex };
   try {
     expect(engine.getTextObjects(at).ok).toBe(true);
     const pdfium = engine["pdfium"];
-    const page = engine["docs"].get(docId)!.held.get(0)!;
+    const page = engine["docs"].get(docId)!.held.get(at.pageIndex)!;
     const next = pdfium.FPDFPage_GetObject(page, 1);
     pdfium.FPDFPageObj_Transform(next, 1, 0, 0, 1, 1, 0);
     const dividerX = 69.8;

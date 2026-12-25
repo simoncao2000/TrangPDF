@@ -1,15 +1,14 @@
 """Generate the TrangPDF regression corpus from local assets."""
 import argparse
 import random
-import re
 import struct
 import tempfile
 import zlib
-from functools import partial
 from io import BytesIO
+from pathlib import Path
 from unittest.mock import patch
 
-from pathlib import Path
+import pikepdf
 
 import text_blocks
 
@@ -47,7 +46,8 @@ def build_pdf(pages, annots=None):
                 objs.append(annot)
                 refs.append(f"{len(objs)} 0 R")
             annot_refs = f" /Annots [{' '.join(refs)}]"
-        objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w} {h}] /Rotate {rot} /Contents {cid} 0 R{annot_refs} >>")
+        objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w} {h}] /Rotate {rot} "
+                    f"/Contents {cid} 0 R{annot_refs} >>")
         kids.append(f"{len(objs)} 0 R")
     objs[1] = f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {len(kids)} >>"
     return write_pdf_objects(objs)
@@ -58,14 +58,15 @@ def three_pages():
     return build_pdf([(612, 792, 0, (0.1, 0.3, 0.5)), (595, 842, 0, (0.8, 0.6, 0.2)), (612, 792, 90, (0.2, 0.6, 0.4))])
 
 
-def encrypted(algorithm="RC4-128", password="harbour", permissions=None):
-    """Encrypt the original pages with reproducible test-only salts and IVs."""
+def encrypted():
+    """Encrypt the original pages with reproducible test-only salts and IVs.
+    @returns The restricted AES-256 document.
+    """
     from pypdf import PdfReader, PdfWriter
 
     writer = PdfWriter(clone_from=PdfReader(BytesIO(three_pages())))
-    options = {} if permissions is None else {"permissions_flag": permissions}
     with patch("secrets.token_bytes", random.Random(6981).randbytes):
-        writer.encrypt(password, "harbour-owner", algorithm=algorithm, **options)
+        writer.encrypt("harbour", "harbour-owner", algorithm="AES-256", permissions_flag=0xfffff7e8)
         buffer = BytesIO()
         writer.write(buffer)
     return buffer.getvalue()
@@ -128,7 +129,8 @@ def text_pdf(content, font):
     objs = [
         "<< /Type /Catalog /Pages 2 0 R >>",
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
+        "/Resources << /Font << /F1 5 0 R >> >> >>",
         f"<< /Length {len(content)} >>\nstream\n{content.decode()}\nendstream",
         font,
     ]
@@ -146,9 +148,12 @@ def plain_text():
 # A line as pdfTeX writes it: no space characters, word gaps are TJ offsets, and the width table
 # gives every unused code (the space included) a width of 0.
 HELVETICA_WIDTHS = [
-    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556,
-    556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
-    667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556,
+    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333,
+    278, 278, 556, 556, 556, 556, 556, 556, 556, 556,
+    556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667,
+    611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
+    667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278,
+    469, 556, 333, 556, 556, 500, 556, 556, 278, 556,
     556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
 ]
 zero_space_widths = " ".join(str(w) for w in [0] + HELVETICA_WIDTHS[1:])
@@ -156,7 +161,8 @@ def latex_spaces():
     """Build the original latex-spaces text sample."""
     return text_pdf(
         b"BT /F1 24 Tf 72 700 Td [(Dean) -600 (List) -600 (7) -600 (times) -600 (recipient)] TJ ET",
-        f"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding /FirstChar 32 /LastChar 126 /Widths [{zero_space_widths}] >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding "
+        f"/FirstChar 32 /LastChar 126 /Widths [{zero_space_widths}] >>",
     )
 
 def word_marks():
@@ -168,7 +174,8 @@ def word_marks():
     )
     return text_pdf(
         content.encode(),
-        f"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding /FirstChar 32 /LastChar 126 /Widths [{zero_space_widths}] >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding "
+        f"/FirstChar 32 /LastChar 126 /Widths [{zero_space_widths}] >>",
     )
 
 def spaced_text():
@@ -320,6 +327,7 @@ def cid_font(label="Tiếng Việt ở Huế · café déjà vu", gap=None):
         from fontTools import subset as font_subset
 
         font = font_subset.load_font(FONTS / "lora.ttf", font_subset.Options())
+        font.recalcTimestamp = False
         subsetter = font_subset.Subsetter()
         subsetter.populate(text="".join(chars))
         subsetter.subset(font)
@@ -343,21 +351,25 @@ def cid_font(label="Tiếng Việt ở Huế · café déjà vu", gap=None):
         f"<< /Type /Font /Subtype /Type0 /BaseFont {name} /Encoding /Identity-H "
         "/DescendantFonts [6 0 R] /ToUnicode 9 0 R >>",
         f"<< /Type /Font /Subtype /CIDFontType2 /BaseFont {name} /CIDToGIDMap {gid_map} "
-        f"/FontDescriptor 7 0 R /W [1 [{widths}]] /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> >>",
+        f"/FontDescriptor 7 0 R /W [1 [{widths}]] "
+        "/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> >>",
         f"<< /Type /FontDescriptor /FontName {name} /Flags 34 /FontBBox [{' '.join(map(str, face.bbox))}] "
-        f"/Ascent {face.ascent} /Descent {face.descent} /CapHeight {face.capHeight} /ItalicAngle 0 /StemV 80 /FontFile2 8 0 R >>",
+        f"/Ascent {face.ascent} /Descent {face.descent} /CapHeight {face.capHeight} "
+        "/ItalicAngle 0 /StemV 80 /FontFile2 8 0 R >>",
         stream(subset, f"/Length1 {len(subset)}"), unicode_map(chars, 4), *extra,
     ])
 
 
-def subset_edit():
-    """Place the first five subset glyphs under a large, anisotropic text matrix."""
+def subset_edit(source):
+    """Place the first five subset glyphs under a large, anisotropic text matrix.
+    @param source The CID document built for the preceding font case.
+    @returns The same glyphs placed next to a second font.
+    """
     content = ("BT /F 1 Tf 8.08 0 0 10.1 48 640 Tm <00010002000300040005> Tj ET "
                "BT /T 10.1 Tf 1 0 0 1 69.2 640 Tm (next) Tj ET "
                "BT /T 10.1 Tf 1 0 0 1 48 600 Tm (Medical Device Packaging) Tj ET")
     resources = "/Font << /F 5 0 R /T << /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >> >>"
     # Reuse the CID fixture's exact embedded subset and widths (objects 5 through 9).
-    source = (HERE / "fonts-cid-unicode.pdf").read_bytes()
     xref = int(source.rsplit(b"startxref\n", 1)[1].splitlines()[0])
     offsets = [int(entry[:10]) for entry in source[xref:].splitlines()[2:12]] + [xref]
     objects = [source[offsets[i]:offsets[i+1]].split(b"\n", 1)[1].removesuffix(b"\nendobj\n") for i in range(5, 10)]
@@ -390,7 +402,8 @@ def arabic():
         procs.append(stream(f"{width} 0 d0 q {mask.width} 0 0 {mask.height} {left} {-bottom} cm "
                             f"BI /W {mask.width} /H {mask.height} /IM true /BPC 1 /D [1 0] /F /AHx ID "
                             f"{mask.tobytes().hex()}> EI Q"))
-    dictionary = ("<< /Type /Font /Subtype /Type3 /FontBBox [-96 -96 192 192] /FontMatrix [.01041667 0 0 .01041667 0 0] "
+    dictionary = ("<< /Type /Font /Subtype /Type3 /FontBBox [-96 -96 192 192] "
+                  "/FontMatrix [.01041667 0 0 .01041667 0 0] "
                   "/Encoding << /Type /Encoding /Differences [1 /waw /reh /dal] >> /FirstChar 1 /LastChar 3 "
                   f"/Widths [{' '.join(widths)}] /Resources << >> /ToUnicode 9 0 R "
                   "/CharProcs << /waw 6 0 R /reh 7 0 R /dal 8 0 R >> >>")
@@ -411,35 +424,42 @@ def transforms():
                     b"1.8 0 0 .7 250 500 Tm (Scaled) Tj ET", HELV)
 
 
-def numbered(c, count):
-    """Draw visible page numbers and optional labels and nested bookmarks."""
-    for i in range(count):
-        if count == 5:
-            if i in (0, 2):
-                c.addPageLabel(i, "ROMAN_LOWER" if i == 0 else "ARABIC", start=1)
-            c.bookmarkPage(str(i))
-            c.addOutlineEntry(f"Section {i + 1}", str(i), level=int(i in (1, 3, 4)))
-        c.drawString(60, 680, f"Page {i + 1}")
-        c.showPage()
-
-
-def page_boxes(kind):
-    """Build labelled pages with explicit sizes, crops or an inherited rotation."""
-    sizes = [(595, 842), (612, 792), (842, 1191), (2384, 3370), (100, 100), (792, 612)]
-    boxes = sizes if kind == "sizes" else [(612, 792)] * (5 if kind == "rotate" else 1)
-    objs = ["<< /Type /Catalog /Pages 2 0 R >>", None, HELV]
-    kids = []
-    for i, (w, h) in enumerate(boxes):
-        kids.append(f"{len(objs) + 1} 0 R")
-        attrs = "/CropBox [36 48 540 720]" if kind == "crop" else ""
-        if kind == "rotate" and i < 4:
-            attrs = f"/Rotate {90 * i}"
-        objs.extend([f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w} {h}] {attrs} "
-                     f"/Resources << /Font << /F 3 0 R >> >> /Contents {len(objs) + 2} 0 R >>",
-                     stream(f"BT /F 12 Tf {50 if kind == 'crop' else 8} {h - 84} Td (Page {i + 1}) Tj ET")])
-    inherited = "/Rotate 90" if kind == "rotate" else ""
-    objs[1] = f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {len(kids)} {inherited} >>"
-    return write_pdf_objects(objs)
+def mixed_pages():
+    """Build a page tree with inherited rotation and update its final content stream.
+    @returns A PDF with compressed objects and two revisions.
+    """
+    pdf = pikepdf.Pdf.new()
+    sizes = [(612, 792)] * 6 + [(595, 842), (612, 792), (842, 1191), (100, 100), (792, 612)]
+    font = pdf.make_indirect(pikepdf.Object.parse(HELV.encode()))
+    for i, size in enumerate(sizes):
+        leaf = pdf.add_blank_page(page_size=size)
+        if i != 4:
+            leaf.Rotate = 90 * i if i < 4 else 0
+        if i == 5:
+            leaf.CropBox = [36, 48, 540, 720]
+        leaf.Resources = pikepdf.Dictionary(Font=pikepdf.Dictionary(F=font))
+        label = i + 1 if i < 5 else max(1, i - 5)
+        content = f"BT /F 12 Tf {50 if i == 5 else 8} {size[1] - 84} Td (Page {label}) Tj ET"
+        leaf.Contents = pdf.make_stream(content.encode())
+    pdf.Root.Pages.Rotate = 90
+    pdf.Root.PageLabels = pikepdf.Object.parse(b"<< /Nums [0 << /S /r >> 2 << /S /D >>] >>")
+    with pdf.open_outline() as outline:
+        for i in range(5):
+            item = pikepdf.OutlineItem(f"Section {i + 1}", i)
+            (outline.root if i in (0, 2) else outline.root[-1].children).append(item)
+    buf = BytesIO()
+    pdf.save(buf, deterministic_id=True, object_stream_mode=pikepdf.ObjectStreamMode.generate)
+    data = buf.getvalue()
+    prev = int(data.rsplit(b"startxref\n", 1)[1].splitlines()[0])
+    with pikepdf.open(BytesIO(data)) as base:
+        num = base.pages[-1].Contents.objgen[0]
+        root = base.Root.objgen[0]
+        size = base.trailer.Size
+    start = len(data)
+    updated = stream(content.replace(f"Page {label}", "Revision 1"))
+    data += f"{num} 0 obj\n".encode() + updated + b"\nendobj\n"
+    return data + (f"xref\n{num} 1\n{start:010d} 00000 n \ntrailer\n"
+                   f"<< /Size {size} /Root {root} 0 R /Prev {prev} >>\nstartxref\n{len(data)}\n%%EOF\n").encode()
 
 
 def annotations(kind):
@@ -477,7 +497,7 @@ def field_fixture(kind):
     """Extend the legacy form with specialised widgets or exercise missing appearances."""
     from pypdf import PdfReader, PdfWriter
 
-    from pypdf.generic import BooleanObject, NameObject, TextStringObject
+    from pypdf.generic import NameObject, TextStringObject
     writer = PdfWriter(clone_from=PdfReader(BytesIO(form_pdf())))
     form = writer.root_object["/AcroForm"]
     widgets = writer.pages[0]["/Annots"]
@@ -502,7 +522,6 @@ def field_fixture(kind):
         box = widgets[1].get_object()
         for key in ("/V", "/AS"):
             box[NameObject(key)] = NameObject("/Yes")
-        form[NameObject("/NeedAppearances")] = BooleanObject(True)
     else:
         for ref in widgets:
             ref.get_object().pop("/AP", None)
@@ -511,8 +530,11 @@ def field_fixture(kind):
     return buf.getvalue()
 
 
-def image_page(c, mixed):
-    """Draw a synthetic JPEG scan and optionally a translucent PNG over it."""
+def image_page(c):
+    """Draw a synthetic JPEG scan and a translucent PNG over it.
+    @param c ReportLab canvas.
+    @returns Nothing.
+    """
     from PIL import Image, ImageDraw, ImageFont
     from reportlab.lib.utils import ImageReader
 
@@ -524,12 +546,12 @@ def image_page(c, mixed):
     jpg = BytesIO()
     scan.save(jpg, "JPEG", quality=75)
     c.drawImage(ImageReader(BytesIO(jpg.getvalue())), 0, 0, 612, 792)
-    if mixed:
-        overlay = Image.new("RGBA", (64, 64))
-        ImageDraw.Draw(overlay).ellipse((2, 2, 61, 61), fill=(30, 120, 210, 140))
-        png = BytesIO()
-        overlay.save(png, "PNG")
-        c.drawImage(ImageReader(BytesIO(png.getvalue())), 60, 480, 120, 120, mask="auto")
+    overlay = Image.new("RGBA", (64, 64))
+    ImageDraw.Draw(overlay).ellipse((2, 2, 61, 61), fill=(30, 120, 210, 140))
+    png = BytesIO()
+    overlay.save(png, "PNG")
+    c.drawImage(ImageReader(BytesIO(png.getvalue())), 60, 480, 120, 120, mask="auto")
+
 
 
 def transparency():
@@ -537,45 +559,74 @@ def transparency():
     mask = stream(".35 g 0 0 90 130 re f .85 g 90 0 90 130 re f",
                   "/Type /XObject /Subtype /Form /BBox [0 0 180 130] /Resources << >> "
                   "/Group << /S /Transparency /CS /DeviceGray >>")
-    return page("q 1 0 0 1 80 500 cm 1 .7 .1 rg 0 0 210 170 re f /M gs .2 .4 1 rg 20 10 160 120 re f "
+    return page("q 1 0 0 1 260 300 cm 1 .7 .1 rg 0 0 210 170 re f /M gs .2 .4 1 rg 20 10 160 120 re f "
                 "/S gs 1 0 .3 rg 50 40 90 80 re f Q",
                 "/ExtGState << /M << /BM /Multiply /SMask << /S /Luminosity /G 5 0 R >> >> /S << /BM /Screen >> >>",
                 [mask])
 
 
-def incremental():
-    """Append two genuine cross-reference revisions that replace the visible text."""
-    data = plain_text()
-    for rev in (1, 2):
-        prev = int(data.rsplit(b"startxref\n", 1)[1].splitlines()[0])
-        start = len(data)
-        data += b"4 0 obj\n" + stream(f"BT /F1 24 Tf 72 700 Td (Revision {rev}) Tj ET") + b"\nendobj\n"
-        xref = len(data)
-        data += (f"xref\n4 1\n{start:010d} 00000 n \ntrailer\n<< /Size 6 /Root 1 0 R /Prev {prev} >>\n"
-                 f"startxref\n{xref}\n%%EOF\n").encode()
-    return data
+def combine(*sources):
+    """Copy complete page objects without decoding their streams.
+    @param sources PDF byte strings in page order.
+    @returns The merged document.
+    """
+    pdf = pikepdf.Pdf.new()
+    for data in sources:
+        with pikepdf.open(BytesIO(data)) as source:
+            pdf.pages.extend(source.pages)
+    buf = BytesIO()
+    pdf.save(buf, deterministic_id=True, compress_streams=False, stream_decode_level=pikepdf.StreamDecodeLevel.none)
+    return buf.getvalue()
 
 
-def object_streams():
-    """Pack the page dictionary in an object stream and locate it via a type-2 xref entry."""
-    page_dict = b"3 0 << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> /Contents 5 0 R >>"
-    data = bytearray(b"%PDF-1.5\n")
-    entries = [(0, 0, 65535), None, None, (2, 4, 0), None, None, None]
-    for num, body in [(1, b"<< /Type /Catalog /Pages 2 0 R >>"), (2, b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>"),
-                      (4, stream(zlib.compress(page_dict), "/Type /ObjStm /N 1 /First 4 /Filter /FlateDecode")),
-                      (5, stream(".2 .5 .7 rg 40 500 200 120 re f"))]:
-        entries[num] = (1, len(data), 0)
-        data.extend(f"{num} 0 obj\n".encode() + body + b"\nendobj\n")
-    xref = len(data)
-    entries[6] = (1, xref, 0)
-    data += b"6 0 obj\n" + stream(b"".join(struct.pack(">BIH", *e) for e in entries),
-                                   "/Type /XRef /Size 7 /Root 1 0 R /W [1 4 2]")
-    return bytes(data) + f"\nendobj\nstartxref\n{xref}\n%%EOF\n".encode()
+def forms():
+    """Keep field names unique across the document.
+    @returns Four form pages sharing the original default resources.
+    """
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.generic import NameObject, TextStringObject
+
+    writer = PdfWriter(clone_from=PdfReader(BytesIO(form_pdf())))
+    for kind in ("all", "prefilled", "missing"):
+        reader = PdfReader(BytesIO(field_fixture(kind)))
+        for ref in reader.root_object["/AcroForm"]["/Fields"]:
+            field = ref.get_object()
+            field[NameObject("/T")] = TextStringObject(kind + "_" + field["/T"])
+        writer.append(reader)
+    buf = BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
 
 
-def broken_xref():
-    """Shift in-use offsets while preserving every original indirect object."""
-    return re.sub(rb"(\d{10}) 00000 n", lambda m: f"{int(m[1])+7:010d} 00000 n".encode(), plain_text())
+def artwork():
+    """Place the blend samples over the scan.
+    @returns Annotated pages followed by the composite image.
+    """
+    with pikepdf.open(BytesIO(canvas_pdf(image_page))) as scan, pikepdf.open(BytesIO(transparency())) as blend:
+        leaf = scan.pages[0]
+        leaf.Resources.XObject.Blend = scan.copy_foreign(blend.pages[0].as_form_xobject())
+        leaf.contents_add(b"q /Blend Do Q")
+        buf = BytesIO()
+        scan.save(buf, deterministic_id=True)
+    return combine(annotated(), annotations("all"), annotations("threads"), annotations("flags"), buf.getvalue())
+
+
+def layouts():
+    """Keep the labelled pages first.
+    @returns The text layout cases in fixture order.
+    """
+    tight = text_pdf(b"BT /F1 32 Tf 48 650 Td 5 Tw [(A) 110 (V A) 85 (T tide)] TJ ET", HELV)
+    return combine(canvas_pdf(text_blocks.draw), word_list(), loose_bullets(), tagged_letters(), spaced_text(),
+                   word_marks(), latex_spaces(), tight, form_xobject(), transforms(), arabic())
+
+
+def fonts():
+    """Collect the original font programs and their text operators.
+    @returns Six independent font cases.
+    """
+    cid = cid_font()
+    return combine(canvas_pdf(standard_fonts), canvas_pdf(subset_fonts), cid,
+                   cid_font("Tide tables today", 800), subset_edit(cid), type3())
 
 
 def huge():
@@ -606,10 +657,12 @@ def loose_bullets():
     write("F1", 42, 730, "(Field notes for the orchard)")
     items = [
         (1, ["Count the young trees along the south wall"]),
-        (1, ["Note which branches lost their blossom in the frost and", "mark each of them with a short length of red twine"]),
+        (1, ["Note which branches lost their blossom in the frost and",
+             "mark each of them with a short length of red twine"]),
         (2, ["Start beside the old pump"]),
         (2, ["Finish at the far stile before the light goes"]),
-        (1, ["Water the seedlings in the long bed twice, once early in", "the morning and once again after the sun is down"]),
+        (1, ["Water the seedlings in the long bed twice, once early in",
+             "the morning and once again after the sun is down"]),
         (1, ["Close the gate on the way out"]),
     ]
     y = 704
@@ -660,7 +713,8 @@ def word_list():
     write("F1", 54, 730, "(Field notes for the orchard, kept by whoever walks it first.)")
     items = [
         (1, ["Count the young trees along the south wall"]),
-        (1, ["Note which branches lost their blossom in the frost and", "mark each of them with a short length of red twine"]),
+        (1, ["Note which branches lost their blossom in the frost and",
+             "mark each of them with a short length of red twine"]),
         (2, ["Start beside the old pump"]),
         (2, ["Finish at the far stile before the light goes, then carry", "the ladder back over the footbridge"]),
         (1, ["Water the seedlings in the long bed"]),
@@ -698,32 +752,9 @@ def word_list():
 def main():
     """Select builders without touching other fixtures or the founder's performance sample."""
     builders = {
-        "three-pages": three_pages, "encrypted-harbour": encrypted, "annotated": annotated, "form": form_pdf,
-        "text": plain_text, "latex-spaces": latex_spaces, "text-word-marks": word_marks,
-        "text-spaced": spaced_text,
+        "three-pages": three_pages, "encrypted": encrypted, "annotated": artwork, "form": forms,
+        "text": plain_text, "text-layouts": layouts, "fonts": fonts, "pages-mixed": mixed_pages,
         "damaged": lambda: three_pages()[:180],
-        "not-a-pdf": lambda: bytes.fromhex("89504e470d0a1a0a0000000d49484452") + bytes(64),
-        "fonts-standard14": partial(canvas_pdf, standard_fonts), "fonts-truetype-subset": partial(canvas_pdf, subset_fonts),
-        "fonts-embedded-tj": partial(cid_font, "Tide tables today", 800),
-        "fonts-cid-unicode": cid_font, "fonts-subset-edit": subset_edit,
-        "fonts-type3": type3, "text-in-form-xobject": form_xobject,
-        "text-rotated-and-scaled": transforms, "text-rtl-arabic": arabic,
-        "text-tagged-letters": tagged_letters,
-        "text-loose-bullets": loose_bullets,
-        "text-word-list": word_list,
-        "text-blocks": partial(canvas_pdf, text_blocks.draw),
-        "text-tight-kerning": partial(text_pdf, b"BT /F1 32 Tf 48 650 Td 5 Tw [(A) 110 (V A) 85 (T tide)] TJ ET", HELV),
-        "pages-mixed-sizes": partial(page_boxes, "sizes"), "pages-rotated": partial(page_boxes, "rotate"),
-        "pages-cropbox": partial(page_boxes, "crop"), "pages-labels-outline": partial(canvas_pdf, partial(numbered, count=5)),
-        "pages-50": partial(canvas_pdf, partial(numbered, count=50)),
-        "annots-all-kinds": partial(annotations, "all"), "annots-comment-threads": partial(annotations, "threads"),
-        "annots-hidden-and-locked": partial(annotations, "flags"), "form-all-fields": partial(field_fixture, "all"),
-        "form-prefilled": partial(field_fixture, "prefilled"), "form-no-appearances": partial(field_fixture, "missing"),
-        "scan-image-only": partial(canvas_pdf, partial(image_page, mixed=False)),
-        "images-mixed": partial(canvas_pdf, partial(image_page, mixed=True)),
-        "encrypted-aes256": partial(encrypted, "AES-256"), "encrypted-owner-only": partial(encrypted, "AES-128", "", 0xfffff7e8),
-        "incremental-updates": incremental, "broken-xref-recoverable": broken_xref, "object-streams": object_streams,
-        "transparency": transparency,
     }
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -734,9 +765,6 @@ def main():
         huge()
         return
     for name in ([args.only] if args.only else builders):
-        if name == "text-rtl-arabic" and not ARABIC.exists():
-            print(f"Skipping {name}: local Playpen Sans Arabic font missing")
-            continue
         data = builders[name]()
         if len(data) >= 200_000:
             raise ValueError(f"{name} exceeds its size budget")

@@ -2,12 +2,13 @@
 import { expect, type Locator, type Page } from "playwright/test";
 import { TEXT_GAP, bounds, openPdf, palette, rendered } from "./helpers";
 
-/** @param page Browser tab. @param path A PDF. @returns When its text frames show. */
-export async function openForEditing(page: Page, path: string) {
+/** @param page Browser tab. @param path A PDF. @param pageIndex Source page. @returns When its text frames show. */
+export async function openForEditing(page: Page, path: string, pageIndex = 0) {
   await page.addInitScript(() => Object.defineProperty(window, "showSaveFilePicker", { value: undefined }));
   await page.goto("/app");
   await openPdf(page, path);
-  await rendered(page);
+  if (pageIndex) await palette(page, `:${pageIndex + 1}`);
+  await rendered(page, pageIndex + 1);
   await palette(page, ">Edit text");
 }
 

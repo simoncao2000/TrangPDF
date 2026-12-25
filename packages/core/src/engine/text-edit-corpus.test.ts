@@ -1,3 +1,4 @@
+import { samples } from "../testing/corpus-pages";
 import { beforeAll, expect, it } from "bun:test";
 import { editableBlock } from "../page-text/block-items";
 import { moveBlock, resizeBlock, type EditableBlock } from "../page-text/block-layout";
@@ -7,7 +8,7 @@ import { corpusFile, pdfiumWasm } from "../testing/fixtures";
 import type { BitmapPixels } from "./pdfium-heap";
 import { PdfiumEngine } from "./pdfium-engine";
 
-const TAGGED = "text-tagged-letters.pdf";
+const TAGGED = samples.tagged;
 let engine: PdfiumEngine;
 
 beforeAll(async () => {
@@ -32,8 +33,8 @@ function texts(lines: readonly PageTextObject[]): string[] {
 }
 
 it("moves tagged letters without changing other lines", () => {
-  const { docId } = value(engine.open(corpusFile(TAGGED)));
-  const at = { docId, pageIndex: 0 };
+  const { docId } = value(engine.open(corpusFile(TAGGED.file)));
+  const at = { docId, pageIndex: TAGGED.pageIndex };
   try {
     const before = value(engine.getTextObjects(at));
     const moving = before.find(({ text }) => text.startsWith("North ridge"))!;
@@ -47,7 +48,7 @@ it("moves tagged letters without changing other lines", () => {
     const saved = value(engine.assemble([{ ...at, rotation: 0 }]));
     const reopened = value(engine.open(saved)).docId;
     try {
-      const again = texts(value(engine.getTextObjects({ ...at, docId: reopened })));
+      const again = texts(value(engine.getTextObjects({ pageIndex: 0, docId: reopened })));
       expect(comparable(again)).toEqual(comparable(texts(before)));
     } finally {
       engine.close(reopened);
@@ -58,8 +59,8 @@ it("moves tagged letters without changing other lines", () => {
 });
 
 it("does not save a line mark onto neighboring tagged letters after a single-line edit", async () => {
-  const { docId } = value(engine.open(corpusFile(TAGGED)));
-  const at = { docId, pageIndex: 0 };
+  const { docId } = value(engine.open(corpusFile(TAGGED.file)));
+  const at = { docId, pageIndex: TAGGED.pageIndex };
   try {
     const before = value(engine.getTextObjects(at));
     const line = before.find(({ text }) => text.startsWith("North ridge"))!;
@@ -80,21 +81,21 @@ it("does not save a line mark onto neighboring tagged letters after a single-lin
 });
 
 const FILES = [
-  "text.pdf",
-  "latex-spaces.pdf",
-  "fonts-standard14.pdf",
-  "fonts-embedded-tj.pdf",
-  "fonts-cid-unicode.pdf",
-  "fonts-subset-edit.pdf",
-  "fonts-truetype-subset.pdf",
-  "fonts-type3.pdf",
-  "text-in-form-xobject.pdf",
-  "text-rotated-and-scaled.pdf",
-  "text-rtl-arabic.pdf",
-  "text-tight-kerning.pdf",
-  "text-blocks.pdf",
-  "text-loose-bullets.pdf",
-  "text-word-list.pdf",
+  samples.plain,
+  samples.latex,
+  samples.standard,
+  samples.embedded,
+  samples.cid,
+  samples.subset,
+  samples.trueType,
+  samples.type3,
+  samples.xobject,
+  samples.transforms,
+  samples.arabic,
+  samples.kerning,
+  samples.paper,
+  samples.bullets,
+  samples.wordList,
   TAGGED,
 ];
 
@@ -107,8 +108,7 @@ const DELTA = { x: 10, y: 0 };
 const PAGE_SIZE = { width: 306, height: 396 };
 
 // These remain in the move sweep. The paragraph writer cannot wrap transformed or right-to-left glyphs.
-const MOVE_ONLY = ["fonts-type3.pdf", "text-rtl-arabic.pdf"];
-const NO_BLOCK_WRITER = ["text-rotated-and-scaled.pdf"];
+const MOVE_ONLY = new Set<(typeof FILES)[number]>([samples.type3, samples.arabic]);
 
 /** Every upright unit is also resized; `back` resizes and returns, which must change nothing. */
 const RESIZES = ["narrower", "wider", "back"] as const;
@@ -375,15 +375,17 @@ function checkSaved(at: Address, expected: readonly string[]): void {
   }
 }
 
-for (const name of FILES) {
+for (const sample of FILES) {
+  const name = sample === samples.plain ? sample.file : `${sample.file} page ${sample.pageIndex + 1}`;
   it(`keeps text edits independent through save in ${name}`, async () => {
-    const { docId, pages } = value(engine.open(corpusFile(name)));
+    const { docId } = value(engine.open(corpusFile(sample.file)));
     try {
-      if (name === "text-in-form-xobject.pdf") {
-        expect(read({ docId, pageIndex: 0 })).toEqual([]);
+      if (sample === samples.xobject) {
+        expect(read({ docId, pageIndex: sample.pageIndex })).toEqual([]);
         return;
       }
-      for (let pageIndex = 0; pageIndex < Math.min(pages.length, 3); pageIndex++) {
+      const cases = sample === samples.paper ? [samples.paper, samples.tables, samples.invoice] : [sample];
+      for (const { pageIndex } of cases) {
         const at = { docId, pageIndex };
         const groups = detectTextBlocks(read(at));
         expect(groups.length).toBeGreaterThan(0);
@@ -394,10 +396,10 @@ for (const name of FILES) {
             : [groups[0]!, groups.slice(1).find(({ lines }) => lines.length > 1) ?? groups[1]!];
         for (const [index, group] of selected.entries()) {
           for (const mode of MODES) {
-            if (MOVE_ONLY.includes(name) && mode !== "move") continue;
-            if (NO_BLOCK_WRITER.includes(name) && mode !== "move" && mode !== "single-line") continue;
+            if (MOVE_ONLY.has(sample) && mode !== "move") continue;
+            if (sample === samples.transforms && mode !== "move" && mode !== "single-line") continue;
             // Each operation starts from fresh native objects, with no prior history or save state.
-            const fresh = value(engine.open(corpusFile(name))).docId;
+            const fresh = value(engine.open(corpusFile(sample.file))).docId;
             const input = { ...at, docId: fresh };
             try {
               const unit = detectTextBlocks(read(input))[groups.indexOf(group)];
@@ -410,13 +412,13 @@ for (const name of FILES) {
             }
           }
         }
-        if (MOVE_ONLY.includes(name) || NO_BLOCK_WRITER.includes(name)) continue;
+        if (MOVE_ONLY.has(sample) || sample === samples.transforms) continue;
         const upright = groups.filter(({ lineIds }) => {
           return read(at).every((object) => !lineIds.includes(object.id) || !isRotated(object));
         });
         for (const group of upright) {
           for (const mode of RESIZES) {
-            const fresh = value(engine.open(corpusFile(name))).docId;
+            const fresh = value(engine.open(corpusFile(sample.file))).docId;
             const input = { ...at, docId: fresh };
             const number = groups.indexOf(group);
             try {

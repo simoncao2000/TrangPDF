@@ -1,4 +1,5 @@
 /** Formatting and arranging a paragraph through a real session and engine. */
+import { samples } from "../testing/corpus-pages";
 import { beforeAll, describe, expect, it } from "bun:test";
 import type { Command } from "../document/commands";
 import { createDocumentSession } from "../document/document-session";
@@ -21,18 +22,19 @@ const SIZE = 12;
 
 /**
  * @param name The corpus file.
- * @returns A session with the file open, its first page id.
+ * @param pageIndex Source page.
+ * @returns A session with the file open, the selected page id.
  */
-async function open(name: string) {
+async function open(name: string, pageIndex = 0) {
   const session = createDocumentSession(engine);
   await session.load({ name, bytes: corpusFile(name) });
-  return { session, pageId: session.store.getState().pages[0]!.id };
+  return { session, pageId: session.store.getState().pages[pageIndex]!.id };
 }
 
 describe("formatPageTextGroup", () => {
-  for (const name of ["text.pdf", "latex-spaces.pdf"]) {
+  for (const { file: name, pageIndex } of [samples.plain, samples.latex]) {
     it(`formats every line of ${name} in one undo step`, async () => {
-      const { session, pageId } = await open(name);
+      const { session, pageId } = await open(name, pageIndex);
       const before = await session.readTextObjects(pageId);
       expect(before.length).toBeGreaterThan(0);
       session.dispatch((content) =>

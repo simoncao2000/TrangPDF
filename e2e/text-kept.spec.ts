@@ -138,7 +138,7 @@ test("undo right after a text box was closed takes back that edit, not the one b
 });
 
 test("text typed in a box is kept when its page is scrolled out of reach", async ({ page }) => {
-  await typeInLine(page, "pages-50.pdf");
+  await typeInLine(page, "pages-mixed.pdf");
   await painted(page);
   const pages = page.getByLabel("Document pages");
   await pages.evaluate((node) => node.scrollTo(0, node.scrollHeight));

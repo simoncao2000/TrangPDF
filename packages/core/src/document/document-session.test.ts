@@ -9,7 +9,7 @@ import { displayedPageSize } from "./document-state";
 let engine: EngineClient;
 
 /** @returns An encrypted file, as it is picked from disk. */
-const lockedFile = () => ({ name: "Locked.pdf", bytes: corpusFile("encrypted-harbour.pdf") });
+const lockedFile = () => ({ name: "Locked.pdf", bytes: corpusFile("encrypted.pdf") });
 
 /** @returns A file that opens without a password. */
 const plainFile = () => ({ name: "Three.pdf", bytes: corpusFile("three-pages.pdf") });
@@ -73,7 +73,7 @@ describe("DocumentSession", () => {
 
   it("fails without contacting the engine when the file is not a PDF", async () => {
     const session = createDocumentSession(engine);
-    await session.load({ name: "photo.pdf", bytes: corpusFile("not-a-pdf.pdf") });
+    await session.load({ name: "photo.pdf", bytes: Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10).buffer });
     expect(session.store.getState()).toMatchObject({ status: "failed", error: "not-pdf" });
   });
 
@@ -85,7 +85,7 @@ describe("DocumentSession", () => {
 
   it("asks for a password, flags a wrong one, then opens", async () => {
     const session = createDocumentSession(engine);
-    await session.load({ name: "Locked.pdf", bytes: corpusFile("encrypted-harbour.pdf") });
+    await session.load({ name: "Locked.pdf", bytes: corpusFile("encrypted.pdf") });
     expect(session.store.getState()).toMatchObject({ status: "needsPassword", error: null });
 
     await session.submitPassword("nope");
@@ -242,7 +242,10 @@ describe("DocumentSession editing and saving", () => {
 
   it("refuses to import a file that is not a PDF", async () => {
     const session = await openSession();
-    const imported = await session.importSource({ name: "photo.pdf", bytes: corpusFile("not-a-pdf.pdf") });
+    const imported = await session.importSource({
+      name: "photo.pdf",
+      bytes: Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10).buffer,
+    });
     expect(imported).toEqual({ ok: false, error: "not-pdf" });
   });
 

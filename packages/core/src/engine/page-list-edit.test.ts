@@ -1,3 +1,4 @@
+import { samples } from "../testing/corpus-pages";
 import { beforeAll, expect, it } from "bun:test";
 import { editableBlock, itemsForKeys } from "../page-text/block-items";
 import { resizeBlock, type EditableBlock } from "../page-text/block-layout";
@@ -29,7 +30,7 @@ function read(at: Address): PageTextObject[] {
 
 /** @returns A fresh copy of the list Word wrote. */
 function open(): Address {
-  return { docId: value(engine.open(corpusFile("text-word-list.pdf"))).docId, pageIndex: 0 };
+  return { docId: value(engine.open(corpusFile(samples.wordList.file))).docId, pageIndex: samples.wordList.pageIndex };
 }
 
 /** @param at A page. @returns A saved and reopened copy. */

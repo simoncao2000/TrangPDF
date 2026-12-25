@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { basename, resolve } from "node:path";
-import { expect, type Locator, type Page } from "playwright/test";
+import { expect, type Locator, type Page, type TestInfo } from "playwright/test";
 
 /** Room between a text and its dashed frame, in CSS pixels. */
 export const TEXT_GAP = 4;
@@ -9,6 +9,26 @@ export const TEXT_GAP = 4;
 /** @param name Fixture filename. @returns Absolute corpus path. */
 export function corpus(name: string) {
   return resolve("test-corpus", name);
+}
+
+/**
+ * Isolate a page for whole-document comparisons, font registration order and Quick Look.
+ * @param info Per-test output directory.
+ * @param sample Page to export.
+ * @returns Path to the isolated page.
+ */
+export async function singlePage(info: TestInfo, sample: { file: string; pageIndex: number }) {
+  await mkdir(info.outputDir, { recursive: true });
+  const path = info.outputPath(`${sample.pageIndex}-${sample.file}`);
+  const script = [
+    "import sys",
+    "from pypdf import PdfWriter",
+    "pdf = PdfWriter()",
+    "pdf.append(sys.argv[1], pages=[int(sys.argv[2])])",
+    "pdf.write(sys.argv[3])",
+  ].join("\n");
+  execFileSync("python3", ["-c", script, corpus(sample.file), String(sample.pageIndex), path]);
+  return path;
 }
 
 /** @param page Browser tab. @param number One-based page. @returns Timestamp of the first observed painted frame. */

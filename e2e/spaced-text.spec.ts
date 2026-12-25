@@ -1,3 +1,4 @@
+import { samples } from "../packages/core/src/testing/corpus-pages";
 import { expect, test, type Page } from "playwright/test";
 import { bounds, corpus } from "./helpers";
 import { drawnDraft, FRAME_SLACK, frameOf, openForEditing, outlineOf, painted, press } from "./text-frames";
@@ -22,7 +23,7 @@ async function edit(page: Page, text: string, change: () => Promise<string>) {
   return { before, open, after: await bounds(frameOf(page, now)) };
 }
 
-test.beforeEach(({ page }) => openForEditing(page, corpus("text-spaced.pdf")));
+test.beforeEach(({ page }) => openForEditing(page, corpus(samples.spacing.file), samples.spacing.pageIndex));
 
 for (const [how, text] of [
   ["letters are set wide apart", "HARBOUR OPENING HOURS"],

@@ -1,3 +1,4 @@
+import { samples } from "../packages/core/src/testing/corpus-pages";
 import { expect, test, type Page } from "playwright/test";
 import { bounds, corpus, download, palette, rendered } from "./helpers";
 import {
@@ -166,11 +167,8 @@ function suite(where: string) {
     expectSameBox(await bounds(frameOf(page, "Hg")), typed);
   });
 
-  for (const [file, number] of [
-    ["pages-rotated.pdf", 2],
-    ["pages-rotated.pdf", 3],
-    ["pages-cropbox.pdf", 1],
-  ] as const) {
+  for (const { file, pageIndex } of [samples.quarter, samples.half, samples.crop]) {
+    const number = pageIndex + 1;
     test(`${where}: new text on page ${number} of ${file} stays where it was typed`, async ({ page }, info) => {
       await openForEditing(page, corpus(file));
       await startText(page, { x: 0.3, y: 0.5 }, number);
