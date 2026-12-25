@@ -774,7 +774,7 @@ export class PageTextObjects {
     let previous = 0;
     let pendingSpace = false;
     for (let index = 0; index < count; index++) {
-      const unicode = this.pdfium.FPDFText_GetUnicode(textPage, index);
+      const unicode = this.measure.codePoint(textPage, index);
       if (this.pdfium.FPDFText_IsGenerated(textPage, index) === 1) {
         pendingSpace = unicode === 32;
         if (!pendingSpace) previous = 0;
@@ -2013,7 +2013,7 @@ export class PageTextObjects {
       if (!own.length) line.push({ ...set, at: NaN, width: NaN, blanks: trailing, blankWidth });
       for (const [order, at] of own.entries()) {
         const origin = this.measure.charOrigin(textPage, at);
-        const letter = String.fromCodePoint(this.pdfium.FPDFText_GetUnicode(textPage, at));
+        const letter = String.fromCodePoint(this.measure.codePoint(textPage, at));
         line.push({
           ...set,
           at: origin ? (a * origin.x + b * origin.y) / scale : NaN,

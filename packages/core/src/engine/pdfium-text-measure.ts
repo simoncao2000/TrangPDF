@@ -116,6 +116,16 @@ export class TextMeasure {
   /**
    * @param textPage The loaded PDFium text page.
    * @param index A native character index.
+   * @returns The character's code point. PDFium has a sign of its own for a hyphen that breaks a word at a line's end.
+   */
+  codePoint(textPage: number, index: number): number {
+    const hyphen = this.pdfium.FPDFText_IsHyphen(textPage, index) === 1;
+    return hyphen ? "-".codePointAt(0)! : this.pdfium.FPDFText_GetUnicode(textPage, index);
+  }
+
+  /**
+   * @param textPage The loaded PDFium text page.
+   * @param index A native character index.
    * @returns Where the character's pen starts in PDF space, or null if PDFium cannot say.
    */
   charOrigin(textPage: number, index: number): PdfPoint | null {

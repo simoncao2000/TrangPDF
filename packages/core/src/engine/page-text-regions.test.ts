@@ -154,6 +154,28 @@ it.each(overlaps)("preserves %s ink on reopen even if the baseline is regrouped"
   }
 });
 
+it("reads, selects and rewrites a paragraph whose lines end in the middle of a word", async () => {
+  const lines = ["We published a very long exam-", "ple of the well-known way to des-", "cribe the tide."];
+  const stream = `BT /F1 10 Tf 14 TL 40 150 Td ${lines.map((line) => `(${line}) Tj T*`).join(" ")} ET\n`;
+  const { docId } = value(engine.open(textPage(stream, 200)));
+  const at = { docId, pageIndex: 0 };
+  try {
+    const texts = () => value(engine.getTextObjects(at)).map(({ text }) => text);
+    expect(texts()).toEqual(lines);
+    const selection = value(engine.getTextSelection(at, { x: 41, y: 153 }, { x: 129, y: 125 }));
+    expect(selection!.text).toBe(lines.join("\n"));
+    const objects = value(engine.getTextObjects(at));
+    const block = editableBlock(detectTextBlocks(objects)[0]!, objects);
+    const [item] = block.items;
+    const runs = item!.runs.map((run) => ({ ...run, text: run.text.replace("published", "printed") }));
+    value(await engine.rewritePageBlock(at, { ...block, items: [{ ...item!, runs }] }, "new"));
+    const words = (all: string[]) => all.join(" ").replaceAll("- ", "-");
+    expect(words(texts())).toBe(words(lines).replace("published", "printed"));
+  } finally {
+    engine.close(docId);
+  }
+});
+
 it("opens old leaked marks as native text and leaves them alone across a move and save", () => {
   const leaked = "/P <</MCID 0>> BDC /TrangPDFLine <</id (leaked) /gap -1>> BDC\n";
   const { docId } = value(engine.open(textPage(leaked + overlappingLines + "EMC EMC\n", 240)));
