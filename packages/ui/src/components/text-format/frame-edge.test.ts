@@ -24,3 +24,17 @@ test("the touch frame edge extends ten pixels outward without covering the text"
   expect(onFrameEdge(box, { x: 120 + 12, y: 40 }, "touch")).toBe(true);
   expect(onFrameEdge(box, { x: 120 + 13, y: 40 }, "touch")).toBe(false);
 });
+
+test("a point level with an edge but away from the box is not on it", () => {
+  const box = { left: 20, right: 120, top: 20, bottom: 80 };
+  for (const point of [
+    { x: 20, y: 300 },
+    { x: 121, y: 0 },
+    { x: 400, y: 80 },
+    { x: 0, y: 19 },
+  ]) {
+    expect(onFrameEdge(box, point, "mouse")).toBe(false);
+    expect(onFrameEdge(box, point, "touch")).toBe(false);
+  }
+  expect(onFrameEdge(box, { x: 14, y: 14 }, "mouse")).toBe(true);
+});

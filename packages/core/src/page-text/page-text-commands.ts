@@ -1,19 +1,43 @@
 /** Commands for editing, adding and moving the page's own text. */
 import { hasText, type EditableBlock } from "./block-layout";
-import type { Command, CommandEngine } from "../document/commands";
+import type { Command } from "../document/commands";
 import type { DocumentContent } from "../document/document-state";
-import { pageEditCommand } from "../document/page-edit-command";
-import type { PageAddress } from "../engine/protocol";
-import {
-  legacyTextRuns,
-  normalizeTextRuns,
-  type TextRun,
-  type NewTextLine,
-  type NewTextStyle,
-  type PageTextObject,
-  type TextRunLines,
-  type TextRunPlacement,
-} from "./page-text";
+import { pageEditCommand, type PageEngineWork } from "../document/page-edit-command";
+import type { PageTextObject, TextRun } from "./page-text";
+
+/**
+ * The engine work of an edit whose two versions stay in the engine. Undo and redo send their request at once, so that
+ * whatever reads the page next finds it changed.
+ * @param editId The edit's key in the engine.
+ * @param write Makes the edit; called once.
+ * @returns The work.
+ */
+function heldEdit(editId: string, write: PageEngineWork["apply"]): PageEngineWork {
+  let first: PageEngineWork["apply"] | undefined = write;
+  let written: Promise<unknown> | undefined;
+  /** @param applied Whether to show the edited version. @returns Work that shows it, or nothing if it never was. */
+  const toggle =
+    (applied: boolean): PageEngineWork["apply"] =>
+    (engine, at) =>
+      engine("togglePageTextEdit", { ...at, editId, applied }).catch(async (error: unknown) => {
+        try {
+          await written;
+        } catch {
+          return;
+        }
+        throw error;
+      });
+  return {
+    apply: (engine, at) => {
+      if (!first) return toggle(true)(engine, at);
+      written = first(engine, at);
+      // The text it holds is not needed again.
+      first = undefined;
+      return written;
+    },
+    undo: toggle(false),
+  };
+}
 
 /**
  * Replaces a line in a single history step.
@@ -40,75 +64,16 @@ export function editPageText(
       underline: false,
     } satisfies Omit<TextRun, "text">);
   const proposed = typeof runs === "string" ? [{ ...style, text: runs }] : runs.filter((run) => run.text);
-  let input: { id: string; runs: readonly TextRun[] } | undefined = {
+  const input = {
     id: line.id,
     runs: proposed.some(({ text }) => text.trim()) ? proposed : [],
   };
   const editId = crypto.randomUUID();
-  let initial: Promise<unknown> | undefined;
-
-  /**
-   * Exchanges the versions in worker order, ignoring a queued toggle if the initial edit failed.
-   * @param engine Sends the request to the engine.
-   * @param at The page address.
-   * @param applied Whether the edited version should be visible.
-   * @returns The result of the toggle.
-   */
-  const toggle = (engine: CommandEngine, at: PageAddress, applied: boolean): Promise<unknown> =>
-    engine("togglePageTextEdit", { ...at, editId, applied }).catch(async (error: unknown) => {
-      try {
-        await initial;
-      } catch {
-        return;
-      }
-      throw error;
-    });
-
   const command = pageEditCommand(content, pageId, input.runs.length ? "Edit text" : "Delete text", {
-    apply: (engine, at) => {
-      const pending = input;
-      input = undefined;
-      if (!pending) return toggle(engine, at, true);
-      initial = engine("editPageText", { ...at, ...pending, editId });
-      return initial;
-    },
-    undo: (engine, at) => toggle(engine, at, false),
+    ...heldEdit(editId, (engine, at) => engine("editPageText", { ...at, ...input, editId })),
     drop: (engine, at) => engine("dropPageTextEdit", { ...at, editId }),
   });
   return { ...command, discardOnApplyFailure: true };
-}
-
-/**
- * Adds lines of text to a page, as page text like the rest of the page's text.
- * @param content The current content.
- * @param pageId The page.
- * @param lines Styled runs by paragraph, or legacy text lines with explicit baselines.
- * @param style The block placement, or the legacy style shared across lines.
- * @returns The command.
- */
-export function addPageText(
-  content: DocumentContent,
-  pageId: string,
-  lines: readonly NewTextLine[] | TextRunLines,
-  style: NewTextStyle | TextRunPlacement,
-): Command {
-  const styled =
-    "origin" in style
-      ? normalizeTextRuns(lines as TextRunLines).map((runs) => ({ runs }))
-      : legacyTextRuns(lines as readonly NewTextLine[], style);
-  const ids = styled.flatMap(({ runs }) =>
-    runs.flatMap((run) => Array.from({ length: run.underline ? 2 : 1 }, () => crypto.randomUUID())),
-  );
-  const origin = "origin" in style ? style.origin : { x: 0, y: 0 };
-  let made = false;
-  return pageEditCommand(content, pageId, "Add text", {
-    apply: (engine, at) => {
-      if (made) return engine("showPageText", { ...at, show: ids, hide: [] });
-      made = true;
-      return engine("addPageText", { ...at, angle: style.angle, fontSize: style.fontSize, origin, runs: styled, ids });
-    },
-    undo: (engine, at) => engine("showPageText", { ...at, show: [], hide: ids }),
-  });
 }
 
 /** A distance on the page, in points (positive dy is up). */
@@ -139,7 +104,8 @@ export function movePageText(
 }
 
 /**
- * Replaces a block's changed lines in a single history step. Undo switches the original fragments back on.
+ * Replaces a block's changed lines, or writes a new block, in a single history step. Undo switches the original
+ * fragments back on.
  * @param content The current content.
  * @param pageId The page.
  * @param block The edited block; without any text it deletes the block.
@@ -152,22 +118,13 @@ export function editPageBlock(
   block: EditableBlock,
   onAdded?: (ids: readonly string[]) => void,
 ): Command {
-  let changed: Promise<{ added: readonly string[]; hidden: readonly string[] }> | undefined;
-  const label = block.items.some(hasText) ? "Edit text" : "Delete text";
-  const command = pageEditCommand(content, pageId, label, {
-    apply: async (engine, at) => {
-      if (!changed) {
-        changed = engine("rewritePageBlock", { ...at, block, idBase: crypto.randomUUID() });
-        onAdded?.((await changed).added);
-        return;
-      }
-      const { added, hidden } = await changed;
-      return engine("showPageText", { ...at, show: added, hide: hidden });
-    },
-    undo: async (engine, at) => {
-      const done = await changed?.catch(() => undefined);
-      return done && engine("showPageText", { ...at, show: done.hidden, hide: done.added });
-    },
+  const known = block.items.some(({ source }) => source.length);
+  const label = !block.items.some(hasText) ? "Delete text" : known ? "Edit text" : "Add text";
+  const idBase = crypto.randomUUID();
+  const work = heldEdit(idBase, async (engine, at) => {
+    const { added } = await engine("rewritePageBlock", { ...at, block, idBase });
+    onAdded?.(added);
   });
+  const command = pageEditCommand(content, pageId, label, work);
   return { ...command, discardOnApplyFailure: true };
 }

@@ -1,7 +1,8 @@
 import { expect, it, spyOn } from "bun:test";
 import { canEmbedLocalFont, fontTable, missingFontCharacter, validFontBytes } from "../page-text/sfnt";
+import { addedText } from "../testing/added-text";
 import { corpusFile, pdfiumWasm } from "../testing/fixtures";
-import { FontSubsetCache, prepareFont, subsetEngine, subsetFont } from "./font-subset";
+import { prepareFont, subsetEngine, subsetFont } from "./font-subset";
 import { PdfiumEngine } from "./pdfium-engine";
 
 const inter = new URL("../../../ui/src/assets/fonts/inter.ttf", import.meta.url);
@@ -10,6 +11,17 @@ const inter = new URL("../../../ui/src/assets/fonts/inter.ttf", import.meta.url)
 async function interBytes(): Promise<ArrayBuffer> {
   return Bun.file(inter).arrayBuffer();
 }
+
+/** @param text Some text. @returns A block of it in the registered Inter. */
+const inInter = (text: string) =>
+  addedText(
+    [text],
+    { x: 80, y: 400 },
+    {
+      fontSize: 16,
+      font: { kind: "embedded", fontId: "inter", name: "Inter", weight: 400, italic: false },
+    },
+  );
 
 it.each([400, 700] as const)("subsets Inter and instantiates weight %i", async (weight) => {
   const source = await interBytes();
@@ -48,26 +60,7 @@ it.each([0x0002, 0x0100])("rejects restricted embedding flags %i in the worker",
   os2.setUint16(8, fsType);
   expect(engine.registerTextFont(docId, "inter", bytes).ok).toBe(true);
   try {
-    const result = await engine.addPageText(
-      { docId, pageIndex: 0 },
-      [
-        {
-          runs: [
-            {
-              text: "Tạ",
-              font: { kind: "embedded", fontId: "inter", name: "Inter", weight: 400, italic: false },
-              bold: false,
-              italic: false,
-              underline: false,
-              fontSize: 16,
-              color: { r: 0, g: 0, b: 0 },
-            },
-          ],
-        },
-      ],
-      { origin: { x: 80, y: 400 }, angle: 0, fontSize: 16 },
-      ["restricted-font"],
-    );
+    const result = await engine.rewritePageBlock({ docId, pageIndex: 0 }, inInter("Tạ"), "new");
     expect(result).toEqual({ ok: false, error: "text-edit-failed" });
   } finally {
     engine.close(docId);
@@ -93,26 +86,7 @@ it("frees the subset and PDFium resources when creating the text object fails", 
   const closeFont = spyOn(pdfium, "FPDFFont_Close");
   const create = spyOn(pdfium, "FPDFPageObj_CreateTextObj").mockReturnValueOnce(0);
   try {
-    const result = await engine.addPageText(
-      { docId, pageIndex: 0 },
-      [
-        {
-          runs: [
-            {
-              text: "Tạ",
-              font: { kind: "embedded", fontId: "inter", name: "Inter", weight: 400, italic: false },
-              bold: false,
-              italic: false,
-              underline: false,
-              fontSize: 16,
-              color: { r: 0, g: 0, b: 0 },
-            },
-          ],
-        },
-      ],
-      { origin: { x: 80, y: 400 }, angle: 0, fontSize: 16 },
-      ["failed-run"],
-    );
+    const result = await engine.rewritePageBlock({ docId, pageIndex: 0 }, inInter("Tạ"), "new");
     expect(result.ok).toBe(false);
     expect(hbFree).toHaveBeenCalledWith(malloc.mock.results[0]?.value);
     expect(destroyBlob).toHaveBeenCalledTimes(2);
@@ -195,16 +169,4 @@ it("registers a sloppy-directory TrueType subset extracted from a corpus PDF", a
   } finally {
     engine.close(opened.value.docId);
   }
-});
-
-it("reuses subsets for the same font, NFC character set and pinned weight", async () => {
-  const cache = new FontSubsetCache();
-  const bytes = await interBytes();
-  const first = cache.get("inter", bytes, "bặ", 400);
-  expect(cache.get("inter", bytes, "ặbb".normalize("NFD"), 400)).toBe(first);
-  expect(cache.get("inter", bytes, "bặ", 700)).not.toBe(first);
-  expect(cache.get("other", bytes, "bặ", 400)).not.toBe(first);
-  expect(missingFontCharacter(await first, "ặb")).toBeUndefined();
-  cache.remove(bytes);
-  expect(cache.get("inter", bytes, "bặ", 400)).not.toBe(first);
 });

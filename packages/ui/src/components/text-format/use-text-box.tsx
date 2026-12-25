@@ -1,4 +1,4 @@
-import { displayedSize, screenDeltaToPdf, type ScreenPoint } from "@pdf-editor/core";
+import { displayedSize, type ScreenPoint } from "@pdf-editor/core";
 import type { LexicalEditor } from "lexical";
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
@@ -24,8 +24,13 @@ const ZERO = { x: 0, y: 0 };
 export interface BoxResize {
   /** @returns The edges the outline shows now. */
   shown(): Edges;
-  /** @param from The edges before. @param side The one that moved. @param dx How far. @returns The new edges. */
-  apply(from: Edges, side: keyof Edges, dx: number): Edges;
+  /**
+   * @param from The edges before.
+   * @param side The one that moved.
+   * @param by How far on screen.
+   * @returns The new edges.
+   */
+  apply(from: Edges, side: keyof Edges, by: ScreenPoint): Edges;
 }
 
 interface TextBoxOptions extends TextSnapTargets {
@@ -33,8 +38,6 @@ interface TextBoxOptions extends TextSnapTargets {
   readonly resize?: BoxResize;
   /** From the text's top left to where the first line's pen starts, as far as each is known. */
   readonly origin?: PenOffset | RefObject<PenOffset | undefined>;
-  /** Whether the text was typed here, so its own width counts instead of the frame's. */
-  readonly typed?: boolean;
 }
 
 /** Distances from the text's top left corner, in screen pixels. */
@@ -56,19 +59,6 @@ export function penOffset(line: SnapBox, corner: ScreenPoint): PenOffset {
 }
 
 /**
- * @param frame The frame around the text.
- * @returns The right edge of its widest typed line in client pixels, or undefined when it is empty.
- */
-function typedRight(frame: Element): number | undefined {
-  const rights = Array.from(
-    frame.querySelectorAll("[data-lexical-text]"),
-    /** @param text One styled span. @returns Its right edge. */
-    (text) => text.getBoundingClientRect().right,
-  );
-  return rights.length ? Math.max(...rights) : undefined;
-}
-
-/**
  * @param outline The box's outline.
  * @returns The box of the text it wraps, in client pixels.
  */
@@ -79,17 +69,15 @@ function textBoxOf(outline: Element) {
 /**
  * @param outline The box's outline at pointer down.
  * @param page The page's top left corner in client pixels, inside its border.
- * @param options The pen offsets and whether the text was typed.
+ * @param origin The pen offsets.
  * @returns The wrapped text's box in page-local pixels.
  */
-function draggedBox(outline: Element, page: ScreenPoint, options: TextBoxOptions): SnapBox {
+function draggedBox(outline: Element, page: ScreenPoint, origin: TextBoxOptions["origin"]): SnapBox {
   const text = textBoxOf(outline);
-  const { origin } = options;
   const { start, baseline } = (origin && "current" in origin ? origin.current : origin) ?? {};
-  const right = options.typed ? (typedRight(outline.parentElement!) ?? text.left) : text.right;
   return {
     left: text.left - page.x,
-    right: right - page.x,
+    right: text.right - page.x,
     top: text.top - page.y,
     bottom: text.bottom - page.y,
     ...(start === undefined ? {} : { start: text.left - page.x + start }),
@@ -138,12 +126,10 @@ export function useTextBox(options: TextBoxOptions) {
    */
   const resizeBy = useCallback(
     (from: Edges, side: keyof Edges, by: ScreenPoint) => {
-      const { resize, frame } = latest.current;
-      // A turned page turns the text's own direction with it.
-      const { x } = screenDeltaToPdf(by, frame);
-      if (!resize || !x) return;
+      const { resize } = latest.current;
+      if (!resize) return;
       home.current ??= from;
-      const next = resize.apply(from, side, x);
+      const next = resize.apply(from, side, by);
       columnTo(sameEdges(next, home.current) ? null : next);
     },
     [columnTo],
@@ -222,7 +208,7 @@ export function useTextBox(options: TextBoxOptions) {
           ...press,
           control,
           initial: offsetRef.current,
-          box: draggedBox(outline!, corner, latest.current),
+          box: draggedBox(outline!, corner, latest.current.origin),
           page: displayedSize(latest.current.frame),
           targets: textSnapBoxes(latest.current),
         };
@@ -318,22 +304,30 @@ export function useTextBox(options: TextBoxOptions) {
   return { outlineRef, offset, offsetRef, column, step, guides };
 }
 
+/** What a text box's growth is measured against. */
+interface OpenedText {
+  /** Lies where the text was when the box opened. */
+  readonly element: RefObject<HTMLElement | null>;
+  /** What the text took up then, in points from that corner; without it, what is drawn first. */
+  readonly extent?: TextExtent | undefined;
+}
+
 /**
  * Follows what the drawn text takes up, so the outline can follow it: after typing, a font change, a late font or a
  * zoom.
  * @param editor The editor.
- * @param origin An element lying on the box as it opened, to measure from.
+ * @param opened The box as it opened.
  * @param view The editor's layout pixels per point and turn; a new object measures again.
  * @param ready Whether the page's fonts have loaded; the box opened with the text as it is then.
  * @returns How the text changed since, in points.
  */
 export function useTextGrowth(
   editor: LexicalEditor,
-  origin: RefObject<HTMLElement | null>,
+  { element, extent }: OpenedText,
   view: { readonly scale: number; readonly inflate: number; readonly rotation: number },
   ready: boolean,
 ): Sides {
-  const first = useRef<TextExtent>(null);
+  const first = useRef(extent);
   const [growth, setGrowth] = useState(NO_GROWTH);
   useLayoutEffect(() => {
     if (!ready) return;
@@ -341,7 +335,7 @@ export function useTextGrowth(
     /** @returns Nothing. */
     const measure = () => {
       const root = editor.getRootElement();
-      const from = origin.current;
+      const from = element.current;
       if (!live || !root || !from) return;
       const now = drawnExtent(root, from, view);
       if (!now) return;
@@ -359,6 +353,6 @@ export function useTextGrowth(
       stop();
       document.fonts.removeEventListener("loadingdone", later);
     };
-  }, [editor, origin, view, ready]);
+  }, [editor, element, view, ready]);
   return growth;
 }

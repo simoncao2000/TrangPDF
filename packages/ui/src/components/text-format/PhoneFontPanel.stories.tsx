@@ -18,6 +18,7 @@ export const Light: Story = {
         {({ page }) => (
           <div className="h-80 bg-raised">
             <PhoneFontPanel
+              pageText
               pageId={page.id}
               blockText={textObject.text}
               selectionText={textObject.text}

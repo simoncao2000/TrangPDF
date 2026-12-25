@@ -23,8 +23,10 @@ export * from "./page-text/text-blocks";
 export * from "./page-text/block-items";
 export {
   blockEdges,
+  firstBaselineOf,
   hasText,
   moveBlock,
+  newTextBlock,
   pitchOf,
   resizeBlock,
   type BlockItem,

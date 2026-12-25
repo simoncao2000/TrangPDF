@@ -10,17 +10,7 @@ import type { Annotation, EditableAnnotation } from "../annotations/annotation";
 import type { CommentReply } from "../annotations/comment";
 export type { CommentInk, CommentReply, CommentSegment } from "../annotations/comment";
 import type { FormField } from "../forms/form-field";
-import type {
-  NewTextLine,
-  NewTextStyle,
-  PageFont,
-  PageTextObject,
-  TextMatch,
-  TextRun,
-  TextRunLineLayout,
-  TextRunPlacement,
-  TextSelection,
-} from "../page-text/page-text";
+import type { PageFont, PageTextObject, TextMatch, TextRun, TextSelection } from "../page-text/page-text";
 
 /** Identifies an open document inside the worker. */
 export type DocId = string;
@@ -68,6 +58,14 @@ export interface AssembleOptions {
 export interface PageAddress {
   readonly docId: DocId;
   readonly pageIndex: number;
+}
+
+/** What rewriting a block did to its page. */
+export interface BlockChange {
+  /** The new lines' ids. */
+  readonly added: readonly string[];
+  /** The ids of the fragments that were switched off. */
+  readonly hidden: readonly string[];
 }
 
 /** Every call the worker understands: its parameters and what it resolves with. */
@@ -137,19 +135,12 @@ export interface EngineMethods {
   prepareFont: { params: { bytes: ArrayBuffer }; result: ArrayBuffer };
   releaseTextFont: { params: { fontId: string }; result: null };
   registerTextFont: { params: { docId: DocId; fontId: string; bytes?: ArrayBuffer }; result: null };
-  /** Adds page text with one id per run and one per underline. */
-  addPageText: {
-    params: PageAddress & { ids: readonly string[] } & (
-        (NewTextStyle & { lines: readonly NewTextLine[] }) | (TextRunPlacement & { runs: readonly TextRunLineLayout[] })
-      );
-    result: null;
-  };
   /** Tells how the page writer sets the text of a block. */
   measurePageBlock: { params: PageAddress & { block: EditableBlock }; result: ItemFit[] };
-  /** Rewrites the changed lines of a block; answers which lines were added and which fragments were switched off. */
+  /** Rewrites the changed lines of a block. `togglePageTextEdit` undoes and redoes it by its `idBase`. */
   rewritePageBlock: {
     params: PageAddress & { block: EditableBlock; idBase: string };
-    result: { added: readonly string[]; hidden: readonly string[] };
+    result: BlockChange;
   };
   /** Moves a page text object by a distance in PDF space. */
   movePageText: { params: PageAddress & { id: string; dx: number; dy: number }; result: null };

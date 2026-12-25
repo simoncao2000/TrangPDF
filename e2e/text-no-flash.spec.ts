@@ -131,6 +131,26 @@ for (const { kind, file, label, key } of [
   });
 }
 
+test("new text stays visible, and is drawn once, from its editor to the page", async ({ page }) => {
+  await editText(page, "text.pdf");
+  await palette(page, ">Add text");
+  const paper = await bounds(await rendered(page));
+  await page.mouse.click(paper.x + paper.width * 0.2, paper.y + paper.height * 0.4);
+  const editor = page.getByRole("textbox", { name: "New text" });
+  await expect(editor).toBeFocused();
+  await page.keyboard.type("Low tide");
+  await sampleText(page, page.locator("[data-text-editor-outline]"));
+  await page.waitForFunction(() => (window as Sampler).textFrames().length > 0);
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(editor).toHaveCount(0);
+  await page.waitForFunction(() => (window as Sampler).textFrames().some(({ ink }) => ink));
+  const frames = await readFrames(page);
+  expect(frames).toContainEqual(expect.objectContaining({ retained: true, ink: false }));
+  expect(frames.filter(({ copies }) => copies > 1)).toEqual([]);
+  expect(frames.filter(({ open, retained, ink }) => !open && !retained && !ink)).toEqual([]);
+  expect(frames.filter(({ open, retained, ink }) => (open || retained) && ink)).toEqual([]);
+});
+
 /** @param page The browser. @returns The rendered frames since the editor opened. */
 async function readFrames(page: Page): Promise<InkFrame[]> {
   return page.evaluate(() => {

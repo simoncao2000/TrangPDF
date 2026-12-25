@@ -13,25 +13,19 @@ const TOUCH_FRAME_EDGE_OUTER_BAND = TEXT_OUTLINE_GAP + 8;
 /**
  * Tests the band around the text of an open box, on both sides of its dashed outline.
  * @param box The text's viewport bounds.
- * @param point The pointer in viewport coordinates.
+ * @param at The pointer in viewport coordinates.
  * @param pointerType The active pointer device.
  * @returns Whether dragging here should move the box.
  */
 export function onFrameEdge(
   box: Pick<DOMRect, "left" | "right" | "top" | "bottom">,
-  point: ScreenPoint,
+  at: ScreenPoint,
   pointerType: string,
-) {
-  const outerBand = pointerType === "touch" ? TOUCH_FRAME_EDGE_OUTER_BAND : FRAME_EDGE_OUTER_BAND;
-  const edges = [
-    { inside: point.x - box.left, outside: box.left - point.x },
-    { inside: box.right - point.x, outside: point.x - box.right },
-    { inside: point.y - box.top, outside: box.top - point.y },
-    { inside: box.bottom - point.y, outside: point.y - box.bottom },
-  ];
-  return edges.some(({ inside, outside }) =>
-    inside >= 0 ? inside <= FRAME_EDGE_INNER_TOLERANCE : outside >= 0 && outside <= outerBand,
-  );
+): boolean {
+  const { left, right, top, bottom } = box;
+  const outside = Math.max(left - at.x, at.x - right, top - at.y, at.y - bottom);
+  const band = pointerType === "touch" ? TOUCH_FRAME_EDGE_OUTER_BAND : FRAME_EDGE_OUTER_BAND;
+  return outside >= -FRAME_EDGE_INNER_TOLERANCE && outside <= band;
 }
 
 export const TEXT_FRAME_CLASS = "fill-none stroke-paper-focus";

@@ -1,5 +1,6 @@
 /** An editable block of text, and where its lines go once it is written back. */
 import type { PdfPoint, PdfRect } from "@pdf-editor/shared";
+import type { Rotation } from "../engine/protocol";
 import {
   sameRunStyle,
   styleKey,
@@ -72,6 +73,11 @@ export interface BlockItem {
 
 /** A block of items sharing one right edge. */
 export interface EditableBlock {
+  /**
+   * For new text on a turned page: how far, counterclockwise, page points are turned from the block's own, in which
+   * the text runs along x. See `uprightFrame`.
+   */
+  readonly angle?: Rotation;
   readonly items: readonly BlockItem[];
   /** The right edge of the text column. */
   readonly right: number;
@@ -124,6 +130,8 @@ const SAME_BASELINE_EM = 0.1;
 const SAME_PLACE = 0.05;
 /** Font sizes this close (in points) are the same. */
 const SAME_SIZE = 0.01;
+/** How far below the top of its line the baseline of new text is, in line heights. */
+const FIRST_BASELINE = 0.9215 / TEXT_RUN_LINE_HEIGHT;
 /** A sized box wraps at its width; this much covers the arithmetic. */
 const ROUNDING = 0.01;
 
@@ -161,6 +169,40 @@ export function pitchOf({ runs, pitch, fontSize }: BlockItem): number {
  */
 function spacingOf(item: BlockItem, above: BlockItem): number {
   return item.spacing + (pitchOf(above) - above.pitch + pitchOf(item) - item.pitch) / 2;
+}
+
+/**
+ * @param block A block.
+ * @returns Its first baseline for the text it has now: a line that is not on the page yet keeps its top instead.
+ */
+export function firstBaselineOf({ items, baseline }: EditableBlock): number {
+  const [first] = items;
+  return first && !first.source.length ? baseline - (pitchOf(first) - first.pitch) * FIRST_BASELINE : baseline;
+}
+
+/**
+ * Makes an empty block for text that is not on the page yet.
+ * @param corner The top left corner of its first line, in the block's own points.
+ * @param right The right edge its text wraps at.
+ * @param fontSize The size it starts with.
+ * @param angle How far the page's points are turned from the block's.
+ * @returns The block, with one paragraph.
+ */
+export function newTextBlock(corner: PdfPoint, right: number, fontSize: number, angle: Rotation): EditableBlock {
+  const pitch = fontSize * TEXT_RUN_LINE_HEIGHT;
+  const { x: left, y: top } = corner;
+  const item: BlockItem = {
+    runs: [],
+    firstLeft: left,
+    restLeft: left,
+    align: "left",
+    fitWidth: true,
+    pitch,
+    fontSize,
+    spacing: pitch,
+    source: [],
+  };
+  return { items: [item], right, baseline: top - pitch * FIRST_BASELINE, ...(angle && { angle }) };
 }
 
 /**
@@ -321,8 +363,7 @@ function typedLead(item: BlockItem, metrics: TextMetrics, emptySpace: number): n
   const text = textOf(item.runs);
   const blanks = text.length - text.trimStart().length;
   const [head] = item.runs;
-  // A paragraph split off by Enter has no lines of its own yet, and its blank only parted two words.
-  if (!blanks || !head || !item.source.length || item.align === "center" || item.align === "right") return 0;
+  if (!blanks || !head || item.align === "center" || item.align === "right") return 0;
   return blanks * (metrics.space({ ...head, text: " " }) || emptySpace * head.fontSize);
 }
 
@@ -487,6 +528,7 @@ export function layoutBlock(
   objects?: () => readonly PageTextObject[],
 ): BlockRewrite | null {
   const changes = placeBlock(block, metrics, false);
+  if (block.angle) return changes;
   return changes && objects && grewOntoText(block, changes, objects) ? placeBlock(block, metrics, true) : changes;
 }
 
@@ -502,12 +544,13 @@ function placeBlock(block: EditableBlock, metrics: TextMetrics, crowded: boolean
   const whole = !!block.resizedFrom;
   const column: Column = { right: block.right, fixed: !!block.fixedWidth, whole };
   const { left } = blockEdges(block);
+  const known = block.items.some(({ source }) => source.length);
   let above: { readonly item: BlockItem; readonly baseline: number } | undefined;
   // An item split off by Enter is set like the one above it.
   let like = block.items[0]!;
   for (const [index, item] of block.items.entries()) {
     if (item.source.length) like = item;
-    const first: number = above ? above.baseline - spacingOf(item, above.item) : block.baseline;
+    const first: number = above ? above.baseline - spacingOf(item, above.item) : firstBaselineOf(block);
     const lines = hasText(item) ? wrapItem(item, column, metrics, like) : [];
     if (!lines) return null;
     // A paragraph without text is an empty line.
@@ -519,7 +562,8 @@ function placeBlock(block: EditableBlock, metrics: TextMetrics, crowded: boolean
     // A paragraph with no line to keep, such as a moved one, is written whole anyway and may now line up with text.
     const anew = !still || !lines.some(({ same }) => same);
     const wrapped = lines.length > 1 && (crowded || anew || item.source.length < 2);
-    const tied = !item.flow && (column.fixed || !!item.fitWidth || wrapped);
+    // Only upright lines are read back as paragraphs, and new ones that do not wrap are grouped like any others.
+    const tied = !item.flow && !block.angle && (column.fixed || (known && !!item.fitWidth) || wrapped);
     const spread = pitchOf(item) !== item.pitch;
     const kept = new Set(still && !whole && !tied && !spread ? lines.flatMap(({ same }) => same ?? []) : []);
     // A bullet that stays where it is keeps its own object; its place in the box never changes by itself.
@@ -545,7 +589,7 @@ function placeBlock(block: EditableBlock, metrics: TextMetrics, crowded: boolean
         flow,
         continuesWord: line.continuesWord,
         ...(flow !== undefined && row === 0 && (!item.marker || rewritten) && { markerless: true }),
-        ...(column.fixed && { wrap: { width: block.right - left, inset, ...(align && { align }) } }),
+        ...(column.fixed && !block.angle && { wrap: { width: block.right - left, inset, ...(align && { align }) } }),
       });
     }
     hide.push(...item.source.filter((line) => !kept.has(line)).flatMap(({ ids }) => ids));
@@ -642,10 +686,7 @@ export function resizeBlock(
 ): EditableBlock {
   const { left } = blockEdges(block);
   const narrowest = Math.max(
-    ...block.items.map((item) => {
-      const em = (item.runs[0] ?? item.marker?.run)?.fontSize ?? 0;
-      return Math.max(item.firstLeft, item.restLeft) - left + em;
-    }),
+    ...block.items.map(({ firstLeft, restLeft, fontSize }) => Math.max(firstLeft, restLeft) - left + fontSize),
   );
   const { resizedFrom, fixedWidth, ...rest } = block;
   const from = resizedFrom ?? { left, right: block.right, ...(fixedWidth && { fixedWidth }) };

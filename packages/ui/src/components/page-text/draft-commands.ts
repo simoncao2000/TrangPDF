@@ -1,5 +1,4 @@
 import {
-  addPageText,
   composeCommands,
   editPageBlock,
   editPageText,
@@ -10,30 +9,9 @@ import {
   type EditableBlock,
   type PageTextObject,
   type TextRun,
-  type TextRunLines,
-  type TextRunPlacement,
 } from "@pdf-editor/core";
 import type { PdfPoint } from "@pdf-editor/shared";
 import { groupText, regroupText } from "../../state/text-group-store";
-
-/**
- * Records added text only when the draft contains a run with content.
- * @param session The active session.
- * @param pageId The destination page.
- * @param lines The styled paragraphs.
- * @param placement The final baseline and rotation.
- * @returns Whether the command applied, if there was anything to write.
- */
-export function commitAddedText(
-  session: DocumentSession,
-  pageId: string,
-  lines: TextRunLines,
-  placement: TextRunPlacement,
-) {
-  if (lines.some((line) => line.some((run) => run.text.length))) {
-    return session.dispatch((content) => addPageText(content, pageId, lines, placement));
-  }
-}
 
 /**
  * Records motion before replacement so undo first restores the original text at its new location.
@@ -60,11 +38,11 @@ export function commitPageDraft(
 }
 
 /**
- * Records an edited block, at its new place when it was dragged too, as one undo step. A block that is still one
- * paragraph stays one box, however the detector would read its new lines.
+ * Records an edited or new block, at its new place when it was dragged too, as one undo step. A block that is one
+ * paragraph is one box, however the detector would read its new lines.
  * @param session The active session.
  * @param pageId The edited page.
- * @param ids The block's fragments before the edit.
+ * @param ids The block's fragments before the edit; new text has none.
  * @param draft The edited block and its displacement in PDF units.
  * @returns Whether the command applied, if there was anything to write.
  */
@@ -78,10 +56,11 @@ export function commitBlockDraft(
   const placed = moving ? moveBlock(block, delta) : block;
   return session.dispatch((content) => {
     const edit = editPageBlock(content, pageId, placed, (added) => {
-      if (placed.items.length === 1) groupText(pageId, [...ids, ...added], true);
+      // Lines on a turned page are read one by one.
+      if (placed.items.length === 1 && !placed.angle) groupText(pageId, [...ids, ...added], true);
       else regroupText(pageId, ids);
     });
-    if (!moving) return edit;
+    if (!moving || !ids.length) return edit;
     const shift = movePageTextLines(
       content,
       pageId,

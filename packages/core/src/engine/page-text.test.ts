@@ -3,7 +3,9 @@ import { beforeAll, describe, expect, it } from "bun:test";
 import { init } from "@embedpdf/pdfium";
 import { PdfiumHeap } from "./pdfium-heap";
 import { corpusFile, pdfiumWasm, createTestEngine, type FakeBitmap } from "../testing/fixtures";
+import type { EditableBlock } from "../page-text/block-layout";
 import type { TextRun } from "../page-text/page-text";
+import { addedText } from "../testing/added-text";
 import type { EngineClient } from "./engine-client";
 
 let engine: EngineClient;
@@ -63,7 +65,18 @@ const COURIER_RUN: TextRun = {
   underline: true,
   color: BLACK,
 };
-const PLACEMENT = { origin: { x: 72, y: 500 }, angle: 0, fontSize: 14 };
+/** Where new text starts: an empty part of the page. */
+const START = { x: 72, y: 500 };
+
+/**
+ * Writes new text on page 1. Its lines get the ids "new:0", "new:1" and so on.
+ * @param docId An open document.
+ * @param block The text.
+ * @returns What the engine reports.
+ */
+function addText(docId: string, block: EditableBlock) {
+  return engine.call("rewritePageBlock", { docId, pageIndex: 0, block, idBase: "new" }).promise;
+}
 
 describe("page text", () => {
   it("finds the text object under a point, with its size, colour and font style", async () => {
@@ -163,36 +176,23 @@ describe("page text", () => {
 
   it("adds new lines of page text that read like any other page text", async () => {
     const docId = await openText();
-    await engine.call("addPageText", {
-      docId,
-      pageIndex: 0,
-      ids: ["l1", "l2"],
-      lines: [
-        { text: "Low tide at noon", origin: { x: 72, y: 500 } },
-        { text: "Bring a jacket", origin: { x: 72, y: 480 } },
-      ],
+    const color = { r: 41, g: 77, b: 119 };
+    await addText(docId, addedText(["Low tide at noon", "Bring a jacket"], START, { color }));
+    expect(await objectAt(docId, { x: 90, y: 504 })).toMatchObject({
+      id: "new:0",
+      text: "Low tide at noon",
       fontSize: 14,
-      color: { r: 41, g: 77, b: 119 },
-      angle: 0,
-    }).promise;
-    const added = await objectAt(docId, { x: 90, y: 504 });
-    expect(added).toMatchObject({ id: "l1", text: "Low tide at noon", fontSize: 14, color: { r: 41, g: 77, b: 119 } });
+      color,
+    });
+    const all = ["Tide tables for the headland", "Check before you walk", "Low tide at noon", "Bring a jacket"];
+    expect(await texts(await saveAndReopen(docId))).toEqual(all);
 
-    const saved = await saveAndReopen(docId);
-    expect(await texts(saved)).toEqual([
-      "Tide tables for the headland",
-      "Check before you walk",
-      "Low tide at noon",
-      "Bring a jacket",
-    ]);
-
-    await engine.call("showPageText", { docId, pageIndex: 0, show: [], hide: ["l1", "l2"] }).promise;
-    expect(await texts(docId)).toEqual(["Tide tables for the headland", "Check before you walk"]);
+    await engine.call("showPageText", { docId, pageIndex: 0, show: [], hide: ["new:0", "new:1"] }).promise;
+    expect(await texts(docId)).toEqual(all.slice(0, 2));
   });
 
-  it("saves and reopens a styled run block with the expected advances and styles", async () => {
+  it("saves and reopens a styled line with the expected advances and styles", async () => {
     const docId = await openText();
-    const ids = ["low", "low-underline", "tide"];
     const tide: TextRun = {
       ...COURIER_RUN,
       text: "tide",
@@ -203,119 +203,61 @@ describe("page text", () => {
       color: { r: 31, g: 78, b: 121 },
     };
     const at = { docId, pageIndex: 0 };
-    await engine.call("addPageText", {
-      ...at,
-      ...PLACEMENT,
-      ids,
-      runs: [{ runs: [COURIER_RUN, tide] }],
-    }).promise;
-    const saved = await saveAndReopen(docId);
-    const objects = await engine.call("getTextObjects", { ...at, docId: saved }).promise;
-    const [first, second] = objects.slice(-2);
-    expect(first).toMatchObject({
-      fontSize: 20,
-      style: { family: "mono", bold: true, italic: true },
-      color: BLACK,
-    });
-    expect(first?.text.trimEnd()).toBe("Low");
-    expect(first?.runs?.[0]).toMatchObject({
-      font: { kind: "embedded", weight: 700, italic: true },
-      fontSize: 20,
-      bold: true,
-      italic: true,
-      color: BLACK,
-    });
-    expect(second?.runs?.[0]).toMatchObject({
-      font: { kind: "embedded", weight: 400, italic: true },
-      fontSize: 16,
-      bold: false,
-      italic: true,
-      color: tide.color,
-    });
-    expect(second).toMatchObject({
-      text: "tide",
-      fontSize: 16,
-      style: { family: "serif", bold: false, italic: true },
-      color: tide.color,
-    });
-    // Four Courier characters advance 48 pt. The Times italic t starts its ink just past that.
-    expect(second!.bounds.x).toBeCloseTo(120.592, 2);
-    await engine.call("showPageText", { ...at, show: [], hide: ids }).promise;
+    await addText(docId, addedText([[COURIER_RUN, tide]], START, { fontSize: 20 }));
+    const line = (await engine.call("getTextObjects", { ...at, docId: await saveAndReopen(docId) }).promise).at(-1)!;
+    expect(line.text).toBe("Low tide");
+    expect(line.runs).toMatchObject([
+      {
+        text: "Low ",
+        font: { kind: "embedded", weight: 700, italic: true },
+        fontSize: 20,
+        bold: true,
+        italic: true,
+        underline: true,
+        color: BLACK,
+        baseline: { x: 72, y: 500 },
+      },
+      {
+        text: "tide",
+        font: { kind: "embedded", weight: 400, italic: true },
+        fontSize: 16,
+        bold: false,
+        italic: true,
+        underline: false,
+        color: tide.color,
+      },
+    ]);
+    // Four Courier characters advance 48 pt.
+    expect(line.runs![1]!.baseline!.x).toBeCloseTo(120, 2);
+    await engine.call("showPageText", { ...at, show: [], hide: ["new:0"] }).promise;
     expect(await texts(docId)).toEqual(["Tide tables for the headland", "Check before you walk"]);
-    await engine.call("showPageText", { ...at, show: ids, hide: [] }).promise;
-    expect((await texts(docId)).slice(-2).map((value) => value.trimEnd())).toEqual(["Low", "tide"]);
+    await engine.call("showPageText", { ...at, show: ["new:0"], hide: [] }).promise;
+    expect((await texts(docId)).at(-1)).toBe("Low tide");
   });
 
-  it("preserves the legacy WinAnsi result for Vietnamese text", async () => {
-    const oldDoc = await openText();
-    const newDoc = await openText();
-    const text = "Tiếng Việt có dấu";
-    const defaults = { ...COURIER_RUN, text, fontFamily: "Helvetica" } as const;
-    const run = { ...defaults, fontSize: 14, bold: false, italic: false, underline: false };
-    await engine.call("addPageText", {
-      docId: oldDoc,
-      pageIndex: 0,
-      ids: ["legacy"],
-      lines: [{ text, origin: PLACEMENT.origin }],
-      fontSize: 14,
-      color: BLACK,
-      angle: 0,
-    }).promise;
-    await engine.call("addPageText", {
-      docId: newDoc,
-      pageIndex: 0,
-      ids: ["styled"],
-      ...PLACEMENT,
-      runs: [{ runs: [run] }],
-    }).promise;
-    const legacy = (await texts(await saveAndReopen(oldDoc))).at(-1);
-    expect(legacy).toBe("Tiÿng Viÿt có dÿu");
-    expect((await texts(await saveAndReopen(newDoc))).at(-1)).toBe(legacy);
-  });
-
-  it("rejects invalid worker input and clamps valid font sizes", async () => {
+  it("rejects an invalid block and leaves the page as it was", async () => {
     const docId = await openText();
-    const at = { docId, pageIndex: 0 };
-    const run = { ...COURIER_RUN, text: "Size", underline: false, fontSize: 999 };
-    const params = { ...at, ...PLACEMENT, ids: ["test"] };
+    const block = addedText(["Size"], START);
+    const item = block.items[0]!;
+    const run = item.runs[0]!;
+    /** @param runs The runs to try. @returns A block with them. */
+    const withRuns = (runs: readonly unknown[]) => ({ ...block, items: [{ ...item, runs: runs as TextRun[] }] });
     for (const bad of [
-      { ...run, fontFamily: "Other" },
-      { ...run, text: 42 },
-      { ...run, text: "x".repeat(65537) },
-      { ...run, color: { r: 0, g: 1.5, b: 256 } },
-      { ...run, fontSize: Infinity },
+      withRuns([{ ...run, fontFamily: "Other" }]),
+      withRuns([{ ...run, text: 42 }]),
+      withRuns([{ ...run, text: "x".repeat(262_145) }]),
+      withRuns([{ ...run, text: "two\nlines" }]),
+      withRuns([{ ...run, color: { r: 0, g: 1.5, b: 256 } }]),
+      withRuns([{ ...run, fontSize: Infinity }]),
+      withRuns([{ ...run, fontSize: 0 }]),
+      withRuns(Array.from({ length: 4097 }, () => run)),
+      { ...block, right: NaN },
+      { ...block, angle: 45 as never },
     ]) {
-      const promise = engine.call("addPageText", {
-        ...params,
-        runs: [{ runs: [bad as TextRun] }],
-      }).promise;
-      expect(await promise.catch((error: { detail: unknown }) => error.detail)).toMatchObject({
-        code: "invalid-text-runs",
-      });
-    }
-    for (const runs of [
-      Array.from({ length: 257 }, () => ({ runs: [run] })),
-      [{ runs: Array.from({ length: 257 }, () => run) }],
-    ]) {
-      const promise = engine.call("addPageText", { ...params, runs }).promise;
-      expect(await promise.catch((error: { detail: unknown }) => error.detail)).toMatchObject({
-        code: "invalid-text-runs",
-      });
-    }
-    const plain = { ...run, underline: false };
-    const underlined = { ...plain, underline: true };
-    for (const [ids, mismatchRun] of [
-      [["one", "two"], plain],
-      [["one"], underlined],
-    ] as const) {
-      const promise = engine.call("addPageText", { ...params, ids, runs: [{ runs: [mismatchRun] }] }).promise;
-      expect(await promise.catch((error: { detail: unknown }) => error.detail)).toMatchObject({
-        code: "invalid-text-runs",
-      });
+      const error = await addText(docId, bad).catch((failure: { detail: unknown }) => failure.detail);
+      expect(error).toMatchObject({ code: "invalid-text-runs" });
     }
     expect(await texts(docId)).toHaveLength(2);
-    await engine.call("addPageText", { ...params, runs: [{ runs: [run] }] }).promise;
-    expect((await engine.call("getTextObjects", at).promise).at(-1)?.fontSize).toBe(96);
   });
 
   it("refuses an unknown id", async () => {
@@ -376,13 +318,7 @@ it.each([400, 700] as const)("saves and reopens Vietnamese in embedded Inter %i"
     italic: false,
     underline: false,
   };
-  await engine.call("addPageText", {
-    docId,
-    pageIndex: 0,
-    ...PLACEMENT,
-    ids: ["vietnamese"],
-    runs: [{ runs: [run] }],
-  }).promise;
+  await addText(docId, addedText([[run]], START));
   const { bytes: saved } = await engine.call("assemble", { parts: [{ docId, pageIndex: 0, rotation: 0 }] }).promise;
   console.info(`Inter ${weight}: ${saved.byteLength} bytes`);
   const reopened = await engine.call("open", { source: { bytes: saved } }).promise;
@@ -394,13 +330,8 @@ it.each([400, 700] as const)("saves and reopens Vietnamese in embedded Inter %i"
   if (!documentFont || run.font?.kind !== "embedded") throw new Error("Inter was not embedded.");
   const reference = { ...run.font, name: documentFont.name, documentFontId: documentFont.id };
   // The reopened document has no registered fallback. This commit must borrow its existing font.
-  await engine.call("addPageText", {
-    ...target,
-    ...PLACEMENT,
-    origin: { x: 72, y: 450 },
-    ids: ["borrowed"],
-    runs: [{ runs: [{ ...run, font: reference }] }],
-  }).promise;
+  const borrowing = addedText([[{ ...run, font: reference }]], { x: 72, y: 450 });
+  await engine.call("rewritePageBlock", { ...target, block: borrowing, idBase: "borrowed" }).promise;
   const savedAgain = await saveAndReopen(reopened.docId);
   expect((await texts(savedAgain)).slice(-2)).toEqual([text, text]);
   await engine.call("close", { docId: savedAgain }).promise;
@@ -444,13 +375,12 @@ it("only requests a fallback when the standard face cannot encode the draft", as
 
 it("reports the first missing glyph and falls back from a document subset", async () => {
   const docId = await openText();
-  const at = { docId, pageIndex: 0 };
   const bytes = await Bun.file(new URL("../../../ui/src/assets/fonts/inter.ttf", import.meta.url)).arrayBuffer();
   const fontId = "subset-inter";
   await engine.call("registerTextFont", { docId, fontId, bytes }, [bytes]).promise;
   const font = { kind: "embedded", fontId, name: "Inter", weight: 400, italic: false } as const;
   const run = { ...COURIER_RUN, font, text: "ABC", bold: false, italic: false, underline: false };
-  await engine.call("addPageText", { ...at, ...PLACEMENT, ids: ["subset"], runs: [{ runs: [run] }] }).promise;
+  await addText(docId, addedText([[run]], START));
   const saved = await saveAndReopen(docId);
   const target = { docId: saved, pageIndex: 0 };
   const line = (await engine.call("getTextObjects", target).promise).at(-1)!;
@@ -488,12 +418,7 @@ it("reports the first missing glyph and falls back from a document subset", asyn
 it("cancels pending renders of the edited page and completes renders of other pages", async () => {
   const { docId } = await engine.call("open", { source: { bytes: corpusFile("three-pages.pdf") } }).promise;
   const at = { docId, pageIndex: 0 };
-  await engine.call("addPageText", {
-    ...at,
-    ...PLACEMENT,
-    runs: [{ runs: [{ ...COURIER_RUN, text: "Original", underline: false }] }],
-    ids: ["render"],
-  }).promise;
+  await addText(docId, addedText(["Original"], START));
   const [line] = await engine.call("getTextObjects", at).promise;
   const render = { ...at, width: 48, height: 64 };
   const stale = engine.call("renderPage", render).promise;

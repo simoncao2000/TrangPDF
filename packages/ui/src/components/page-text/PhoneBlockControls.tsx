@@ -70,6 +70,7 @@ export function PhoneBlockControls({ pageId, revision, paragraphOpenByDefault, o
           </div>
           {panel === "font" ? (
             <PhoneFontPanel
+              pageText
               pageId={pageId}
               selectionText={selectionText}
               blockText={blockText}

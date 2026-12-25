@@ -2,9 +2,9 @@
  * Text that is part of the page itself (not an annotation): one PDF text object, as the editor sees
  * it, and the rules for choosing a font when the original cannot write the new text.
  */
-import type { PdfPoint, PdfRect, Rgb, TextRun, TextRunFont, TextRunLines } from "@pdf-editor/shared";
+import type { PdfRect, Rgb, TextRun, TextRunFont } from "@pdf-editor/shared";
 
-export type { TextRun, TextRunFamily, TextRunFont, TextRunLines } from "@pdf-editor/shared";
+export type { TextRun, TextRunFamily, TextRunFont } from "@pdf-editor/shared";
 
 export type FontFamilyKind = "serif" | "sans" | "mono";
 
@@ -64,21 +64,6 @@ export interface TextWalls {
   readonly rowRight?: number;
 }
 
-/** One new line of page text. */
-export interface NewTextLine {
-  readonly text: string;
-  /** Where the line's baseline starts, in PDF space. */
-  readonly origin: PdfPoint;
-}
-
-/** How new page text looks. */
-export interface NewTextStyle {
-  readonly fontSize: number;
-  readonly color: Rgb;
-  /** Counter-clockwise turn in degrees, so the text reads upright on a turned page. */
-  readonly angle: number;
-}
-
 /** A font used by a text object on one page. The identifier is scoped to the open document. */
 export interface PageFont {
   readonly id: string;
@@ -89,72 +74,8 @@ export interface PageFont {
   readonly preview?: ArrayBuffer;
 }
 
-/** A line with an optional explicit baseline for legacy callers. */
-export interface TextRunLineLayout {
-  readonly runs: readonly TextRun[];
-  readonly origin?: PdfPoint;
-}
-
-/** Placement of an added text block in PDF space. */
-export interface TextRunPlacement {
-  readonly origin: PdfPoint;
-  readonly angle: number;
-  readonly fontSize: number;
-}
-
 /** Line height shared by the editor and writer. */
 export const TEXT_RUN_LINE_HEIGHT = 1.15;
-
-/**
- * Adapts old explicitly positioned Helvetica lines.
- * @param lines The old lines.
- * @param style The old shared style.
- * @returns A run per line, preserving the baselines.
- */
-export function legacyTextRuns(lines: readonly NewTextLine[], style: NewTextStyle) {
-  return lines.map(({ text, origin }) => ({
-    origin,
-    runs: [
-      {
-        text,
-        fontFamily: "Helvetica",
-        fontSize: style.fontSize,
-        color: style.color,
-        bold: false,
-        italic: false,
-        underline: false,
-      },
-    ] satisfies TextRun[],
-  }));
-}
-
-/**
- * Removes trailing whitespace and combines adjacent spans of the same style.
- * @param lines Paragraphs of unprocessed runs.
- * @returns Normalised paragraphs, retaining blank lines.
- */
-export function normalizeTextRuns(lines: TextRunLines): TextRunLines {
-  return lines.map((line) => {
-    const merged: TextRun[] = [];
-    for (const run of line) {
-      if (!run.text) continue;
-      const last = merged.at(-1);
-      if (last && sameRunStyle(last, run)) {
-        merged[merged.length - 1] = { ...last, text: last.text + run.text };
-      } else {
-        merged.push(run);
-      }
-    }
-    while (merged.length) {
-      const last = merged.pop()!;
-      const text = last.text.trimEnd();
-      if (!text) continue;
-      merged.push({ ...last, text });
-      break;
-    }
-    return merged;
-  });
-}
 
 /**
  * Reads the explicit face or adapts a legacy standard family.
@@ -208,61 +129,6 @@ export function sameRunStyle(a: TextRun, b: TextRun): boolean {
     a.color.g === b.color.g &&
     a.color.b === b.color.b
   );
-}
-
-/** A run and its measured placement in PDF space. */
-export interface PositionedTextRun {
-  readonly run: TextRun;
-  readonly origin: PdfPoint;
-  readonly advance: number;
-}
-
-/**
- * Finds the size controlling the line's pitch.
- * @param runs The runs on one line.
- * @param fallback The pitch size for an empty line.
- * @returns The largest size on the line, or the fallback.
- */
-export function textRunLineSize(runs: readonly TextRun[], fallback: number): number {
-  return runs.reduce((largest, run) => Math.max(largest, run.fontSize), 0) || fallback;
-}
-
-/**
- * Places runs along rotated baselines and uses the largest size for each line's pitch.
- * @param lines The paragraphs, optionally with explicit legacy baselines.
- * @param placement The first baseline, blank line size and page angle.
- * @param measure Returns a run's advance or null on failure.
- * @returns The flattened positioned runs or null on measurement failure.
- */
-export function layoutTextRuns(
-  lines: readonly TextRunLineLayout[],
-  placement: TextRunPlacement,
-  measure: (run: TextRun) => number | null,
-): PositionedTextRun[] | null {
-  const radians = (placement.angle * Math.PI) / 180;
-  const cos = Math.cos(radians);
-  const sin = Math.sin(radians);
-  const positioned: PositionedTextRun[] = [];
-  let down = 0;
-  for (const line of lines) {
-    const baseline = line.origin ?? {
-      x: placement.origin.x + down * sin,
-      y: placement.origin.y - down * cos,
-    };
-    let across = 0;
-    for (const run of line.runs) {
-      const advance = measure(run);
-      if (advance === null) return null;
-      positioned.push({
-        run,
-        advance,
-        origin: { x: baseline.x + across * cos, y: baseline.y + across * sin },
-      });
-      across += advance;
-    }
-    down += textRunLineSize(line.runs, placement.fontSize) * TEXT_RUN_LINE_HEIGHT;
-  }
-  return positioned;
 }
 
 /** Page text a reader selected. */

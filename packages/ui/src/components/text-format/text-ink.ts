@@ -14,6 +14,9 @@ interface Piece {
 /** The part of its box that a text's ink takes up: fractions of its width from the left and its height from the top. */
 type InkSpan = Record<"left" | "right" | "top" | "bottom", number>;
 
+/** How wide a box without text is, in ems. */
+const EMPTY_EM = 2;
+
 const WHOLE_BOX: InkSpan = { left: 0, right: 1, top: 0, bottom: 1 };
 
 let canvas: CanvasRenderingContext2D | null | undefined;
@@ -38,6 +41,9 @@ export function fontOf(element: Element): string {
   const { fontStyle, fontWeight, fontSize, fontFamily } = getComputedStyle(element);
   return `${fontStyle} ${fontWeight} ${fontSize} ${fontFamily}`;
 }
+
+/** @param element An element with text. @returns Its font size in layout pixels. */
+const fontSizeOf = (element: Element) => Number.parseFloat(getComputedStyle(element).fontSize);
 
 /**
  * @param text Text on one row.
@@ -97,6 +103,7 @@ function piecesOf(element: Element, from: Element, view: View): Piece[] {
 
 /**
  * Measures drawn text from its first letter to its last. Blanks count only at the very end, where the next letter goes.
+ * An empty paragraph takes room for a letter or two when there is no text at all.
  * @param root The editor's root element.
  * @param from The element to measure from.
  * @param view The editor's layout pixels per point and turn.
@@ -106,7 +113,11 @@ export function drawnExtent(root: Element, from: Element, view: View & { readonl
   // A line break counts only where it is all its row has.
   const drawn = Array.from(root.querySelectorAll("[data-lexical-text], br:first-child, br + br"));
   const pieces = drawn.flatMap((element, at): Piece[] => {
-    if (element.tagName === "BR") return [{ text: "", font: "", box: localRect(element, from, view) }];
+    if (element.tagName === "BR") {
+      const box = localRect(element, from, view);
+      const width = drawn.some(({ textContent }) => textContent) ? 0 : EMPTY_EM * fontSizeOf(element.parentElement!);
+      return [{ text: "", font: "", box: { ...box, width } }];
+    }
     return piecesOf(element, from, view).filter(({ text }) => text.trim() || at === drawn.length - 1);
   });
   if (!pieces.some(({ text }) => !text || text.trim())) return null;

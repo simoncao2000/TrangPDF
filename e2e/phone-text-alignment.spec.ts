@@ -223,7 +223,9 @@ async function narrowFormatBar({ page }: { page: Page }) {
   await expectTouchControls(bar);
   await page.setViewportSize({ width: 320, height: 640 });
   await expectTouchControls(bar);
-  const font = await bar.getByRole("button", { name: /^Font:/ }).boundingBox();
+  const font = await bounds(bar.getByRole("button", { name: /^Font:/ }));
+  const bold = await bounds(bar.getByRole("button", { name: "Bold" }));
+  expect(bold.y).toBeGreaterThanOrEqual(font.y + font.height);
   await bar.getByRole("button", { name: /^Font:/ }).tap();
   const options = page.getByRole("listbox", { name: "Fonts" }).getByRole("option");
   await expect(options.first()).toBeVisible();
@@ -233,13 +235,9 @@ async function narrowFormatBar({ page }: { page: Page }) {
     .map((text) => text.split("\n")[0]!);
   const longest = names.reduce((a, b) => (b.length > a.length ? b : a), "");
   await options.filter({ hasText: longest }).first().tap();
-  const back = page.getByRole("button", { name: "Back to paragraph formatting" });
-  if (await back.isVisible()) await back.tap();
   const fontButton = bar.getByRole("button", { name: /^Font:/ });
   await expect(fontButton).toHaveAccessibleName(`Font: ${longest}`);
   expect(await fontButton.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-  const bold = await bar.getByRole("button", { name: "Bold" }).boundingBox();
-  expect(bold!.y).toBeGreaterThanOrEqual(font!.y + font!.height);
   await bar.getByRole("button", { name: "Text colour" }).tap();
   await expectTouchControls(page.getByRole("dialog", { name: "Text colour" }));
 }

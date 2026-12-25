@@ -1,4 +1,4 @@
-import { itemsForKeys, pitchOf, type BlockItem, type EditableBlock } from "@pdf-editor/core";
+import { firstBaselineOf, itemsForKeys, pitchOf, type BlockItem, type EditableBlock } from "@pdf-editor/core";
 import type { EditorState, LexicalEditor } from "lexical";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { blockLeft, fitOriginalLines, itemStyle, originalHeight, showInk, type EditorView } from "./block-geometry";
@@ -11,8 +11,11 @@ export type KeyedItems = ReadonlyMap<string, BlockItem>;
 interface BlockLayout {
   /** Where each paragraph's first line starts, in layout pixels below the first, were it as tall as that one. */
   readonly tops: ReadonlyMap<string, number>;
-  /** How tall the lines of the first paragraph are now, in points. */
+  /** The first line's baseline, and how tall the lines of its paragraph are now, in points. */
+  readonly baseline: number;
   readonly pitch: number;
+  /** The size of the letter that starts the first paragraph next, while it is empty. */
+  readonly emptySize: number | undefined;
   /** How much taller than the original the text is, in layout pixels. */
   readonly growth: number;
   /** How many original lines still show page pixels, by item. */
@@ -33,8 +36,16 @@ export interface BlockItemsView extends BlockLayout {
  * @param layout A layout.
  * @returns The same as plain data, to compare it by value.
  */
-function plain({ tops, pitch, growth, kept }: BlockLayout) {
-  return [[...tops], pitch, growth, [...kept.values()]];
+function plain({ tops, baseline, pitch, emptySize, growth, kept }: BlockLayout) {
+  return [[...tops], baseline, pitch, emptySize, growth, [...kept.values()]];
+}
+
+/**
+ * @param item An item as it is now.
+ * @returns The size chosen for its next letter, while it has none.
+ */
+function emptySizeOf({ runs }: BlockItem): number | undefined {
+  return runs[0]?.text === "" ? runs[0].fontSize : undefined;
 }
 
 /**
@@ -50,7 +61,9 @@ export function useBlockItems(editor: LexicalEditor, block: EditableBlock, view:
   const originalTops = useRef(new Map<BlockItem, number>());
   const [layout, setLayout] = useState<BlockLayout>({
     tops: new Map(),
+    baseline: block.baseline,
     pitch: block.items[0]!.pitch,
+    emptySize: undefined,
     growth: 0,
     kept: new Map(),
     originalTops: new Map(),
@@ -70,7 +83,8 @@ export function useBlockItems(editor: LexicalEditor, block: EditableBlock, view:
       }
       const edges = { ...view, left: blockLeft(block) };
       const tops = new Map<string, number>();
-      const pitches = editedItems(state, latest.current, view).map(pitchOf);
+      const edited = editedItems(state, latest.current, view);
+      const pitches = edited.map(pitchOf);
       const kept = new Map<BlockItem, number>();
       let previous: BlockItem | undefined;
       for (const [index, [key, item]] of [...latest.current].entries()) {
@@ -81,6 +95,9 @@ export function useBlockItems(editor: LexicalEditor, block: EditableBlock, view:
         if (above && !view.fits.has(item)) view.fits.set(item, above);
         const pitch = pitches[index]!;
         element.style.cssText = itemStyle(item, previous, edges, pitch);
+        const emptySize = emptySizeOf(edited[index]!);
+        // The caret is as tall as the letter that comes next.
+        if (emptySize) element.style.fontSize = `${emptySize * view.scale}px`;
         const lines = fitOriginalLines(element, item, view, pitch);
         for (const words of lines) showInk(words, true);
         kept.set(item, view.ready ? lines.length : item.source.length);
@@ -93,7 +110,15 @@ export function useBlockItems(editor: LexicalEditor, block: EditableBlock, view:
       }
       const height = editor.getRootElement()?.offsetHeight ?? 0;
       const growth = Math.max(0, Math.round(height - originalHeight(block.items) * view.scale));
-      const next = { tops, pitch: pitches[0]!, growth, kept, originalTops: originalTops.current };
+      const next = {
+        tops,
+        baseline: firstBaselineOf({ ...block, items: edited }),
+        pitch: pitches[0]!,
+        emptySize: emptySizeOf(edited[0]!),
+        growth,
+        kept,
+        originalTops: originalTops.current,
+      };
       setLayout((before) => (JSON.stringify(plain(before)) === JSON.stringify(plain(next)) ? before : next));
     };
     reconcile(editor.getEditorState());

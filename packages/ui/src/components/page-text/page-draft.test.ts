@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { createDocumentSession, detectTextBlocks, editableBlock } from "@pdf-editor/core";
+import { addedText } from "../../../../core/src/testing/added-text";
 import { corpusFile, createTestEngine } from "../../../../core/src/testing/fixtures";
-import { commitAddedText, commitBlockDraft, commitPageDraft } from "./draft-commands";
+import { commitBlockDraft, commitPageDraft } from "./draft-commands";
 import { mark, textObject } from "../../../stories/sample-data";
 import { annotationTakesHit, pageHit } from "./page-hit";
 import { selectWord } from "./select-word";
@@ -31,10 +32,19 @@ test("a field or annotation occupies its page rectangle", async () => {
   }
 });
 
-test("an empty added draft creates no history entry", async () => {
+test("new text goes where its box was dragged, in one undo step", async () => {
   const { session, page } = await openPage("text.pdf");
-  commitAddedText(session, page, [[]], { origin: { x: 10, y: 10 }, angle: 0, fontSize: 12 });
-  expect(session.store.getState().status).toBe("clean");
+  const before = await session.readTextObjects(page);
+  await commitBlockDraft(session, page, [], {
+    block: addedText(["Low tide"], { x: 72, y: 500 }),
+    delta: { x: 30, y: -40 },
+  });
+  const added = (await session.readTextObjects(page)).at(-1)!;
+  expect(added.text).toBe("Low tide");
+  expect(added.runs![0]!.baseline).toEqual({ x: 102, y: 460 });
+  expect(session.store.getState().undoLabel).toBe("Add text");
+  session.undo();
+  expect(await session.readTextObjects(page)).toEqual(before);
   expect(session.store.getState().undoLabel).toBeNull();
 });
 

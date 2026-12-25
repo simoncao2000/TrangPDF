@@ -1,0 +1,117 @@
+/** What the text box tests share: opening text, and measuring and dragging its frame. */
+import { expect, type Locator, type Page } from "playwright/test";
+import { TEXT_GAP, bounds, openPdf, palette, rendered } from "./helpers";
+
+/** @param page Browser tab. @param path A PDF. @returns When its text frames show. */
+export async function openForEditing(page: Page, path: string) {
+  await page.addInitScript(() => Object.defineProperty(window, "showSaveFilePicker", { value: undefined }));
+  await page.goto("/app");
+  await openPdf(page, path);
+  await rendered(page);
+  await palette(page, ">Edit text");
+}
+
+/** @param page Browser tab. @param name The text. @returns Its closed frame. */
+export const frameOf = (page: Page, name: string) =>
+  page.getByRole("button", { name: `Edit text: ${name}`, exact: true });
+
+/** @param page Browser tab. @returns The open editor's outline. */
+export const outlineOf = (page: Page) => page.locator("[data-text-editor-outline]");
+
+/** @param page Browser tab. @param label The grip or handle's name. @returns It. */
+export const control = (page: Page, label: string) => page.getByRole("button", { name: label, exact: true });
+
+/**
+ * Drags with snapping off.
+ * @param page Browser tab.
+ * @param from Where to press.
+ * @param by How far to go.
+ * @returns After the release.
+ */
+export async function drag(page: Page, from: { x: number; y: number }, by: { x: number; y: number }) {
+  await page.keyboard.down("Alt");
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + by.x, from.y + by.y, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+}
+
+/** @param target A control. @returns Its middle. */
+export async function middle(target: Locator) {
+  const box = await bounds(target);
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+/** @param page Browser tab. @param except A name to leave out. @returns Every other closed frame's name and box. */
+export async function otherFrames(page: Page, except: RegExp) {
+  const listed = page.getByRole("button", { name: /^Edit text: / });
+  await expect(listed.first()).toBeVisible();
+  const frames = await listed.all();
+  const found = await Promise.all(
+    frames.map(async (frame) => {
+      const box = await bounds(frame);
+      const rounded = [box.x, box.y, box.width, box.height].map(Math.round);
+      return `${await frame.getAttribute("aria-label")} ${rounded.join(" ")}`;
+    }),
+  );
+  return found.filter((entry) => !except.test(entry)).sort();
+}
+
+/** @param page Browser tab. @returns The paper's box. */
+export const paper = async (page: Page) => bounds(page.locator("[data-page] [data-page-canvas]").first());
+
+/**
+ * @param page Browser tab.
+ * @param box A frame's box.
+ * @returns The first and last inked pixel across the box's rows, with no frame drawn.
+ */
+export async function inkEdges(page: Page, box: { x: number; y: number; width: number; height: number }) {
+  // Whole pixels, so that a pixel of the picture is a pixel of the screen.
+  const [x, y] = [Math.floor(box.x - 3), Math.floor(box.y)];
+  const clip = { x, y, width: Math.ceil(box.width + 7), height: Math.ceil(box.height) };
+  const frames = "[data-text-line], [data-text-editor-outline], span:has(> [data-text-box-control])";
+  const style = `${frames} { visibility: hidden !important }`;
+  const image = (await page.screenshot({ clip, style })).toString("base64");
+  const [left, right] = await page.evaluate(async (data) => {
+    const picture = new Image();
+    picture.src = `data:image/png;base64,${data}`;
+    await picture.decode();
+    const canvas = Object.assign(document.createElement("canvas"), { width: picture.width, height: picture.height });
+    const context = canvas.getContext("2d")!;
+    context.drawImage(picture, 0, 0);
+    const { data: pixels } = context.getImageData(0, 0, canvas.width, canvas.height);
+    const inked: number[] = [];
+    for (let at = 0; at < pixels.length; at += 4) {
+      if (pixels[at]! + pixels[at + 1]! + pixels[at + 2]! < 450) inked.push((at / 4) % canvas.width);
+    }
+    // As shares of the width: the picture has the screen's pixels, several to a CSS pixel on a phone.
+    return [Math.min(...inked) / picture.width, (Math.max(...inked) + 1) / picture.width];
+  }, image);
+  return { left: clip.x + left! * clip.width, right: clip.x + right! * clip.width };
+}
+
+/** How many pixels antialiasing and rounding may add to the room around the letters. */
+export const FRAME_SLACK = 2;
+
+/**
+ * @param page Browser tab.
+ * @param frame A closed frame or an open outline.
+ * @param slack How many pixels each side may be off.
+ * @returns Once its sides are as far from the first and last inked pixel as they should be.
+ */
+export async function expectHugs(page: Page, frame: Locator, slack = FRAME_SLACK) {
+  await expect(async () => {
+    const box = await bounds(frame);
+    const ink = await inkEdges(page, box);
+    expect(Math.abs(ink.left - box.x - TEXT_GAP), "left side").toBeLessThanOrEqual(slack);
+    expect(Math.abs(box.x + box.width - ink.right - TEXT_GAP), "right side").toBeLessThanOrEqual(slack);
+  }).toPass({ timeout: 5000 });
+}
+
+/** @param target A control. @returns Its press, by touch on a phone. */
+export async function press(target: Locator) {
+  if (await target.page().evaluate(() => matchMedia("(pointer: coarse) and (max-width: 640px)").matches)) {
+    await target.tap();
+  } else await target.click();
+}

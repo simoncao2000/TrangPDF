@@ -136,7 +136,6 @@ function Draft({
       x: outline.x + TEXT_OUTLINE_GAP,
       y: outline.y + TEXT_OUTLINE_GAP,
     }),
-    typed: edited,
   });
   const [editor] = useLexicalComposerContext();
   const { session } = useEditorServices();
@@ -158,7 +157,7 @@ function Draft({
   const ink = !edited || !facesReady;
   const opened = useRef<HTMLDivElement>(null);
   const view = useMemo(() => ({ scale: scale * inflate, inflate, rotation: turn }), [scale, inflate, turn]);
-  const growth = useTextGrowth(editor, opened, view, facesReady);
+  const growth = useTextGrowth(editor, { element: opened }, view, facesReady);
   useEffect(
     () =>
       editor.registerUpdateListener(({ editorState, dirtyElements, dirtyLeaves }) => {
@@ -316,8 +315,8 @@ function Draft({
         <div
           ref={opened}
           aria-hidden="true"
-          className="pointer-events-none absolute top-0 left-0"
-          style={{ width: width * inflate, height: height * inflate }}
+          className="pointer-events-none absolute"
+          style={{ inset: TEXT_OUTLINE_GAP * inflate }}
         />
         <div
           className="relative flex items-baseline self-start [&>div:first-child]:self-start"

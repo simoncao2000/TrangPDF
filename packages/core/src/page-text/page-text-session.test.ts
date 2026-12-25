@@ -2,9 +2,10 @@
 import { beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { createDocumentSession } from "../document/document-session";
 import type { EngineClient } from "../engine/engine-client";
+import { addedText } from "../testing/added-text";
 import { corpusFile, createTestEngine } from "../testing/fixtures";
 import { rotatePages } from "../document/commands";
-import { addPageText, editPageText, movePageText } from "./page-text-commands";
+import { editPageBlock, editPageText, movePageText } from "./page-text-commands";
 
 import { composeCommands } from "./paragraph-format";
 
@@ -88,28 +89,22 @@ describe("page text in a session", () => {
     const session = createDocumentSession(engine);
     await session.load({ name: "Tide.pdf", bytes: corpusFile("text.pdf") });
     const pageId = session.store.getState().pages[0]!.id;
-    const first = {
-      text: "Low ",
-      fontFamily: "Helvetica",
-      fontSize: 14,
-      bold: false,
-      italic: false,
-      underline: false,
-      color: { r: 0, g: 0, b: 0 },
-    } as const;
-    const second = { ...first, text: "tide  ", fontFamily: "Times", underline: true } as const;
-    session.dispatch((content) =>
-      addPageText(content, pageId, [[first, second]], { origin: { x: 72, y: 500 }, angle: 0, fontSize: 14 }),
-    );
+    const [low] = addedText(["Low "], { x: 0, y: 0 }).items[0]!.runs;
+    const tide = { ...low!, text: "tide", fontFamily: "Times", underline: true } as const;
+    session.dispatch((content) => editPageBlock(content, pageId, addedText([[low!, tide]], { x: 72, y: 500 })));
 
     expect(session.store.getState().undoLabel).toBe("Add text");
     const objects = await session.readTextObjects(pageId);
-    expect(objects.at(-1)).toMatchObject({ text: "tide", style: { family: "serif" } });
-    expect(objects.slice(-2).map((object) => object.text.trimEnd())).toEqual(["Low", "tide"]);
+    expect(objects).toHaveLength(3);
+    expect(objects.at(-1)!.text).toBe("Low tide");
+    expect(objects.at(-1)!.runs).toMatchObject([
+      { text: "Low ", underline: false },
+      { text: "tide", fontFamily: "Times", underline: true },
+    ]);
     session.undo();
     expect(await session.readTextObjects(pageId)).toHaveLength(2);
     session.redo();
-    expect((await session.readTextObjects(pageId)).slice(-2)).toEqual(objects.slice(-2));
+    expect(await session.readTextObjects(pageId)).toEqual(objects);
   });
 
   it("adds text with undo and redo, and the added text is editable like any other", async () => {
@@ -118,13 +113,7 @@ describe("page text in a session", () => {
     const pageId = session.store.getState().pages[0]!.id;
     const textsNow = async () => (await session.readTextObjects(pageId)).map((object) => object.text);
 
-    session.dispatch((content) =>
-      addPageText(content, pageId, [{ text: "Low tide at noon", origin: { x: 72, y: 500 } }], {
-        fontSize: 14,
-        color: { r: 0, g: 0, b: 0 },
-        angle: 0,
-      }),
-    );
+    session.dispatch((content) => editPageBlock(content, pageId, addedText(["Low tide at noon"], { x: 72, y: 500 })));
     expect(session.store.getState().undoLabel).toBe("Add text");
     expect(await textsNow()).toEqual(["Tide tables for the headland", "Check before you walk", "Low tide at noon"]);
 
@@ -161,13 +150,7 @@ describe("page text in a session", () => {
     await session.load({ name: "Tide.pdf", bytes: corpusFile("text.pdf") });
     const pageId = session.store.getState().pages[0]!.id;
     const second = { x: 90, y: 504 };
-    session.dispatch((content) =>
-      addPageText(content, pageId, [{ text: "Low tide at noon", origin: { x: 72, y: 500 } }], {
-        fontSize: 14,
-        color: { r: 0, g: 0, b: 0 },
-        angle: 0,
-      }),
-    );
+    session.dispatch((content) => editPageBlock(content, pageId, addedText(["Low tide at noon"], { x: 72, y: 500 })));
     const lines = [(await session.textObjectAt(pageId, FIRST_LINE))!, (await session.textObjectAt(pageId, second))!];
 
     session.dispatch((content) =>
@@ -222,9 +205,7 @@ it("refreshes only the edited page and drops the edit when its redo branch is cl
   await session.load({ name: "Tide.pdf", bytes: corpusFile("three-pages.pdf") });
   const [first, second] = session.store.getState().pages;
   const pageId = first!.id;
-  const origin = { x: 72, y: 500 };
-  const style = { fontSize: 16, angle: 0, color: { r: 0, g: 0, b: 0 } };
-  session.dispatch((content) => addPageText(content, pageId, [{ text: "Original", origin }], style));
+  session.dispatch((content) => editPageBlock(content, pageId, addedText(["Original"], { x: 72, y: 500 })));
   const initial = await session.readTextObjects(pageId);
   const other = await session.readTextObjects(second!.id);
   const line = initial[0]!;

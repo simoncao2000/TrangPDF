@@ -12,7 +12,6 @@ import {
   $loadPageTextRuns,
   $patchStyleText,
   editedPageTextRuns,
-  editorTextRuns,
   FAMILIES,
   samePageTextRuns,
   type RunStyle,
@@ -106,7 +105,7 @@ it("exports a changed font for the selected part and keeps untouched source runs
   }
 });
 
-it("converts formatted paragraphs to runs with the internal spaces intact", () => {
+it("reads formatted text as runs with every space intact", () => {
   const editor = createEditor();
   editor.update(
     () => {
@@ -114,31 +113,27 @@ it("converts formatted paragraphs to runs with the internal spaces intact", () =
       const middle = $createTextNode("tide").toggleFormat("bold").toggleFormat("italic").toggleFormat("underline");
       middle.setStyle("font-family: Times, serif; font-size: calc(var(--pdf-text-scale) * 22); color: #1f4e79;");
       first.append($createTextNode("Low "), $createTextNode(""), middle, $createTextNode("  tonight   "));
-      $getRoot().append(first, $createParagraphNode(), $createParagraphNode().append($createTextNode("Bring a coat")));
+      $getRoot().append(first);
     },
     { discrete: true },
   );
 
-  expect(editorTextRuns(editor.getEditorState(), defaults)).toEqual([
-    [
-      { ...defaults, text: "Low " },
-      {
-        text: "tide",
-        fontFamily: "Times",
-        fontSize: 22,
-        bold: true,
-        italic: true,
-        underline: true,
-        color: { r: 31, g: 78, b: 121 },
-      },
-      { ...defaults, text: "  tonight" },
-    ],
-    [],
-    [{ ...defaults, text: "Bring a coat" }],
+  expect(editedPageTextRuns(editor.getEditorState(), [], defaults)).toEqual([
+    { ...defaults, text: "Low " },
+    {
+      text: "tide",
+      fontFamily: "Times",
+      fontSize: 22,
+      bold: true,
+      italic: true,
+      underline: true,
+      color: { r: 31, g: 78, b: 121 },
+    },
+    { ...defaults, text: "  tonight   " },
   ]);
 });
 
-it("patches only selected characters and merges identical neighbouring runs", () => {
+it("patches only the selected characters", () => {
   const editor = createEditor();
   editor.update(
     () => {
@@ -156,12 +151,12 @@ it("patches only selected characters and merges identical neighbouring runs", ()
     { discrete: true },
   );
 
-  expect(editorTextRuns(editor.getEditorState(), defaults)).toEqual([
-    [
-      { ...defaults, text: "Low " },
-      { ...defaults, text: "tide at", fontFamily: "Courier", color: { r: 31, g: 78, b: 121 } },
-      { ...defaults, text: " noon" },
-    ],
+  const patched: RunStyle = { ...defaults, fontFamily: "Courier", color: { r: 31, g: 78, b: 121 } };
+  expect(editedPageTextRuns(editor.getEditorState(), [], defaults)).toEqual([
+    { ...defaults, text: "Low " },
+    { ...patched, text: "tide " },
+    { ...patched, text: "at" },
+    { ...defaults, text: " noon" },
   ]);
 });
 
@@ -177,7 +172,7 @@ it("uses the patched CSS for the next characters typed into an empty paragraph",
     },
     { discrete: true },
   );
-  expect(editorTextRuns(editor.getEditorState(), defaults)).toEqual([
-    [{ ...defaults, text: "Hello", fontFamily: "Times" }],
+  expect(editedPageTextRuns(editor.getEditorState(), [], defaults)).toEqual([
+    { ...defaults, text: "Hello", fontFamily: "Times" },
   ]);
 });

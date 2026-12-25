@@ -33,9 +33,6 @@ export interface TextRun {
   readonly color: Rgb;
 }
 
-/** Paragraphs of text, including empty lines. */
-export type TextRunLines = readonly (readonly TextRun[])[];
-
 /** Glyph coverage reported for a requested document face. */
 export interface TextRunFontCheck {
   readonly missingCharacter?: string;

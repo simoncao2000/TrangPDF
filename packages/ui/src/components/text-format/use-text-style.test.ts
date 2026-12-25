@@ -1,4 +1,5 @@
 import { expect, it } from "bun:test";
+import type { TextRun } from "@pdf-editor/core";
 import {
   $createParagraphNode,
   $createTextNode,
@@ -8,7 +9,7 @@ import {
   $setSelection,
   createEditor,
 } from "lexical";
-import { editorTextRuns, type RunStyle } from "./text-runs";
+import { editedPageTextRuns, type RunStyle } from "./text-runs";
 import {
   $readTextStyle,
   connectTextStyleDraft,
@@ -65,12 +66,11 @@ it("routes shared changes to a saved selection or to the next text typed", () =>
     editor.update(() => $setSelection(null), { discrete: true });
     setTextStyle({ fontFamily: "Courier", bold: true });
     expect(getNextTextStyle()).toEqual(base);
-    expect(editorTextRuns(editor.getEditorState(), base)).toEqual([
-      [
-        { ...base, text: "Low " },
-        { ...base, text: "tide", fontFamily: "Courier", bold: true },
-      ],
-    ]);
+    const styled: TextRun[] = [
+      { ...base, text: "Low " },
+      { ...base, text: "tide", fontFamily: "Courier", bold: true },
+    ];
+    expect(editedPageTextRuns(editor.getEditorState(), [], base)).toEqual(styled);
 
     editor.update(() => $getRoot().append($createParagraphNode()).selectEnd(), { discrete: true });
     setTextStyle({ fontSize: 28, italic: true, bold: false });
@@ -83,7 +83,8 @@ it("routes shared changes to a saved selection or to the next text typed", () =>
       { discrete: true },
     );
 
-    expect(editorTextRuns(editor.getEditorState(), base)[1]).toEqual([
+    expect(editedPageTextRuns(editor.getEditorState(), [], base)).toEqual([
+      ...styled,
       { ...base, text: "Next", fontSize: 28, italic: true },
     ]);
     expect(getNextTextStyle()).toEqual({ ...base, fontSize: 28, italic: true });

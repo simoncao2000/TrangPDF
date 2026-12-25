@@ -2,10 +2,9 @@
  * The worker's side of the protocol: queues calls, honours cancellation and talks to the engine.
  * Kept free of `self`/`postMessage` so it can be tested in Node; `engine.worker.ts` wires it up.
  */
-import { mapBlockRuns, type EditableBlock } from "../page-text/block-layout";
-import { legacyTextRuns, textRunFont, type TextRun, type TextRunLineLayout } from "../page-text/page-text";
+import { mapBlockRuns, type BlockItem, type EditableBlock } from "../page-text/block-layout";
+import { textRunFont, type TextRun } from "../page-text/page-text";
 import { prepareFont } from "./font-subset";
-import type { EngineParams } from "./protocol";
 import type { PdfiumEngine, PagePixels } from "./pdfium-engine";
 import type { Result } from "@pdf-editor/shared";
 import type {
@@ -43,7 +42,6 @@ type EngineApi = Pick<
   | "editPageText"
   | "togglePageTextEdit"
   | "dropPageTextEdit"
-  | "addPageText"
   | "measurePageBlock"
   | "rewritePageBlock"
   | "registerTextFont"
@@ -111,24 +109,16 @@ function invalidTextRuns(): HostError {
 }
 
 /**
- * Bounds a size to the engine's supported range.
- * @param size The requested font size.
- * @returns The supported font size.
- */
-function clampTextSize(size: number): number {
-  return Math.max(6, Math.min(96, size));
-}
-
-/**
  * Validates and normalizes a single run before it reaches PDFium.
  * @param run The requested run.
+ * @param mayBeEmpty Whether it may stand for the size of a paragraph without text.
  * @returns The validated run.
  */
-function checkedTextRun(run: TextRun): TextRun {
+function checkedTextRun(run: TextRun, mayBeEmpty = false): TextRun {
   if (
     !run ||
     typeof run.text !== "string" ||
-    !run.text ||
+    (!run.text && !mayBeEmpty) ||
     !Number.isFinite(run.fontSize) ||
     !(run.font?.kind === "embedded"
       ? typeof run.font.fontId === "string" &&
@@ -147,70 +137,18 @@ function checkedTextRun(run: TextRun): TextRun {
   return { ...run, font: textRunFont(run) };
 }
 
-/**
- * Checks a baseline origin.
- * @param point The baseline origin.
- * @returns Whether the origin is finite.
- */
-function pointIsValid(point: { x: number; y: number } | undefined): boolean {
-  return Boolean(point && Number.isFinite(point.x) && Number.isFinite(point.y));
-}
-
-/**
- * Validates and bounds added text before it reaches PDFium.
- * @param input The request payload.
- * @returns The validated runs and placement.
- */
-function checkedTextBlock(input: EngineParams<"addPageText">) {
-  const source = "runs" in input ? input.runs : input.lines;
-  if (
-    !Array.isArray(source) ||
-    source.length > 256 ||
-    !Number.isFinite(input.angle) ||
-    !Number.isFinite(input.fontSize) ||
-    !Array.isArray(input.ids)
-  )
-    throw invalidTextRuns();
-
-  if (!("runs" in input) && Array.from(input.lines).some((line) => !line || !pointIsValid(line.origin))) {
-    throw invalidTextRuns();
-  }
-  const lines: readonly TextRunLineLayout[] = "runs" in input ? input.runs : legacyTextRuns(input.lines, input);
-  const origin = "runs" in input ? input.origin : { x: 0, y: 0 };
-  if (!pointIsValid(origin)) throw invalidTextRuns();
-  let characters = 0;
-  let count = 0;
-  const runs = Array.from(lines, (line) => {
-    if (
-      !line ||
-      !Array.isArray(line.runs) ||
-      line.runs.length > 256 ||
-      (line.origin !== undefined && !pointIsValid(line.origin))
-    )
-      throw invalidTextRuns();
-    return {
-      ...line,
-      runs: Array.from(line.runs, (run: TextRun) => {
-        const checked = checkedTextRun(run);
-        characters += run.text.length;
-        count += run.underline ? 2 : 1;
-        if (characters > 65536) throw invalidTextRuns();
-        return { ...checked, fontSize: clampTextSize(checked.fontSize) };
-      }),
-    };
-  });
-  if (
-    input.ids.length !== count ||
-    new Set(input.ids).size !== count ||
-    !input.ids.every((id) => typeof id === "string" && id.length > 0 && id.length <= 128)
-  )
-    throw invalidTextRuns();
-  return { runs, placement: { origin, angle: input.angle, fontSize: clampTextSize(input.fontSize) } };
-}
-
 /** The most runs and characters one block may carry. */
 const MAX_BLOCK_RUNS = 4096;
 const MAX_BLOCK_CHARACTERS = 262_144;
+
+/**
+ * Joins letters and the accents typed after them, since few faces place an accent of its own.
+ * @param run A run.
+ * @returns It with every letter it can have as one character.
+ */
+function withWholeLetters<T extends TextRun>(run: T): T {
+  return { ...run, text: run.text.normalize("NFC") };
+}
 
 /**
  * Validates a block before it reaches PDFium.
@@ -219,6 +157,7 @@ const MAX_BLOCK_CHARACTERS = 262_144;
  */
 function checkedBlock(block: EditableBlock): EditableBlock {
   if (!Array.isArray(block?.items) || ![block.right, block.baseline].every(Number.isFinite)) throw invalidTextRuns();
+  if (![0, 90, 180, 270].includes(block.angle ?? 0)) throw invalidTextRuns();
   let count = 0;
   let characters = 0;
   for (const item of block.items) {
@@ -227,8 +166,13 @@ function checkedBlock(block: EditableBlock): EditableBlock {
     const lists = [item?.runs, item?.source].every(Array.isArray);
     if (!numbers.every(Number.isFinite) || item.pitch <= 0 || item.fontSize <= 0 || !lists) throw invalidTextRuns();
   }
-  return mapBlockRuns(block, (run) => {
-    const checked = checkedTextRun(run);
+  // The lines on the page are compared with the edited text, so both are spelled the same way.
+  const items = block.items.map((item: BlockItem) => ({
+    ...item,
+    source: item.source.map((line) => ({ ...line, runs: line.runs.map(withWholeLetters) })),
+  }));
+  return mapBlockRuns({ ...block, items }, (run) => {
+    const checked = withWholeLetters(checkedTextRun(run, true));
     count += 1;
     characters += checked.text.length;
     const tooLong = count > MAX_BLOCK_RUNS || characters > MAX_BLOCK_CHARACTERS;
@@ -437,11 +381,6 @@ export function createEngineHost(deps: EngineHostDeps): { receive(request: Engin
     },
     async registerTextFont({ docId, fontId, bytes }) {
       return [unwrap(requireEngine().registerTextFont(docId, fontId, bytes))];
-    },
-    async addPageText(input) {
-      const { runs, placement } = checkedTextBlock(input);
-      const { docId, pageIndex, ids } = input;
-      return [unwrap(await requireEngine().addPageText({ docId, pageIndex }, runs, placement, ids))];
     },
     async measurePageBlock({ block, ...at }) {
       return [unwrap(await requireEngine().measurePageBlock(at, checkedBlock(block)))];

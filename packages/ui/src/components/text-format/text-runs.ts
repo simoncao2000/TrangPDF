@@ -1,12 +1,10 @@
 import {
   missingFontCharacter,
-  normalizeTextRuns,
   sameRunStyle,
   textRunFont,
   type Rgb,
   type TextRun,
   type TextRunFamily,
-  type TextRunLines,
 } from "@pdf-editor/core";
 import {
   $caretRangeFromSelection,
@@ -15,7 +13,6 @@ import {
   $getRoot,
   $getTextPointCaretSliceForNode,
   $isElementNode,
-  $isLineBreakNode,
   $isTextNode,
   $splitTextPointCaretSlice,
   getStyleObjectFromCSS,
@@ -203,7 +200,7 @@ export function samePageTextRuns(source: readonly TextRun[], edited: readonly Te
  * @param text The node's text.
  * @returns Consecutive spans using the effective font for each character.
  */
-function runsForText(style: RunStyle, text: string): TextRun[] {
+export function runsForText(style: RunStyle, text: string): TextRun[] {
   const { fontChoice, fontFallback, ...attributes } = style;
   const font = embeddedRunFont(fontChoice, style.bold, style.italic);
   const run = { ...attributes, ...(font && { font }), text };
@@ -222,33 +219,6 @@ function runsForText(style: RunStyle, text: string): TextRun[] {
     else spans.push({ ...attributes, font: chosen, text: char });
   }
   return spans;
-}
-
-/**
- * Extracts the draft's paragraphs and inline formatting.
- * @param state A Lexical editor snapshot.
- * @param defaults The base style for unformatted text.
- * @returns Normalised lines of PDF runs.
- */
-export function editorTextRuns(state: EditorState, defaults: RunStyle): TextRunLines {
-  return state.read(() =>
-    normalizeTextRuns(
-      $getRoot()
-        .getChildren()
-        .flatMap((paragraph) => {
-          const lines: TextRun[][] = [[]];
-          if (!$isElementNode(paragraph)) return lines;
-          for (const node of paragraph.getChildren()) {
-            if ($isLineBreakNode(node)) lines.push([]);
-            if ($isTextNode(node)) {
-              const style = readRunStyle(node.getStyle(), node, defaults);
-              lines.at(-1)!.push(...runsForText(style, node.getTextContent()));
-            }
-          }
-          return lines;
-        }),
-    ),
-  );
 }
 
 /**

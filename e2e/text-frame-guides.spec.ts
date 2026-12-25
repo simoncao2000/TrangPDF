@@ -27,6 +27,12 @@ function pens(path: string): Pen[] {
   return JSON.parse(execFileSync("python3", ["-c", script, path], { encoding: "utf8" }));
 }
 
+/** @param page The page with an open text box. @returns A point on the top edge of its frame, away from the handles. */
+async function grip(page: Page) {
+  const frame = await bounds(page.locator("[data-text-editor-outline]"));
+  return { x: frame.x + frame.width * 0.7, y: frame.y + 1 };
+}
+
 for (const kind of ["new", "existing"] as const) {
   test(
     `Select shows alignment guides while dragging the ${kind} text frame`,
@@ -54,12 +60,11 @@ for (const kind of ["new", "existing"] as const) {
       }
 
       const guides = page.locator("[data-snap-guide]");
-      const x = kind === "new" ? target.x + 240 : source.x + 20;
-      const y = kind === "new" ? target.y + 84 : source.y + 1;
+      const { x, y } = await grip(page);
       await page.mouse.move(x, y);
       await page.mouse.down();
       if (kind === "new") {
-        await page.mouse.move(target.x + 4, y, { steps: 8 });
+        await page.mouse.move(x - 236, y, { steps: 8 });
         await expect(page.locator('[data-snap-guide="x"]')).toBeVisible();
       } else {
         await page.mouse.move(x + 150, y + target.y - source.y + 2, { steps: 8 });
@@ -94,10 +99,11 @@ for (const zoomIns of [0, 2]) {
         x: page.locator('[data-snap-guide="x"]'),
         y: page.locator('[data-snap-guide="y"]'),
       };
-      await page.mouse.move(at.x, at.y + 9);
+      const { x, y } = await grip(page);
+      await page.mouse.move(x, y);
       await page.mouse.down();
       for (let step = -90; step < -50 && !(await guide.y.isVisible()); step++)
-        await page.mouse.move(target.x + 2, at.y + 9 + step);
+        await page.mouse.move(x + target.x + 2 - at.x, y + step);
       const drawn = { x: await bounds(guide.x), y: await bounds(guide.y) };
       await page.mouse.up();
       await page.keyboard.press("Escape");

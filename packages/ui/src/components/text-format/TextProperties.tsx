@@ -63,7 +63,7 @@ export function TextProperties({ hideHeading = false }: { readonly hideHeading?:
   /** @param next The popup to toggle. @param button The popup's trigger. @returns Nothing. */
   const open = (next: FormatPanel, button: HTMLButtonElement) => {
     trigger.current = button;
-    editorFocused.current = pageText && !!document.activeElement?.closest("[data-page-text-editor]");
+    editorFocused.current = !!document.activeElement?.closest("[data-page-text-editor]");
     setPanel(panel === next ? null : next);
   };
 
@@ -90,7 +90,7 @@ export function TextProperties({ hideHeading = false }: { readonly hideHeading?:
           event.target instanceof Element &&
           event.target.closest("button") &&
           !event.target.closest('[role="dialog"], dialog') &&
-          document.activeElement?.closest("[data-added-text-editor], [data-page-text-editor]")
+          document.activeElement?.closest("[data-page-text-editor]")
         )
           event.preventDefault();
       }}

@@ -11,6 +11,7 @@ import {
   screenDeltaToPdf,
   screenRectToPdf,
   screenToPdf,
+  uprightFrame,
 } from "./coordinates";
 
 const LETTER: PageFrame = { cropBox: { x: 0, y: 0, width: 612, height: 792 }, rotation: 0, zoom: 1 };
@@ -123,6 +124,23 @@ describe("round trips", () => {
           const back = screenToPdf(pdfToScreen({ x, y }, frame), frame);
           expect(back.x).toBeCloseTo(x, 6);
           expect(back.y).toBeCloseTo(y, 6);
+        },
+      ),
+    );
+  });
+
+  test("uprightFrame shows a point where the page shows it turned counterclockwise by its rotation", () => {
+    fc.assert(
+      fc.property(
+        frames,
+        fc.integer({ min: -3000, max: 3000 }),
+        fc.integer({ min: -3000, max: 3000 }),
+        (frame, x, y) => {
+          const turned = { 0: { x, y }, 90: { x: -y, y: x }, 180: { x: -x, y: -y }, 270: { x: y, y: -x } };
+          const shown = pdfToScreen({ x, y }, uprightFrame(frame));
+          const onPage = pdfToScreen(turned[frame.rotation], frame);
+          expect(shown.x).toBeCloseTo(onPage.x, 6);
+          expect(shown.y).toBeCloseTo(onPage.y, 6);
         },
       ),
     );

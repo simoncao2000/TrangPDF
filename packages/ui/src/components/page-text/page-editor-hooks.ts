@@ -116,15 +116,17 @@ export function useSourceFaces(session: DocumentSession, pageId: string, source:
  * @param session The document session.
  * @param pageId The block's page.
  * @param block The block as it was read.
- * @returns The numbers of each item, or undefined until they are known.
+ * @returns The numbers of each item, or undefined until they are known. New text has none to match.
  */
 export function useItemFits(
   session: DocumentSession,
   pageId: string,
   block: EditableBlock,
 ): Map<BlockItem, DraftFit> | undefined {
-  const [fits, setFits] = useState<Map<BlockItem, DraftFit>>();
+  const known = block.items.some(({ source }) => source.length);
+  const [fits, setFits] = useState<Map<BlockItem, DraftFit> | undefined>(() => (known ? undefined : new Map()));
   useEffect(() => {
+    if (!known) return;
     let live = true;
     /** @param found The numbers, or none when the page could not be measured. @returns Nothing. */
     const settle = (found: readonly ItemFit[]) => {
@@ -134,7 +136,7 @@ export function useItemFits(
     return () => {
       live = false;
     };
-  }, [session, pageId, block]);
+  }, [session, pageId, block, known]);
   return fits;
 }
 

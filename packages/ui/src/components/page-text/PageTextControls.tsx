@@ -14,6 +14,24 @@ import { useMenuPresence } from "../text-format/use-menu-presence";
 import { useTextPageColors } from "../text-format/use-text-page-colors";
 import { focusPageTextDraft, useTextStyle, type FormatToggle } from "../text-format/use-text-style";
 
+/** A press this far (in pixels) from the box still puts the caret in its text. */
+const CARET_REACH = 24;
+
+/**
+ * The editable column is wider than its text, so a press in it may be well outside the box the user sees.
+ * @param event An interaction.
+ * @param root The editable text.
+ * @returns Whether it is a press on the empty part of the column.
+ */
+function isBesideBox(event: Event, root: HTMLElement | null): boolean {
+  if (!(event instanceof PointerEvent) || !root?.contains(event.target as Node)) return false;
+  const outline = root.closest("[data-page-text-editor]")?.querySelector("[data-text-editor-outline]");
+  if (!outline) return false;
+  const { left, right, top, bottom } = outline.getBoundingClientRect();
+  const { clientX: x, clientY: y } = event;
+  return x < left - CARET_REACH || x > right + CARET_REACH || y < top - CARET_REACH || y > bottom + CARET_REACH;
+}
+
 /**
  * Positions the shared text controls and keeps interactions with them inside the draft.
  * @param props The editor, page, revision and completion callback.
@@ -34,7 +52,7 @@ export function PageTextControls({
   finish(keep: boolean): void;
 }) {
   const wide = useMediaQuery(WIDE_LAYOUT_QUERY);
-  const { style, selectionText, blockText, setStyle } = useTextStyle();
+  const { style, pageText, selectionText, blockText, setStyle } = useTextStyle();
   const pageColors = useTextPageColors(pageId, revision);
   const [anchor, setAnchor] = useState<Anchor | null>(null);
   const [panel, setPanel] = useState<FormatPanel | null>(null);
@@ -76,7 +94,8 @@ export function PageTextControls({
     /** @param event The outside interaction. @returns Nothing. */
     const outside = (event: Event) => {
       if (!(event.target instanceof Element) || controls.current?.contains(event.target)) return;
-      if (event.target.closest("[data-text-style-controls], [data-page-text-editor]")) {
+      const inside = event.target.closest("[data-text-style-controls], [data-page-text-editor]");
+      if (inside && !isBesideBox(event, editor.getRootElement())) {
         if (event.type === "pointerdown") {
           setPanel(null);
           setPanelHeight(null);
@@ -92,7 +111,7 @@ export function PageTextControls({
       document.removeEventListener("pointerdown", outside, true);
       document.removeEventListener("focusin", outside, true);
     };
-  }, [finish]);
+  }, [editor, finish]);
 
   useLayoutEffect(() => {
     if (!wide && panel) phonePanel.current?.focus({ preventScroll: true });
@@ -178,6 +197,7 @@ export function PageTextControls({
           >
             {panel === "font" ? (
               <PhoneFontPanel
+                pageText={pageText}
                 pageId={pageId}
                 selectionText={selectionText}
                 blockText={blockText}
@@ -246,7 +266,7 @@ export function PageTextControls({
           closing={!panel}
           pageId={pageId}
           hasDraft
-          pageText
+          pageText={pageText}
           selectionText={selectionText}
           blockText={blockText}
           style={style}

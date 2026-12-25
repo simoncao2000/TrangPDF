@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { fn } from "storybook/test";
+import { expect, fn, within } from "storybook/test";
 import { EditorFixture, PageFixture } from "../../../stories/fixtures";
 import { NewTextEditor } from "./NewTextEditor";
 
@@ -9,6 +9,11 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {
+  parameters: {
+    docs: {
+      description: { story: "A new text before its first letter. The frame shows where the first line will be." },
+    },
+  },
   /** @returns The component on a sample PDF page. */
   render: () => (
     <EditorFixture sample="text">
@@ -20,4 +25,27 @@ export const Default: Story = {
       </PageFixture>
     </EditorFixture>
   ),
+};
+
+export const Typed: Story = {
+  ...Default,
+  parameters: {
+    docs: {
+      description: {
+        story:
+          "The frame wraps the letters, and long text wraps before the edge of the page. Enter starts a paragraph.",
+      },
+    },
+  },
+  /** @param context The story interactions. @returns After typing two paragraphs. */
+  play: async ({ canvasElement, userEvent }) => {
+    const editor = await within(canvasElement).findByRole("textbox", { name: "New text" });
+    await userEvent.type(editor, "Low tide is at noon today.{Enter}Bring a jacket.");
+    await expect(editor.querySelectorAll("p")).toHaveLength(2);
+  },
+};
+
+export const PhoneDark: Story = {
+  ...Default,
+  globals: { theme: "dark", viewport: { value: "phone" } },
 };

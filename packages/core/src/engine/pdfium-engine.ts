@@ -20,16 +20,7 @@ import {
 import type { Annotation, EditableAnnotation } from "../annotations/annotation";
 import type { CommentReply } from "../annotations/comment";
 import type { FormField } from "../forms/form-field";
-import type {
-  PageFont,
-  PageTextObject,
-  TextRun,
-  TextRunFont,
-  TextMatch,
-  TextRunLineLayout,
-  TextRunPlacement,
-  TextSelection,
-} from "../page-text/page-text";
+import type { PageFont, PageTextObject, TextRun, TextMatch, TextSelection } from "../page-text/page-text";
 import { PageAnnotations } from "./pdfium-annotations";
 import { PdfiumForms, type FormEnvironment, type FormFieldWriteError } from "./pdfium-forms";
 import {
@@ -42,12 +33,13 @@ import {
   type LineEditPlan,
   type PageContext,
 } from "./pdfium-page-text";
-import { FontSubsetCache, subsetFont } from "./font-subset";
+import { subsetFont } from "./font-subset";
 import { missingFontCharacter, validFontBytes } from "../page-text/sfnt";
 import { PageText } from "./pdfium-text";
 import type {
   AssembleOptions,
   AssemblePart,
+  BlockChange,
   DocId,
   EngineErrorCode,
   EngineResult,
@@ -95,6 +87,7 @@ interface OpenDoc {
   /** Ids of the text objects on held pages. */
   readonly textIds: TextObjectIds;
   readonly textEdits: Map<string, { pageIndex: number; edit: HeldLineEdit; applied: boolean }>;
+  readonly blockEdits: Map<string, BlockChange>;
 }
 
 interface EditFonts {
@@ -141,7 +134,6 @@ export class PdfiumEngine {
   private readonly text: PageText;
   private readonly textObjects: PageTextObjects;
 
-  private readonly fontSubsets = new FontSubsetCache();
   private readonly fontBytes = new Map<string, ArrayBuffer>();
   private readonly documentFonts = new Map<DocId, Set<string>>();
 
@@ -174,8 +166,6 @@ export class PdfiumEngine {
    * @returns Nothing.
    */
   releaseFont(id: string): void {
-    const bytes = this.fontBytes.get(id);
-    if (bytes) this.fontSubsets.remove(bytes);
     this.fontBytes.delete(id);
     for (const fonts of this.documentFonts.values()) fonts.delete(id);
   }
@@ -233,6 +223,7 @@ export class PdfiumEngine {
       edited: new Set(),
       textIds: new TextObjectIds(),
       textEdits: new Map(),
+      blockEdits: new Map(),
     });
     return ok({ docId, pages: this.readPageGeometry(handle) });
   }
@@ -690,18 +681,24 @@ export class PdfiumEngine {
   }
 
   /**
-   * Attaches the line version selected by undo or redo.
+   * Shows the version of a line or a block selected by undo or redo.
    * @param at The original page address.
    * @param editId The history key.
-   * @param applied Whether to attach the edited version.
-   * @returns The result of exchanging objects.
+   * @param applied Whether to show the edited version.
+   * @returns `text-edit-failed` if the page has no such edit.
    */
   togglePageTextEdit(
     at: PageAddress,
     editId: string,
     applied: boolean,
   ): Result<null, "unknown-document" | "text-edit-failed"> {
-    const record = this.docs.get(at.docId)?.textEdits.get(editId);
+    const doc = this.docs.get(at.docId);
+    const block = doc?.blockEdits.get(editId);
+    if (block) {
+      const { added, hidden } = block;
+      return applied ? this.showPageText(at, added, hidden) : this.showPageText(at, hidden, added);
+    }
+    const record = doc?.textEdits.get(editId);
     if (!record || record.pageIndex !== at.pageIndex) return err("text-edit-failed");
     if (record.applied === applied) return ok(null);
     return this.withHeldPage(
@@ -787,14 +784,14 @@ export class PdfiumEngine {
    * part fails.
    * @param at An open document's page.
    * @param block The edited block.
-   * @param idBase The prefix of the new lines' ids.
+   * @param idBase The prefix of the new lines' ids, and the edit's history key.
    * @returns The new lines' ids and the switched-off fragments' ids.
    */
   async rewritePageBlock(
     at: PageAddress,
     block: EditableBlock,
     idBase: string,
-  ): Promise<Result<{ added: string[]; hidden: readonly string[] }, "unknown-document" | "text-edit-failed">> {
+  ): Promise<Result<BlockChange, "unknown-document" | "text-edit-failed">> {
     const prepared = await this.prepareBlock(at, block);
     if (!prepared.ok) return prepared;
     const { subsets, borrowed, faces } = prepared.value;
@@ -803,68 +800,10 @@ export class PdfiumEngine {
       (page) => {
         const target = { ...page, subsets, borrowed };
         const changed = this.textObjects.rewriteBlock(target, block, { idBase, faces });
-        return changed ? ok(changed) : err("text-edit-failed");
+        if (!changed) return err("text-edit-failed");
+        this.docs.get(at.docId)!.blockEdits.set(idBase, changed);
+        return ok(changed);
       },
-      true,
-    );
-  }
-
-  /**
-   * Adds styled runs of page text.
-   * @param at An open document's page.
-   * @param lines The lines and where each baseline starts.
-   * @param style The first baseline, blank line size and angle.
-   * @param ids One id per object.
-   * @returns `text-edit-failed` if PDFium refused the text.
-   */
-  async addPageText(
-    at: PageAddress,
-    lines: readonly TextRunLineLayout[],
-    style: TextRunPlacement,
-    ids: readonly string[],
-  ): Promise<Result<null, "unknown-document" | "text-edit-failed">> {
-    const registered = this.documentFonts.get(at.docId);
-    const subsets = new Map<string, ArrayBuffer>();
-    const borrowed = new Map<string, number>();
-    const textByFont = new Map<string, { font: Extract<TextRunFont, { kind: "embedded" }>; text: string }>();
-    for (const { runs } of lines) {
-      for (const { font, text } of runs) {
-        if (font?.kind !== "embedded") continue;
-        const key = fontRequestKey(font);
-        const block = textByFont.get(key) ?? { font, text: "" };
-        block.text += text.normalize("NFC") + " ";
-        textByFont.set(key, block);
-      }
-    }
-    const entireBlock = lines.flatMap(({ runs }) => runs.map(({ text }) => text.normalize("NFC"))).join(" ");
-    const needed = new Map<string, { font: Extract<TextRunFont, { kind: "embedded" }>; text: string }>();
-    try {
-      for (const [key, { font, text }] of textByFont) {
-        if (font.documentFontId) {
-          const existing = this.withHeldPage(at, (page) => ok(this.textObjects.borrowFont(page, font, entireBlock)));
-          if (!existing.ok) return existing;
-          if (existing.value) {
-            borrowed.set(key, existing.value);
-            continue;
-          }
-        }
-        const keyForSubset = subsetKey(font);
-        const request = needed.get(keyForSubset) ?? { font, text: "" };
-        request.text += text;
-        needed.set(keyForSubset, request);
-      }
-      for (const [key, { font, text }] of needed) {
-        const bytes = registered?.has(font.fontId) ? this.fontBytes.get(font.fontId) : undefined;
-        if (!bytes) return err("text-edit-failed");
-        subsets.set(key, await this.fontSubsets.get(font.fontId, bytes, text, font.weight));
-      }
-    } catch {
-      return err("text-edit-failed");
-    }
-    return this.withHeldPage(
-      at,
-      (page) =>
-        this.textObjects.add({ ...page, subsets, borrowed }, lines, style, ids) ? ok(null) : err("text-edit-failed"),
       true,
     );
   }

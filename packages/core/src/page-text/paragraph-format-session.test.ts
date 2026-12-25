@@ -3,9 +3,9 @@ import { beforeAll, describe, expect, it } from "bun:test";
 import type { Command } from "../document/commands";
 import { createDocumentSession } from "../document/document-session";
 import type { EngineClient } from "../engine/engine-client";
+import { addedText } from "../testing/added-text";
 import { corpusFile, createTestEngine } from "../testing/fixtures";
-import type { TextRun } from "./page-text";
-import { addPageText } from "./page-text-commands";
+import { editPageBlock } from "./page-text-commands";
 import { composeCommands, formatPageTextGroup, movePageTextLines } from "./paragraph-format";
 import { detectSpacing, layoutLines, planAlignment, planSpacing } from "./paragraph-layout";
 import { buildVisualLines } from "./text-lines-merge";
@@ -16,27 +16,8 @@ beforeAll(async () => {
   engine = await createTestEngine();
 });
 
-const BLACK = { r: 0, g: 0, b: 0 };
 const RED = { r: 200, g: 0, b: 0 };
 const SIZE = 12;
-
-/**
- * @param text The run text.
- * @param patch Style overrides.
- * @returns A run.
- */
-function run(text: string, patch: Partial<TextRun> = {}): TextRun {
-  return {
-    text,
-    fontFamily: "Helvetica",
-    fontSize: SIZE,
-    bold: false,
-    italic: false,
-    underline: false,
-    color: BLACK,
-    ...patch,
-  };
-}
 
 /**
  * @param name The corpus file.
@@ -79,14 +60,12 @@ describe("arranging a bullet block", () => {
   /** @returns A session with three bullets and their layout lines. */
   async function bullets() {
     const { session, pageId } = await open("text.pdf");
-    const lines = ["alpha item here", "beta", "gamma gamma gamma gamma"].map((text) => [
-      run("• ", { fontFamily: "Times" }),
-      run(text),
-    ]);
     const originalIds = new Set((await session.readTextObjects(pageId)).map(({ id }) => id));
-    session.dispatch((content) =>
-      addPageText(content, pageId, lines, { origin: { x: 72, y: 500 }, angle: 0, fontSize: SIZE }),
-    );
+    // Written apart, so that each marker is a line fragment of its own.
+    const markers = addedText(["•", "•", "•"], { x: 72, y: 500 }, { fontSize: SIZE, fontFamily: "Times" });
+    const texts = ["alpha item here", "beta", "gamma gamma gamma gamma"];
+    const items = addedText(texts, { x: 72 + SIZE / 2, y: 500 }, { fontSize: SIZE });
+    for (const block of [markers, items]) session.dispatch((content) => editPageBlock(content, pageId, block));
     const first = await session.readTextObjects(pageId);
     const rows = buildVisualLines(first.filter(({ id }) => !originalIds.has(id)));
     const read = async () => layoutLines(rows, await session.readTextObjects(pageId));

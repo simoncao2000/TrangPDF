@@ -42,54 +42,6 @@ export async function prepareFont(bytes: ArrayBuffer): Promise<ArrayBuffer> {
   }
 }
 
-/** A bounded cache shared by commits in a single engine. */
-export class FontSubsetCache {
-  private readonly entries = new Map<string, { source: ArrayBuffer; work: Promise<ArrayBuffer> }>();
-
-  /**
-   * Reuses a subset for the same font, normalized glyph set and pinned weight.
-   * @param id The registered font id.
-   * @param source The registered font bytes.
-   * @param text Text to cover.
-   * @param weight Requested font weight.
-   * @returns The shared subset.
-   */
-  get(id: string, source: ArrayBuffer, text: string, weight: number): Promise<ArrayBuffer> {
-    const characters = [...new Set(text.normalize("NFC") + " ")].sort().join("");
-    const key = JSON.stringify([id, characters, pinnedWeight(source, weight)]);
-    const cached = this.entries.get(key);
-    this.entries.delete(key);
-    if (cached?.source === source) {
-      this.entries.set(key, cached);
-      return cached.work;
-    }
-    const work = subsetFont(source, text, weight);
-    const entry = { source, work };
-    this.entries.set(key, entry);
-    if (this.entries.size > 32) this.entries.delete(this.entries.keys().next().value!);
-    void work.then(
-      (subset) => {
-        if (subset.byteLength > 512 * 1024 && this.entries.get(key) === entry) this.entries.delete(key);
-      },
-      () => {
-        if (this.entries.get(key) === entry) this.entries.delete(key);
-      },
-    );
-    return work;
-  }
-
-  /**
-   * Evicts subsets when the source font is released.
-   * @param source The released source buffer.
-   * @returns Nothing.
-   */
-  remove(source: ArrayBuffer): void {
-    for (const [key, entry] of this.entries) {
-      if (entry.source === source) this.entries.delete(key);
-    }
-  }
-}
-
 let pending: Promise<SubsetWasm> | undefined;
 
 /**

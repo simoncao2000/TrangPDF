@@ -69,6 +69,23 @@ export function pageFrame(page: PageGeometry, extraRotation: Rotation, zoom: num
 }
 
 /**
+ * The same page in points turned back by its rotation, so that text a reader sees upright runs along x. Page points
+ * are these points turned counterclockwise about the origin by the frame's rotation.
+ * @param frame How the page is shown.
+ * @returns A frame without rotation that shows every such point where the page shows it.
+ */
+export function uprightFrame({ cropBox, rotation, zoom }: PageFrame): PageFrame {
+  const { x, y, width, height } = cropBox;
+  const boxes: Record<Rotation, PdfRect> = {
+    0: cropBox,
+    90: { x: y, y: -(x + width), width: height, height: width },
+    180: { x: -(x + width), y: -(y + height), width, height },
+    270: { x: -(y + height), y: x, width: height, height: width },
+  };
+  return { cropBox: boxes[rotation], rotation: 0, zoom };
+}
+
+/**
  * CSS pixels per PDF point for a frame.
  * @param frame The page frame.
  * @returns zoom × 96 / 72.

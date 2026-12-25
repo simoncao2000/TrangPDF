@@ -14,7 +14,8 @@ import {
   type LexicalEditor,
   type LexicalNode,
 } from "lexical";
-import { $createRunNode, $readPageTextRuns, type RunStyle } from "../text-format/text-runs";
+import { $createRunNode, $readPageTextRuns, readRunStyle, runsForText, type RunStyle } from "../text-format/text-runs";
+import { $applyTextStyle } from "../text-format/use-text-style";
 
 /** Names the original line a node belongs to while that line is untouched. */
 export const KEPT_LINE = "--pdf-line";
@@ -77,18 +78,25 @@ export function blockPieces(block: EditableBlock): BlockPiece[] {
 }
 
 /**
- * Fills the editor with one paragraph per item.
+ * Fills the editor with one paragraph per item, or with an empty one for new text.
  * @param pieces The block's pieces; each node refers to its piece by index.
  * @param faceId Resolves a PDF font id to its browser preview family id.
+ * @param defaults The style new text starts with.
  * @returns Nothing.
  */
-export function $loadBlock(pieces: readonly BlockPiece[], faceId: (id: string) => string): void {
+export function $loadBlock(pieces: readonly BlockPiece[], faceId: (id: string) => string, defaults: RunStyle): void {
   const paragraphs: ParagraphNode[] = [];
   for (const [index, { run, item, line, end }] of pieces.entries()) {
     const paragraph = (paragraphs[item] ??= $createParagraphNode());
     const node = $createRunNode(run, index, faceId);
     const kept = end ? `${LINE_END}: 1;` : "white-space: pre;";
     paragraph.append(node.setStyle(`${node.getStyle()} ${KEPT_LINE}: ${line}; ${kept}`));
+  }
+  if (!paragraphs.length) {
+    const paragraph = $createParagraphNode();
+    $getRoot().append(paragraph);
+    $applyTextStyle(paragraph.select(), defaults);
+    return;
   }
   $getRoot().append(...paragraphs);
   const last = $getRoot().getLastDescendant();
@@ -169,11 +177,22 @@ export function paragraphKeys(state: EditorState): string[] {
 }
 
 /**
+ * @param paragraph A paragraph without text.
+ * @param defaults The draft's base style.
+ * @returns An empty run in the style chosen for its next letter, if one was.
+ */
+function $emptyRuns(paragraph: ElementNode, defaults: RunStyle): TextRun[] {
+  const css = paragraph.getTextStyle();
+  if (!getStyleObjectFromCSS(css)["font-size"]) return [];
+  return runsForText(readRunStyle(css, { hasFormat: (format) => paragraph.hasTextFormat(format) }, defaults), "");
+}
+
+/**
  * Reads the edited block back.
  * @param state The editor snapshot.
  * @param items The item of each paragraph, by paragraph key.
  * @param original The runs the editor was seeded with and the draft's base style.
- * @returns The items with the text they have now.
+ * @returns The items with the text they have now. One without text has at most an empty run, for its size.
  */
 export function editedItems(
   state: EditorState,
@@ -184,7 +203,8 @@ export function editedItems(
     [...items].flatMap(([key, item]) => {
       const paragraph = $getNodeByKey(key);
       if (!$isElementNode(paragraph)) return [];
-      return [{ ...item, runs: $readPageTextRuns(paragraph, original.source, original.defaults) }];
+      const runs = $readPageTextRuns(paragraph, original.source, original.defaults);
+      return [{ ...item, runs: runs.length ? runs : $emptyRuns(paragraph, original.defaults) }];
     }),
   );
 }

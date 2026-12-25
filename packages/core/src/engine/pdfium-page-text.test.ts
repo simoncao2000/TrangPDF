@@ -1,7 +1,9 @@
 import { init } from "@embedpdf/pdfium";
 import { expect, it, spyOn } from "bun:test";
 import type { TextRun } from "../page-text/page-text";
+import { addedText } from "../testing/added-text";
 import { pdfiumWasm } from "../testing/fixtures";
+import { BlockFaces } from "./block-faces";
 import { PdfiumHeap, INT_BYTES } from "./pdfium-heap";
 import { PageTextObjects, TextObjectIds } from "./pdfium-page-text";
 import { TextMeasure } from "./pdfium-text-measure";
@@ -40,7 +42,7 @@ it("removes destroyed runs from their line without transferring the id to recycl
   expect(ids.lineOf(10)).toBe(recycled);
 });
 
-it("stages text and underlines atomically and toggles both kinds of object together", async () => {
+it("writes text and underlines atomically and toggles both kinds of object together", async () => {
   const pdfium = await init({ wasmBinary: pdfiumWasm() });
   pdfium.PDFiumExt_Init();
   const doc = pdfium.FPDF_CreateNewDocument();
@@ -56,36 +58,38 @@ it("stages text and underlines atomically and toggles both kinds of object toget
     underline: true,
     color: { r: 31, g: 78, b: 121 },
   };
-  const lines = [{ runs: [run, { ...run, text: "B", bold: true }] }];
-  const placement = { origin: { x: 72, y: 500 }, angle: 0, fontSize: 14 };
-  const ids = ["a", "a-path", "b", "b-path"];
+  const bold = { ...run, text: "B", bold: true };
+  const block = addedText([[run, bold]], { x: 72, y: 500 }, { fontSize: 20 });
+  const faces = new BlockFaces();
+  faces.add({ ...run, text: "A" }, run, { spaced: true, standIn: false });
+  faces.add(bold, bold, { spaced: true, standIn: false });
+  const options = { idBase: "new", faces };
 
   try {
     const drawMode = pdfium.FPDFPath_SetDrawMode.bind(pdfium);
     const failSecondUnderline = spyOn(pdfium, "FPDFPath_SetDrawMode")
       .mockImplementationOnce(drawMode)
       .mockImplementationOnce(() => false);
-    const destroy = spyOn(pdfium, "FPDFPageObj_Destroy");
-    expect(writer.add(at, lines, placement, ids)).toBe(false);
-    expect(pdfium.FPDFPage_CountObjects(page)).toBe(0);
-    expect(at.ids.handlesOf("a")).toEqual([]);
-    // Two scratch objects per advance, plus the two texts and two rectangles in the failed block.
-    expect(destroy).toHaveBeenCalledTimes(8);
+    expect(writer.rewriteBlock(at, block, options)).toBeNull();
     failSecondUnderline.mockRestore();
-    destroy.mockRestore();
+    expect(pdfium.FPDFPage_CountObjects(page)).toBe(0);
+    expect(at.ids.handlesOf("new:0")).toEqual([]);
 
-    expect(writer.add(at, lines, placement, ids)).toBe(true);
+    expect(writer.rewriteBlock(at, block, options)).toEqual({ added: ["new:0"], hidden: [] });
+    const objects = Array.from({ length: 4 }, (_, index) => pdfium.FPDFPage_GetObject(page, index));
     expect(pdfium.FPDFPage_CountObjects(page)).toBe(4);
-    const measure = new TextMeasure(pdfium);
-    const second = at.ids.handlesOf("b")[0]!;
-    expect(measure.matrixOf(second).slice(4)).toEqual([96, 500]);
-    const path = at.ids.handlesOf("a-path")[0]!;
-    expect(pdfium.FPDFPageObj_GetType(path)).toBe(2);
+    expect(objects.map((handle) => pdfium.FPDFPageObj_GetType(handle))).toEqual([1, 2, 1, 2]);
+    expect(new TextMeasure(pdfium).matrixOf(objects[2]!).slice(4)).toEqual([96, 500]);
     const heap = new PdfiumHeap(pdfium);
-    expect(writer.show(at, [], ids)).toBe(true);
-    expect(heap.withBuffer(INT_BYTES, (ptr) => pdfium.FPDFPageObj_GetIsActive(path, ptr) && heap.int(ptr))).toBe(0);
-    expect(writer.show(at, ids, [])).toBe(true);
-    expect(heap.withBuffer(INT_BYTES, (ptr) => pdfium.FPDFPageObj_GetIsActive(path, ptr) && heap.int(ptr))).toBe(1);
+    /** @returns Which of the four objects are switched on. */
+    const active = () =>
+      objects.map((handle) =>
+        heap.withBuffer(INT_BYTES, (ptr) => pdfium.FPDFPageObj_GetIsActive(handle, ptr) && heap.int(ptr)),
+      );
+    expect(writer.show(at, [], ["new:0"])).toBe(true);
+    expect(active()).toEqual([0, 0, 0, 0]);
+    expect(writer.show(at, ["new:0"], [])).toBe(true);
+    expect(active()).toEqual([1, 1, 1, 1]);
   } finally {
     pdfium.FPDF_ClosePage(page);
     pdfium.FPDF_CloseDocument(doc);

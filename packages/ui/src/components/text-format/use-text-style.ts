@@ -239,11 +239,6 @@ export function useHasTextDraft(): boolean {
   return useStyleStore((state) => !!state.draft);
 }
 
-/** @returns Whether an existing PDF line is being edited. */
-export function useEditingPageText(): boolean {
-  return useStyleStore((state) => state.draft?.pageText ?? false);
-}
-
 /** @returns Nothing. */
 export function refreshTextStyle(): void {
   const { draft } = useStyleStore.getState();
@@ -252,8 +247,7 @@ export function refreshTextStyle(): void {
 
 /** @returns Nothing. */
 export function focusPageTextDraft(): void {
-  const { draft } = useStyleStore.getState();
-  if (draft?.pageText) draft.focus();
+  useStyleStore.getState().draft?.focus();
 }
 
 /**

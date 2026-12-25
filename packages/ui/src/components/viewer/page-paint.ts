@@ -70,7 +70,7 @@ function copyPicture(element: HTMLElement): HTMLElement {
     canvas.getContext("2d")?.drawImage(originals[index]!, 0, 0);
   }
   copy.querySelectorAll("[data-text-paint-chrome], [data-snap-guide]").forEach((node) => node.remove());
-  for (const name of ["data-page-text-editor", "data-added-text-editor", "data-annotation"]) copy.removeAttribute(name);
+  for (const name of ["data-page-text-editor", "data-annotation"]) copy.removeAttribute(name);
   copy.classList.replace("z-4", "z-3");
   copy.setAttribute("data-text-paint-preview", "");
   copy.setAttribute("aria-hidden", "true");
