@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { expect, test, type Locator, type Page, type TestInfo } from "playwright/test";
 import { TEXT_GAP, bounds, corpus, download, openPdf, palette, rendered } from "./helpers";
+import { onPaper } from "./text-frames";
 
 /** The letter page of the text block sample. */
 const LETTER = 4;
@@ -128,12 +129,12 @@ for (const where of ["desktop", "phone gestures"]) {
     await size.press("Enter");
     const outline = page.locator("[data-text-editor-outline]");
     await expect.poll(async () => (await bounds(outline)).height).toBeGreaterThan(home.height * 2.5);
-    const open = await bounds(outline);
+    const open = await onPaper(outline);
     await editorOf(page).focus();
     await commit(page);
     const height = async () => (await frameOf(page, VOLUNTEERS).boundingBox())?.height ?? 0;
     await expect.poll(height).toBeGreaterThan(home.height * 2);
-    const closed = await bounds(frameOf(page, VOLUNTEERS));
+    const closed = await onPaper(frameOf(page, VOLUNTEERS));
     expect(Math.abs(closed.height - open.height)).toBeLessThan(3);
     expect(Math.abs(closed.y - open.y)).toBeLessThan(3);
   });

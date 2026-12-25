@@ -5,14 +5,17 @@ import { TEXT_GAP, bounds, corpus, download, palette } from "./helpers";
 import {
   control,
   drag,
+  drawnDraft,
   expectHugs,
   FRAME_SLACK,
   frameOf,
   inkEdges,
   middle,
+  onPaper,
   openForEditing,
   otherFrames,
   outlineOf,
+  painted,
   paper,
   press,
 } from "./text-frames";
@@ -54,6 +57,7 @@ async function open(page: Page, name: string) {
   else await page.mouse.click(point.x, point.y);
   await expect(editorOf(page)).toBeFocused();
   await expect(outlineOf(page)).toBeVisible();
+  await drawnDraft(page);
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.press("ArrowRight");
   return editorOf(page);
@@ -215,11 +219,13 @@ function suite(where: string) {
       // The tail of a y reaches below all other letters.
       await page.keyboard.type(" by");
       await expect(editorOf(page)).toHaveText(`${name} by`);
-      const typed = await bounds(outlineOf(page));
-      expect(Math.abs((await anchor(typed)) - home), stays).toBeLessThanOrEqual(1);
+      await painted(page);
+      expect(Math.abs((await anchor(await bounds(outlineOf(page)))) - home), stays).toBeLessThanOrEqual(1);
+      const typed = await onPaper(outlineOf(page));
       await page.keyboard.press("ControlOrMeta+Enter");
       await expect(editorOf(page)).toHaveCount(0);
-      const closed = await bounds(frameOf(page, `${name} by`));
+      await expect(frameOf(page, `${name} by`)).toBeVisible();
+      const closed = await onPaper(frameOf(page, `${name} by`));
       for (const side of ["x", "y", "width", "height"] as const) {
         expect(Math.abs(closed[side] - typed[side]), side).toBeLessThanOrEqual(1.5);
       }
@@ -386,13 +392,13 @@ for (const { kind, file, text, points } of [
     await size.press("Enter");
     const draft = page.locator("[data-page-text-editor] [style*=--pdf-text-scale]").first();
     await expect(draft).toHaveCSS("opacity", "0");
-    await expect(draft).toHaveCSS("opacity", "1");
+    await drawnDraft(page);
     await expect.poll(() => thickness(outline)).toBeGreaterThan(home * 1.8);
-    const open = await bounds(outline);
+    const open = await onPaper(outline);
     await page.keyboard.press("ControlOrMeta+Enter");
     await expect(outline).toHaveCount(0);
     await expect(frame).toBeVisible();
-    const closed = await bounds(frame);
+    const closed = await onPaper(frame);
     for (const side of ["x", "y", "width", "height"] as const) {
       expect(Math.abs(open[side] - closed[side]), side).toBeLessThanOrEqual(2 * FRAME_SLACK);
     }

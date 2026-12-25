@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "playwright/test";
 import { TEXT_GAP, bounds, corpus, openPdf, palette, rendered } from "./helpers";
-import { control, drag, middle, press } from "./text-frames";
+import { control, drag, drawnDraft, middle, press } from "./text-frames";
 
 interface InkFrame {
   readonly open: boolean;
@@ -9,19 +9,27 @@ interface InkFrame {
   readonly ink: boolean;
   readonly masks: number;
   readonly copies: number;
+  /** Whether the editor's own letters show. */
+  readonly drawn: boolean;
   readonly raster: number;
 }
 
 type Sampler = Window & { textFrames(): InkFrame[] };
 
+/** What goes wrong or slow in the engine. */
+interface Trouble {
+  readonly failRewrite?: boolean;
+  readonly lateFonts?: boolean;
+}
+
 /**
  * @param page The browser.
  * @param file The PDF fixture.
- * @param failRewrite Whether the test requires a rejected edit.
+ * @param trouble Whether edits are rejected, or fonts arrive only after a second.
  * @returns When the original page is sharp.
  */
-async function editText(page: Page, file: string, failRewrite = false) {
-  await page.addInitScript((failRewrite) => {
+async function editText(page: Page, file: string, trouble: Trouble = {}) {
+  await page.addInitScript(({ failRewrite, lateFonts }) => {
     const NativeWorker = Worker;
     /** @param ms The least wait. @param reply Runs after it, once frames were painted. @returns Nothing. */
     const hold = (ms: number, reply: () => void) => {
@@ -42,6 +50,8 @@ async function editText(page: Page, file: string, failRewrite = false) {
             error: { code: "text-edit-failed", message: "Rejected" },
           };
           hold(50, () => this.dispatchEvent(new MessageEvent("message", { data })));
+        } else if (lateFonts && ["getPageFonts", "measurePageBlock"].includes(message.method ?? "")) {
+          setTimeout(() => super.postMessage(message, transfer), 1000);
         } else super.postMessage(message, transfer);
       }
 
@@ -53,7 +63,7 @@ async function editText(page: Page, file: string, failRewrite = false) {
         });
       }
     };
-  }, failRewrite);
+  }, trouble);
   await page.goto("/app");
   await openPdf(page, corpus(file));
   await rendered(page);
@@ -82,6 +92,8 @@ async function sampleText(page: Page, target: Locator) {
     /** @returns Nothing. */
     const sample = () => {
       const pixels = context.getImageData(x, y, width, height).data;
+      // The box around the letters comes first; they name the scale too.
+      const draft = paper.querySelector("[style*=--pdf-text-scale]");
       frames.push({
         open: !!paper.querySelector("[data-page-text-editor]"),
         retained: !!paper.querySelector("[data-text-paint-preview]"),
@@ -89,6 +101,7 @@ async function sampleText(page: Page, target: Locator) {
         ink: pixels.some((value, index) => index % 4 !== 3 && value < 180),
         masks: paper.querySelectorAll("[data-text-ink-mask]").length,
         copies: paper.querySelectorAll("[data-page-text-editor], [data-text-paint-preview]").length,
+        drawn: !!draft && getComputedStyle(draft).opacity !== "0",
         raster: paper.querySelectorAll("[data-page-picture]").length,
       });
       requestAnimationFrame(sample);
@@ -97,7 +110,7 @@ async function sampleText(page: Page, target: Locator) {
   }, rect);
 }
 
-for (const { kind, file, label, key } of [
+for (const { kind, file, label, key, lateFonts } of [
   { kind: "line", file: "text.pdf", label: /^Edit text: Tide tables/, key: "Enter" },
   { kind: "paragraph", file: "text-blocks.pdf", label: /^Edit text: The survey crew/, key: "ControlOrMeta+Enter" },
   {
@@ -107,15 +120,20 @@ for (const { kind, file, label, key } of [
     key: "ControlOrMeta+Enter",
   },
   { kind: "italic", file: "fonts-standard14.pdf", label: /^Edit text: Courier$/, key: "Enter" },
-]) {
-  test(`keeps ${kind} ink through closing until the page paints`, async ({ page }) => {
-    await editText(page, file);
+].flatMap((text) => [
+  { ...text, lateFonts: false },
+  { ...text, lateFonts: true },
+])) {
+  const when = lateFonts ? " before its fonts are there" : "";
+  test(`keeps ${kind} ink through closing${when} until the page paints`, async ({ page }) => {
+    await editText(page, file, { lateFonts });
     const target = page.getByRole("button", { name: label }).first();
     await sampleText(page, target);
     const box = await bounds(target);
     await page.mouse.click(box.x + box.width / 2, box.y + 8);
     const editor = page.getByRole("textbox", { name: /^(Page|Paragraph) text$/ });
     await expect(editor).toBeFocused();
+    if (!lateFonts) await drawnDraft(page);
     await sampled(page, { open: true });
     await page.keyboard.press("ControlOrMeta+a");
     if (kind === "italic") {
@@ -132,7 +150,9 @@ for (const { kind, file, label, key } of [
     expect(frames).toContainEqual(expect.objectContaining({ open: true, original: true, ink: true, masks: 0 }));
     expect(frames).toContainEqual(expect.objectContaining({ retained: true, original: true }));
     expect(frames.filter(({ copies }) => copies > 1)).toEqual([]);
-    expect(frames.filter(({ retained, masks }) => retained && !masks)).toEqual([]);
+    // The page's old letters are only covered where the editor's own show, and the other way round.
+    expect(frames.filter(({ masks, drawn }) => masks && !drawn)).toEqual([]);
+    expect(frames.filter(({ retained, masks, drawn }) => retained && drawn && !masks)).toEqual([]);
     expect(frames.filter(({ open, retained, original }) => !open && !retained && original)).toEqual([]);
     expect(frames.filter(({ open, retained, original }) => !open && retained && !original)).toEqual([]);
     expect(frames.filter(({ open, retained, ink }) => !open && !retained && !ink)).toEqual([]);
@@ -176,7 +196,7 @@ async function readFrames(page: Page): Promise<InkFrame[]> {
 }
 
 test("a failed text edit removes its retained picture and leaves the old ink", async ({ page }) => {
-  await editText(page, "text.pdf", true);
+  await editText(page, "text.pdf", { failRewrite: true });
   const target = page.getByRole("button", { name: /^Edit text: Tide tables/ });
   await sampleText(page, target);
   const box = await bounds(target);

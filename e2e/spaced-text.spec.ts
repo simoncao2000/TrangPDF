@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "playwright/test";
 import { bounds, corpus } from "./helpers";
-import { FRAME_SLACK, frameOf, openForEditing, outlineOf, press } from "./text-frames";
+import { drawnDraft, FRAME_SLACK, frameOf, openForEditing, outlineOf, painted, press } from "./text-frames";
 
 /**
  * Opens a text, changes it and closes it again.
@@ -12,8 +12,10 @@ import { FRAME_SLACK, frameOf, openForEditing, outlineOf, press } from "./text-f
 async function edit(page: Page, text: string, change: () => Promise<string>) {
   const before = await bounds(frameOf(page, text));
   await press(frameOf(page, text));
+  await drawnDraft(page);
   await page.getByRole("textbox", { name: "Page text" }).press("End");
   const now = await change();
+  await painted(page);
   const open = await bounds(outlineOf(page));
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(outlineOf(page)).toHaveCount(0);
