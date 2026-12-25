@@ -7,7 +7,7 @@ import { blockWords, lettersOf } from "../page-text/wrap-text";
 import { BlockFaces } from "./block-faces";
 import type { WrappedPdfiumModule } from "@embedpdf/pdfium";
 import { loadPdfium } from "./pdfium-loader";
-import { stripForm } from "./strip-form";
+import { trimForm } from "./trim-form";
 import {
   err,
   ok,
@@ -936,7 +936,8 @@ export class PdfiumEngine {
    * Builds a new PDF from pages of open documents, in order, with extra rotation (architecture §7.3).
    * Starts from a copy of the first page's document as it is now (annotations and form values
    * included), so its bookmarks, metadata and form keep working; pages from other files are
-   * imported, then everything is put in order, unused pages and removed annotations are dropped.
+   * imported, then everything is put in order. Unused pages, their fields and removed annotations
+   * are dropped.
    * The result is reopened to check it before it is returned.
    * @param parts The pages of the new file, in order.
    * @param options `flatten`: draw annotations and form fields into the pages, so they can no
@@ -951,33 +952,65 @@ export class PdfiumEngine {
     const base = first ? this.docs.get(first.docId) : undefined;
     if (!first || !base || parts.some((part) => !this.docs.has(part.docId))) return err("unknown-document");
 
+    const failed = err(options.flatten ? ("flatten-failed" as const) : ("assemble-failed" as const));
     this.writeHeldPages(new Set(parts.map((part) => part.docId)));
-    const current = this.saveCopy(base.handle);
+    const current = this.trimmedCopy(base, first.docId, parts, options.flatten ?? false);
     const dest = current ? this.loadCopy(current, base.password) : null;
-    if (!dest) return err("assemble-failed");
+    if (!dest) return failed;
     try {
       const order = this.importForeignPages(dest.handle, first.docId, parts);
-      if (!order || !this.arrange(dest.handle, order)) return err("assemble-failed");
+      if (!order || !this.arrange(dest.handle, order)) return failed;
       for (const [index, part] of parts.entries()) {
         if (!this.finishPage(dest.handle, index, part.rotation, options.flatten ?? false) && options.flatten)
-          return err("flatten-failed");
+          return failed;
       }
       const bytes = this.saveCopy(dest.handle);
-      if (options.flatten) {
-        if (!bytes) return err("flatten-failed");
-        const stripped = stripForm(bytes);
-        if (!stripped.ok) return stripped;
-        if (this.countPages(stripped.value, base.password, true) !== parts.length) return err("flatten-failed");
-        return stripped;
-      }
       // An encrypted file stays encrypted when saved, so it is checked with the same password.
-      if (!bytes || this.countPages(bytes, base.password) !== parts.length) return err("assemble-failed");
+      if (!bytes || this.countPages(bytes, base.password, options.flatten) !== parts.length) return failed;
       return ok(bytes);
     } catch {
-      return err(options.flatten ? "flatten-failed" : "assemble-failed");
+      return failed;
     } finally {
       this.pdfium.FPDF_CloseDocument(dest.handle);
       this.pdfium.pdfium.wasmExports.free(dest.bufferPtr);
+    }
+  }
+
+  /**
+   * Copies the document a new file starts from, without what is only on pages that are left out.
+   * Those pages stay, empty, so page indexes still count.
+   * @param base The document.
+   * @param docId Its id.
+   * @param parts The pages of the new file.
+   * @param flatten Whether the copy will be flattened, so it needs no form.
+   * @returns The copy's bytes, or `null` if it could not be written.
+   */
+  private trimmedCopy(
+    base: OpenDoc,
+    docId: DocId,
+    parts: readonly AssemblePart[],
+    flatten: boolean,
+  ): ArrayBuffer | null {
+    const wanted = new Set(parts.filter((part) => part.docId === docId).map((part) => part.pageIndex));
+    const kept: number[] = [];
+    const left: number[] = [];
+    for (let index = 0; index < this.pdfium.FPDF_GetPageCount(base.handle); index++)
+      (wanted.has(index) ? kept : left).push(this.pdfium.EPDFDoc_GetPageObjectNumberByIndex(base.handle, index));
+    const copy = this.saveCopy(base.handle);
+    if (!copy || (!left.length && !flatten)) return copy;
+    try {
+      const trimmed = trimForm(copy, { kept, left, flatten });
+      if (!left.length || parts.every((part) => part.docId === docId)) return trimmed;
+      // Imported pages keep references by number into their own file. PDFium then also writes the
+      // objects of this file with those numbers, so the ones just taken out have to be gone before.
+      const opened = this.loadCopy(trimmed, base.password);
+      if (!opened) return null;
+      const clean = this.saveCopy(opened.handle);
+      this.pdfium.FPDF_CloseDocument(opened.handle);
+      this.pdfium.pdfium.wasmExports.free(opened.bufferPtr);
+      return clean;
+    } catch {
+      return null;
     }
   }
 

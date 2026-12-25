@@ -4,7 +4,7 @@ import type { PdfRect } from "@pdf-editor/shared";
 import { beforeAll, expect, it } from "bun:test";
 import { Buffer } from "node:buffer";
 import { corpusFile, createTestEngine, pdfiumWasm, type FakeBitmap } from "../testing/fixtures";
-import { stripForm } from "./strip-form";
+import { trimForm } from "./trim-form";
 import type { EngineClient } from "./engine-client";
 import type { PageAddress } from "./protocol";
 
@@ -348,7 +348,8 @@ it("rejects an unexpected trailer without a root", () => {
   const index = bytes.lastIndexOf("/Root");
   expect(index).toBeGreaterThan(0);
   bytes.write("/Boot", index);
-  expect(stripForm(Uint8Array.from(bytes).buffer)).toEqual({ ok: false, error: "flatten-failed" });
+  const scope = { kept: [], left: [], flatten: true };
+  expect(() => trimForm(Uint8Array.from(bytes).buffer, scope)).toThrow("no catalog");
 });
 
 /**
