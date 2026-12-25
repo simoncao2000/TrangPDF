@@ -7,6 +7,7 @@ import { blockWords, lettersOf } from "../page-text/wrap-text";
 import { BlockFaces } from "./block-faces";
 import type { WrappedPdfiumModule } from "@embedpdf/pdfium";
 import { loadPdfium } from "./pdfium-loader";
+import type { BookmarkTarget } from "./trim-bookmarks";
 import { trimCopy } from "./trim-copy";
 import {
   err,
@@ -115,6 +116,8 @@ interface FaceChoice extends TextRunFontCheck {
 const QUARTER_TURN = 90;
 /** FLAT_NORMALDISPLAY: flatten annotations as they show on screen (hidden and no-view ones are left out). */
 const FLATTEN_AS_SHOWN = 0;
+/** A link to a page of the same document. */
+const ACTION_GOTO = 1;
 /** Box types for EPDF_GetPageBoxByIndex. */
 const BOX_MEDIA = 0;
 const BOX_CROP = 1;
@@ -1003,6 +1006,8 @@ export class PdfiumEngine {
         kept,
         left,
         flatten,
+        bookmarks: left.length ? this.bookmarkTargets(base.handle, wanted) : [],
+        readAttachments: (file) => this.readAttachments(file, base.password),
       });
       if (!left.length || parts.every((part) => part.docId === docId)) return trimmed;
       // Imported pages keep references by number into their own file. PDFium then also writes the
@@ -1015,6 +1020,66 @@ export class PdfiumEngine {
       return clean;
     } catch {
       return null;
+    }
+  }
+
+  /**
+   * Finds out where the bookmarks of a document lead.
+   * @param doc An open PDFium document.
+   * @param wanted Indexes of the pages that stay.
+   * @returns For every bookmark, in reading order, what becomes of its page.
+   */
+  private bookmarkTargets(doc: number, wanted: ReadonlySet<number>): BookmarkTarget[] {
+    const targets: BookmarkTarget[] = [];
+    const visited = new Set<number>();
+    /**
+     * Visits the bookmarks below another one.
+     * @param parent The bookmark, or 0 for the top ones.
+     */
+    const visit = (parent: number): void => {
+      let mark = this.pdfium.FPDFBookmark_GetFirstChild(doc, parent);
+      while (mark && !visited.has(mark)) {
+        visited.add(mark);
+        const action = this.pdfium.FPDFBookmark_GetAction(mark);
+        const inside = !action || this.pdfium.FPDFAction_GetType(action) === ACTION_GOTO;
+        const dest = inside ? this.pdfium.FPDFBookmark_GetDest(doc, mark) : 0;
+        const index = dest ? this.pdfium.FPDFDest_GetDestPageIndex(doc, dest) : -1;
+        targets.push(index < 0 ? "nowhere" : wanted.has(index) ? "kept" : "left");
+        visit(mark);
+        mark = this.pdfium.FPDFBookmark_GetNextSibling(doc, mark);
+      }
+    };
+    visit(0);
+    return targets;
+  }
+
+  /**
+   * Reads the attachments of a file.
+   * @param file A PDF.
+   * @param password Its password, if encrypted.
+   * @returns Their bytes, one character per byte. Empty for one that cannot be read.
+   */
+  private readAttachments(file: ArrayBuffer, password: string): string[] {
+    const opened = this.loadCopy(file, password);
+    if (!opened) throw new Error("streams could not be read");
+    const heap = this.pdfium.pdfium;
+    const sizePtr = heap.wasmExports.malloc(INT_BYTES);
+    const decoder = new TextDecoder("latin1");
+    try {
+      return Array.from({ length: this.pdfium.FPDFDoc_GetAttachmentCount(opened.handle) }, (_, index) => {
+        const attachment = this.pdfium.FPDFDoc_GetAttachment(opened.handle, index);
+        if (!attachment || !this.pdfium.FPDFAttachment_GetFile(attachment, 0, 0, sizePtr)) return "";
+        const size = heap.getValue(sizePtr, "i32");
+        const dataPtr = heap.wasmExports.malloc(size);
+        this.pdfium.FPDFAttachment_GetFile(attachment, dataPtr, size, sizePtr);
+        const text = decoder.decode(heap.HEAPU8.subarray(dataPtr, dataPtr + size));
+        heap.wasmExports.free(dataPtr);
+        return text;
+      });
+    } finally {
+      heap.wasmExports.free(sizePtr);
+      this.pdfium.FPDF_CloseDocument(opened.handle);
+      heap.wasmExports.free(opened.bufferPtr);
     }
   }
 

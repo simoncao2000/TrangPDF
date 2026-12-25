@@ -1,4 +1,4 @@
-import type { SavedFile } from "./saved-file";
+import { itemsOf, type SavedFile } from "./saved-file";
 
 /**
  * Takes fields that are only on left-out pages out of the form. Fields on no page at all stay.
@@ -23,13 +23,15 @@ export function trimForm(file: SavedFile, gone: Set<number>): void {
   /**
    * Decides whether a field stays, after its parts.
    * @param number Object number of a field, a group of fields or a widget.
+   * @param above The type of the field above it, which it has if it names none.
    */
-  const trimField = (number: number): void => {
+  const trimField = (number: number, above: string): void => {
     const field = visited.has(number) ? null : file.object(number);
     visited.add(number);
     const kids = field ? file.references(field, "/Kids") : [];
     if (!field || !kids.length) return;
-    kids.forEach(trimField);
+    const type = file.entry(field, "/FT")?.text ?? above;
+    for (const kid of kids) trimField(kid, type);
     const stay = kids.filter((kid) => !gone.has(kid));
     if (stay.length === kids.length) return;
     if (!stay.length) {
@@ -42,12 +44,15 @@ export function trimForm(file: SavedFile, gone: Set<number>): void {
       return;
     }
     // The export values in /Opt match the buttons by position, so an empty one takes the place.
-    for (const kid of kids)
-      if (gone.delete(kid))
-        file.replace(kid, `<</Type/Annot/Subtype/Widget/Rect[0 0 0 0]/AS/Off/Parent ${number} 0 R>>`);
+    const names = type === "/Btn" ? itemsOf(file.entry(field, "/Opt")!) : [];
+    for (const [index, kid] of kids.entries()) {
+      if (!gone.delete(kid)) continue;
+      file.replace(kid, `<</Type/Annot/Subtype/Widget/Rect[0 0 0 0]/AS/Off/Parent ${number} 0 R>>`);
+      if (names[index]) file.edit(names[index], "()");
+    }
   };
 
-  file.references(form, "/Fields").forEach(trimField);
+  for (const number of file.references(form, "/Fields")) trimField(number, "");
   for (const key of ["/Fields", "/CO"]) file.removeReferences(form, key, gone);
   // A second copy of every value, which the editor does not keep up to date either.
   file.removeEntry(form, "/XFA");

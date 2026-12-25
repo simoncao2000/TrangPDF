@@ -349,7 +349,7 @@ it("rejects an unexpected trailer without a root", () => {
   const index = bytes.lastIndexOf("/Root");
   expect(index).toBeGreaterThan(0);
   bytes.write("/Boot", index);
-  const scope = { kept: [], left: [], flatten: true };
+  const scope = { kept: [], left: [], flatten: true, bookmarks: [], readAttachments: () => [] };
   expect(() => trimCopy(Uint8Array.from(bytes).buffer, scope)).toThrow("no catalog");
 });
 

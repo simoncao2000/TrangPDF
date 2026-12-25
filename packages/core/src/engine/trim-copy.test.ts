@@ -46,7 +46,7 @@ function formPdf(): ArrayBuffer {
     "<< /FT /Tx /T (shared) /V (SHAREDKEPT) /Kids [13 0 R 14 0 R] >>",
     widget(3, "", "/Parent 12 0 R"),
     widget(4, "", "/Parent 12 0 R /TU (WIDGETLEFT)"),
-    "<< /Parent 28 0 R /Ff 49152 /T (choice) /V /1 /Opt [(one) (two)] /Kids [17 0 R 16 0 R] >>",
+    "<< /Parent 28 0 R /Ff 49152 /T (choice) /V /1 /Opt [(OPTIONLEFT) (OPTIONKEPT)] /Kids [17 0 R 16 0 R] >>",
     widget(3, "", "/Parent 15 0 R /AS /1 /AP << /N << /1 25 0 R >> >>"),
     widget(4, "", "/Parent 15 0 R /TU (BUTTONLEFT) /AS 27 0 R /AP << /N << /0 25 0 R >> >>"),
     "<< /FT /Tx /T (unplaced) /V (UNPLACEDKEPT) >>",
@@ -62,6 +62,81 @@ function formPdf(): ArrayBuffer {
     "<< /FT /Btn /T (set) /Kids [15 0 R] >>",
   ];
   return pdfOf(objects);
+}
+
+/**
+ * Describes a book of three pages with one list of drawings, tags and bookmarks for all of them.
+ * @param where Which object holds the list: every page or the page tree above them.
+ * @returns The file.
+ */
+function bookPdf(where: "pages" | "tree"): ArrayBuffer {
+  const [own, above] = where === "pages" ? ["/Resources 6 0 R", ""] : ["", "/Resources 6 0 R"];
+  const page = `/Type /Page /Parent 2 0 R /MediaBox [0 0 320 320] ${own}`;
+  const form = "/Type /XObject /Subtype /Form /BBox [0 0 320 320]";
+  const [first, second] = ["/Type /StructElem /P 14 0 R /Pg 3 0 R", "/Type /StructElem /P 14 0 R /Pg 4 0 R"];
+  return pdfOf([
+    "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 13 0 R /Outlines 20 0 R /Dests << /there [4 0 R /Fit] >> >>",
+    `<< /Type /Pages /Count 3 /Kids [3 0 R 4 0 R 5 0 R] ${above} >>`,
+    `<< ${page} /Contents 7 0 R /Annots [<< /Subtype /Stamp /F 4 /Rect [0 0 320 320] /AP << /N 33 0 R >> >>] >>`,
+    `<< ${page} /Contents 8 0 R >>`,
+    `<< ${page} >>`,
+    "<< /Font << /F1 12 0 R >> /XObject << /One 9 0 R /Two 10 0 R /My#20Logo 11 0 R /Deep 29 0 R /Veil 32 0 R /Seal 34 0 R >> " +
+      "/ExtGState << /G1 << /ca 1 /SMask << /S /Alpha /G 31 0 R >> >> /G2 << /SMask << /S /Alpha /G 30 0 R >> >> >> >>",
+    stream("", "/G1 gs /One Do /My#20Logo Do"),
+    stream("", "/G2 gs /Two Do /My#20Logo Do"),
+    stream(form, "BT /F1 12 Tf 9 200 Td (DRAWNKEPT) Tj ET /Deep Do"),
+    stream(`${form} /Resources 35 0 R`, "BT /F1 12 Tf 9 200 Td (DRAWNLEFT) Tj ET /Frame Do"),
+    stream(`${form} /Resources 35 0 R`, "BT /F1 12 Tf 9 150 Td (LOGOKEPT) Tj ET /Line Do"),
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    "<< /Type /StructTreeRoot /K 14 0 R /ParentTree << /Nums [0 [15 0 R 17 0 R] 1 [16 0 R 17 0 R 18 0 R]] >> >>",
+    "<< /Type /StructElem /S /Document /P 13 0 R /K [15 0 R 16 0 R 17 0 R 18 0 R 19 0 R] >>",
+    `<< ${first} /S /Figure /Alt (PICTUREKEPT) /K 0 >>`,
+    `<< ${second} /S /Figure /Alt (PICTURELEFT) /K [0] >>`,
+    `<< ${first} /S /P /ActualText (BOTHLEFT) /K [1 << /Type /MCR /Pg 4 0 R /MCID 1 >>] >>`,
+    "<< /Type /StructElem /S /Sect /P 14 0 R /K << /Type /StructElem /S /Span /Pg 4 0 R /E (SHORTLEFT) /K 2 >> >>",
+    "<< /Type /StructElem /S /Part /P 14 0 R /T (NOTHINGKEPT) >>",
+    "<< /Type /Outlines /First 21 0 R /Last 26 0 R /Count 6 >>",
+    "<< /Title (CHAPTERKEPT) /Parent 20 0 R /Next 24 0 R /First 22 0 R /Last 23 0 R /Count 2 /Dest [3 0 R /Fit] >>",
+    "<< /Title (SECTIONLEFT) /Parent 21 0 R /Next 23 0 R /Dest /there >>",
+    "<< /Title (SECTIONKEPT) /Parent 21 0 R /Prev 22 0 R /Next 99 0 R /A << /S /GoTo /D [5 0 R /Fit] >> >>",
+    "<< /Title (MIDDLELEFT) /Parent 20 0 R /Prev 21 0 R /Next 25 0 R /Dest [4 0 R /Fit] >>",
+    "<< /Title (PARTKEPT) /Parent 20 0 R /Prev 24 0 R /Next 26 0 R /First 27 0 R /Last 28 0 R /Count -2 /Dest [4 0 R /Fit] >>",
+    "<< /Title (WEBKEPT) /Parent 20 0 R /Prev 25 0 R /A << /S /URI /URI (https://example.com) >> >>",
+    "<< /Title (INSIDEKEPT) /Parent 25 0 R /Next 28 0 R /Dest [5 0 R /Fit] >>",
+    "<< /Title (INSIDELEFT) /Parent 25 0 R /Prev 27 0 R /Dest [4 0 R /Fit] >>",
+    stream(`${form} /Resources 6 0 R`, "BT /F1 12 Tf 9 100 Td (DEEPKEPT) Tj ET"),
+    stream(`${form} /Group << /S /Transparency >>`, "BT /F1 12 Tf 9 200 Td (MASKLEFT) Tj ET"),
+    stream(`${form} /Group << /S /Transparency >>`, "/Veil Do"),
+    stream(form, "0 90 320 90 re f % VEILKEPT"),
+    stream(form, "/Seal Do"),
+    stream(form, "9 9 20 20 re f % SEALKEPT"),
+    "<< /Font << /F1 12 0 R >> /XObject << /Line 36 0 R /Frame 37 0 R >> >>",
+    stream(form, "9 140 99 2 re f % LINEKEPT"),
+    stream(form, "9 9 99 99 re f % FRAMELEFT"),
+  ]);
+}
+
+/**
+ * Describes three pages that inherit a list of drawings with a very long text in it. The first and the
+ * third page use different ones.
+ * @returns The file.
+ */
+function wallpaperPdf(): ArrayBuffer {
+  const page = "/Type /Page /Parent 2 0 R /MediaBox [0 0 320 320]";
+  const fade = "/ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 320 0] /Extend [true true]";
+  const colors = "/FunctionType 2 /Domain [0 1] /C0 [0 0 0] /C1 [1 0 0] /N 1";
+  const dots = `<< /PatternType 2 /Shading << ${fade} /Function << ${colors} >> /Note (${"dots".repeat(1e6)}) >> >>`;
+  return pdfOf([
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    `<< /Type /Pages /Count 3 /Kids [3 0 R 4 0 R 5 0 R] /Resources << /XObject << /X 9 0 R >> /Pattern << /P ${dots} >> >> >>`,
+    `<< ${page} /Contents 6 0 R >>`,
+    `<< ${page} /Contents 7 0 R >>`,
+    `<< ${page} /Contents 8 0 R >>`,
+    stream("", "/Pattern cs /P scn 0 0 200 200 re f"),
+    stream("", "n"),
+    stream("", "/X Do"),
+    stream("/Type /XObject /Subtype /Form /BBox [0 0 320 320] /Resources << >>", "0 0 90 90 re f"),
+  ]);
 }
 
 /**
@@ -142,13 +217,13 @@ async function build(pageIndexes: readonly number[], flatten: boolean, source = 
 
 it("keeps nothing of the fields and notes of a page that was left out", async () => {
   const built = await build([0, 2], false);
-  expect(built.words).toEqual(["FIRSTKEPT", "NAMEKEPT", "SHAREDKEPT", "UNPLACEDKEPT"]);
+  expect(built.words).toEqual(["FIRSTKEPT", "NAMEKEPT", "OPTIONKEPT", "SHAREDKEPT", "UNPLACEDKEPT"]);
   expect(built.fields.map((page) => page.map(({ name, value }) => [name, value]))).toEqual([
     [
       ["first", "FIRSTKEPT"],
       ["person.name", "NAMEKEPT"],
       ["shared", "SHAREDKEPT"],
-      ["set.choice", "two"],
+      ["set.choice", "OPTIONKEPT"],
     ],
     [],
   ]);
@@ -160,7 +235,7 @@ it("keeps a button's export value when another button of its group was left out"
   const [all, some] = [await build([0, 1, 2], false), await build([0], false)];
   for (const { fields } of [all, some])
     expect(fields[0]!.find(({ name }) => name === "set.choice")).toMatchObject({
-      exportValue: "two",
+      exportValue: "OPTIONKEPT",
       checked: true,
     });
 });
@@ -175,7 +250,7 @@ it("forgets which button was chosen when only that button was left out", async (
 it("keeps the whole form when every page stays, in any order", async () => {
   const built = await build([2, 1, 0], false);
   const all =
-    "BUTTONLEFT DRAWNLEFT FIRSTKEPT GROUPLEFT NAMEKEPT NOTELEFT NUMBERLEFT SECONDLEFT SHAREDKEPT TEXTLEFT UNPLACEDKEPT WIDGETLEFT XFALEFT";
+    "BUTTONLEFT DRAWNLEFT FIRSTKEPT GROUPLEFT NAMEKEPT NOTELEFT NUMBERLEFT OPTIONKEPT OPTIONLEFT SECONDLEFT SHAREDKEPT TEXTLEFT UNPLACEDKEPT WIDGETLEFT XFALEFT";
   expect(built.words).toEqual(all.split(" "));
   expect(built.fields.map((page) => page.length)).toEqual([0, 4, 4]);
 });
@@ -194,6 +269,39 @@ it("keeps nothing of a left-out page when a page of another file is added", asyn
 it("keeps only what its pages show in a flattened copy", async () => {
   expect((await build([0, 2], true)).words).toEqual([]);
   expect((await build([0, 1, 2], true)).words).toEqual(["DRAWNLEFT", "NOTELEFT", "SECONDLEFT", "TEXTLEFT"]);
+});
+
+for (const where of ["pages", "tree"] as const) {
+  it(`leaves out drawings, tags and bookmarks of a page when the ${where} share one list of drawings`, async () => {
+    const kept = "CHAPTER DEEP DRAWN INSIDE LINE LOGO NOTHING PART PICTURE SEAL SECTION VEIL WEB".split(" ");
+    const { words: found, raw } = await build([0, 2], false, bookPdf(where));
+    expect(found).toEqual(kept.map((word) => `${word}KEPT`));
+    const flat = await build([0, 2], true, bookPdf(where));
+    expect(flat.words.filter((word) => word.endsWith("LEFT"))).toEqual([]);
+    /** @param number An object. @returns The entries of a bookmark that place it among the others. */
+    const links = (number: number) =>
+      new RegExp(`\\n${number} 0 obj\\r\\n(.*)`)
+        .exec(raw)?.[1]
+        ?.match(/\/(First|Last|Prev|Next|Count) ?-?\d+/g)
+        ?.sort();
+    expect(links(20)).toEqual(["/Count 4", "/First 21", "/Last 26"]);
+    expect(links(21)).toEqual(["/Count 1", "/First 23", "/Last 23", "/Next 25"]);
+    expect(links(23)).toBeUndefined();
+    expect(links(25)).toEqual(["/Count -1", "/First 27", "/Last 27", "/Next 26", "/Prev 21"]);
+    expect(links(26)).toEqual(["/Prev 25"]);
+    expect(links(27)).toBeUndefined();
+  });
+}
+
+it("draws the pages that stay as before", async () => {
+  for (const source of [bookPdf("pages"), bookPdf("tree"), wallpaperPdf()]) {
+    const docId = await openBytes(source);
+    const parts = [0, 2].map((pageIndex) => ({ docId, pageIndex, rotation: 0 }) as const);
+    const copy = await openBytes((await engine.call("assemble", { parts }).promise).bytes);
+    const before = [await pixels(docId, 0), await pixels(docId, 2)];
+    expect(before[0]!.some((value) => value < 128)).toBe(true);
+    expect([await pixels(copy, 0), await pixels(copy, 1)]).toEqual(before);
+  }
 });
 
 /**

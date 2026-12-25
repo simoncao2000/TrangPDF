@@ -377,6 +377,34 @@ export class SavedFile {
     output.add(this.data.subarray(from, range.end));
   }
 
+  /**
+   * Builds a small file with streams of this one as attachments. PDFium hands attachments out
+   * decoded and decrypted, which it does not do for other streams.
+   * @param numbers Object numbers of the streams.
+   * @returns The file. Its attachments are in the order of the numbers.
+   */
+  attach(numbers: readonly number[]): ArrayBuffer {
+    const output = new Output();
+    output.add("%PDF-1.7\r\n");
+    const needed = new Set([this.catalog.owner, ...numbers, this.reference(this.trailer, "/Encrypt")]);
+    // A stream dictionary may name its filter or length in another object.
+    for (const number of numbers)
+      for (const [found] of this.object(number)?.text.matchAll(/\d+(?=\s+\d+\s+R\b)/g) ?? []) needed.add(Number(found));
+    for (const owner of needed) {
+      const range = owner === null ? null : this.objects.get(owner);
+      if (!range) continue;
+      output.startObject(owner!);
+      if (owner !== this.catalog.owner) output.add(this.data.subarray(range.start, range.end));
+      else {
+        // PDFium wants a file name. A stream passes for one, and needs no string to be encrypted.
+        const files = numbers.map((number) => `()<</F ${number} 0 R/EF<</F ${number} 0 R>>>>`).join("");
+        const names = `/Names<</EmbeddedFiles<</Names[${files}]>>>>`;
+        output.add(`${owner} 0 obj\r\n<</Type/Catalog/Pages<</Type/Pages/Count 0/Kids[]>>${names}>>\r\nendobj\r\n`);
+      }
+    }
+    return output.finish(this.trailerEntries());
+  }
+
   /** @returns The entries every trailer of this file needs. */
   private trailerEntries(): (Uint8Array<ArrayBuffer> | string)[] {
     const kept = TRAILER_KEYS.flatMap((key) => {

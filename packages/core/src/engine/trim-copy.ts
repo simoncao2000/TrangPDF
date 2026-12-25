@@ -1,5 +1,8 @@
 import { SavedFile } from "./saved-file";
+import { trimBookmarks, type BookmarkTarget } from "./trim-bookmarks";
 import { trimForm } from "./trim-form";
+import { trimResources } from "./trim-resources";
+import { trimStructure } from "./trim-structure";
 import { settlePages } from "./trim-tree";
 
 /** What a file being built keeps. Pages are given by their object numbers. */
@@ -8,13 +11,21 @@ export interface CopyScope {
   readonly left: readonly number[];
   /** Whether the fields will be drawn into the pages, so that no form remains. */
   readonly flatten: boolean;
+  /** Where every bookmark leads, in reading order. */
+  readonly bookmarks: readonly BookmarkTarget[];
+  /**
+   * Reads the attachments of a file that is encrypted like this one.
+   * @param file The file.
+   * @returns Their bytes, one character per byte.
+   */
+  readonly readAttachments: (file: ArrayBuffer) => string[];
 }
 
 /**
  * Prepares a file for PDFium to build a new one from: gives the pages the settings they inherit,
  * empties the left-out ones, which stay in place, and takes out what is only on them.
- * PDFium drops the content of a page it deletes, but the form still holds pieces of it. The form
- * goes if the copy will be flattened.
+ * PDFium drops the content of a page it deletes, but the form, the structure tree, the bookmarks
+ * and shared resources still hold pieces of it. The form goes if the copy will be flattened.
  * @param bytes A file PDFium saved in full.
  * @param scope What to keep.
  * @returns The changed file. Save it again to drop the old objects.
@@ -38,7 +49,10 @@ export function trimCopy(bytes: ArrayBuffer, scope: CopyScope): ArrayBuffer {
       });
     const shown = new Set(annotationsOn(kept));
     const gone = new Set(annotationsOn(left).filter((number) => !shown.has(number)));
+    trimStructure(file, left, gone);
     trimForm(file, gone);
+    trimBookmarks(file, scope.bookmarks, gone);
+    trimResources(file, { kept: [...kept], left: [...left] }, (numbers) => scope.readAttachments(file.attach(numbers)));
     for (const number of left) {
       const page = file.object(number);
       const parent = page && file.reference(page, "/Parent");
