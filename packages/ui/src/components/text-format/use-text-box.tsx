@@ -308,8 +308,11 @@ export function useTextBox(options: TextBoxOptions) {
 interface OpenedText {
   /** Lies where the text was when the box opened. */
   readonly element: RefObject<HTMLElement | null>;
-  /** What the text took up then, in points from that corner; without it, what is drawn first. */
-  readonly extent?: TextExtent | undefined;
+  /** What the page's text took up then, in points along its own direction; nothing for new text. */
+  readonly width: number;
+  readonly height: number;
+  /** @returns Whether the editor's text no longer is what the box opened with. */
+  edited(): boolean;
 }
 
 /**
@@ -323,11 +326,11 @@ interface OpenedText {
  */
 export function useTextGrowth(
   editor: LexicalEditor,
-  { element, extent }: OpenedText,
+  { element, width, height, edited }: OpenedText,
   view: { readonly scale: number; readonly inflate: number; readonly rotation: number },
   ready: boolean,
 ): Sides {
-  const first = useRef(extent);
+  const first = useRef<TextExtent>(undefined);
   const [growth, setGrowth] = useState(NO_GROWTH);
   useLayoutEffect(() => {
     if (!ready) return;
@@ -339,7 +342,8 @@ export function useTextGrowth(
       if (!live || !root || !from) return;
       const now = drawnExtent(root, from, view);
       if (!now) return;
-      first.current ??= now;
+      // Text that was edited before the fonts were there is never drawn as it opened, so the page's own box stands in.
+      first.current ??= edited() ? { left: 0, top: 0, right: width, bottom: height } : now;
       const next = textGrowth(first.current, now);
       setGrowth((before) => (JSON.stringify(before) === JSON.stringify(next) ? before : next));
     };
@@ -353,6 +357,6 @@ export function useTextGrowth(
       stop();
       document.fonts.removeEventListener("loadingdone", later);
     };
-  }, [editor, element, view, ready]);
+  }, [editor, element, width, height, edited, view, ready]);
   return growth;
 }

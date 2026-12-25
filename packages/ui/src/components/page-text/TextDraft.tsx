@@ -35,7 +35,7 @@ import { useEditorServices } from "../../editor/hooks";
 import { useMediaQuery } from "../../hooks/use-media-query";
 import { documentChoiceId } from "../text-format/font-model";
 import { TEXT_OUTLINE_GAP, textFrameRect } from "../text-format/frame-edge";
-import { NO_GROWTH, pageSides, scaleSides, textBoxRect, type Edges } from "../text-format/text-box-geometry";
+import { pageSides, scaleSides, textBoxRect, type Edges } from "../text-format/text-box-geometry";
 import { TextBoxFrame } from "../text-format/TextBoxFrame";
 import { useTextBox, useTextGrowth, type PenOffset } from "../text-format/use-text-box";
 import { DraftBox } from "../text-format/DraftBox";
@@ -343,8 +343,25 @@ function Draft({
   );
   const markInteracted = usePlacedCaret(editor, clickPoint, ready, itemAt);
   useRevealOnTouch(editor, touch);
-  // New text grows from the point it starts at.
-  const textGrowth = useTextGrowth(editor, { element: opened, extent: fresh ? NO_GROWTH : undefined }, view, ready);
+  /** @returns The items as they are now, or null while they are what the box opened with. */
+  const changedItems = useCallback(() => {
+    const state = editor.getEditorState();
+    const edited = loneLine
+      ? [{ ...block.items[0]!, runs: editedPageTextRuns(state, source, defaults) }]
+      : editedItems(state, latest.current, { source, defaults });
+    const same =
+      edited.length === block.items.length &&
+      edited.every(({ runs }, index) => runsSignature(runs) === runsSignature(block.items[index]!.runs));
+    return same ? null : edited;
+  }, [block, defaults, editor, latest, loneLine, source]);
+  const edited = useCallback(() => fresh || !!changedItems(), [changedItems, fresh]);
+  const textGrowth = useTextGrowth(
+    editor,
+    // New text grows from the point it starts at.
+    { element: opened, width: fresh ? 0 : bounds.width, height: fresh ? 0 : bounds.height, edited },
+    view,
+    ready,
+  );
 
   /** @param keep Whether to commit the draft. @returns Nothing. */
   const finish = useCallback(
@@ -356,15 +373,9 @@ function Draft({
         onDone(null);
         return;
       }
-      const state = editor.getEditorState();
-      const edited = loneLine
-        ? [{ ...block.items[0]!, runs: editedPageTextRuns(state, source, defaults) }]
-        : editedItems(state, latest.current, { source, defaults });
-      const same =
-        edited.length === block.items.length &&
-        edited.every(({ runs }, index) => runsSignature(runs) === runsSignature(block.items[index]!.runs));
+      const changed = changedItems();
       const draft = { offset: offsetRef.current, growth: growth / scale };
-      const written = same && (fresh || !column) ? null : { ...block, items: edited };
+      const written = !changed && (fresh || !column) ? null : { ...block, items: changed ?? block.items };
       if (!written && !draft.offset.x && !draft.offset.y) {
         onDone(null);
         return;
@@ -386,21 +397,17 @@ function Draft({
     },
     [
       block,
+      changedItems,
       column,
       commitPaint,
-      defaults,
-      editor,
       fresh,
       growth,
-      latest,
-      loneLine,
       offsetRef,
       onDone,
       onPendingCommit,
       pageId,
       scale,
       session,
-      source,
     ],
   );
 
@@ -411,7 +418,10 @@ function Draft({
   const sized = shaped.fixedWidth ? blockEdges(shaped) : undefined;
   // Text that starts at the column's left never reaches further left; only centred and right aligned text does.
   const anchored = block.items.every(({ align }) => align === "left" || align === "justify");
-  const grown = scaleSides(anchored ? { ...textGrowth, left: Math.max(0, textGrowth.left) } : textGrowth, scale);
+  const inward = Math.max(anchored ? 0 : -Infinity, textGrowth.left);
+  // A list marker to the left of the text stays where it is.
+  const marked = block.items.some(({ marker }) => marker && marker.x < left);
+  const grown = scaleSides({ ...textGrowth, left: marked ? Math.min(0, inward) : inward }, scale);
   const rect = textBoxRect({ width: width * inflate, height: height * inflate }, grown, {
     page: pageSides(bounds, frame, scale, gap),
     column: sized && {

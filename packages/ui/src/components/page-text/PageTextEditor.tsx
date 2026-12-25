@@ -157,14 +157,28 @@ function Draft({
   const ink = !edited || !facesReady;
   const opened = useRef<HTMLDivElement>(null);
   const view = useMemo(() => ({ scale: scale * inflate, inflate, rotation: turn }), [scale, inflate, turn]);
-  const growth = useTextGrowth(editor, { element: opened }, view, facesReady);
+  /** @returns Whether the text no longer is what the page has. */
+  const differs = useCallback(
+    () => !samePageTextRuns(source, editedPageTextRuns(editor.getEditorState(), source, defaults)),
+    [defaults, editor, source],
+  );
+  const growth = useTextGrowth(
+    editor,
+    {
+      element: opened,
+      width: (width - 2 * TEXT_OUTLINE_GAP) / scale,
+      height: (height - 2 * TEXT_OUTLINE_GAP) / scale,
+      edited: differs,
+    },
+    view,
+    facesReady,
+  );
   useEffect(
     () =>
-      editor.registerUpdateListener(({ editorState, dirtyElements, dirtyLeaves }) => {
-        if (!dirtyElements.size && !dirtyLeaves.size) return;
-        setEdited(!samePageTextRuns(source, editedPageTextRuns(editorState, source, defaults)));
+      editor.registerUpdateListener(({ dirtyElements, dirtyLeaves }) => {
+        if (dirtyElements.size || dirtyLeaves.size) setEdited(differs());
       }),
-    [defaults, editor, source],
+    [differs, editor],
   );
 
   useLayoutEffect(() => {

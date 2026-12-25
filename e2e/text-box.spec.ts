@@ -59,7 +59,7 @@ async function open(page: Page, name: string) {
   return editorOf(page);
 }
 
-/** @param info The test output directory. @returns A page of lines with blanks around them, a bullet and a paragraph. */
+/** @param info The test output directory. @returns A page of lines with blanks around them, a bullet, a paragraph. */
 async function blankLines(info: TestInfo): Promise<string> {
   await mkdir(info.outputDir, { recursive: true });
   const path = info.outputPath("blank-lines.pdf");
@@ -350,3 +350,51 @@ function suite(where: string) {
 // The phone projects only run titles with "phone gestures", and the desktop project skips those.
 suite("desktop");
 suite("phone gestures");
+
+for (const { kind, file, text, points } of [
+  { kind: "line", file: "text-spaced.pdf", text: "Loose letters", points: "30" },
+  { kind: "paragraph", file: "text-blocks.pdf", text: "The survey crew", points: "18" },
+  { kind: "list item", file: null, text: "Listed words", points: "30" },
+  { kind: "turned line", file: null, text: "Turned words", points: "30" },
+]) {
+  test(`the frame follows a ${kind} that was edited before its fonts were there`, async ({ page }, info) => {
+    await page.addInitScript(() => {
+      const NativeWorker = Worker;
+      window.Worker = class LateFontsWorker extends NativeWorker {
+        /** @param message The engine request. @param transfer Its buffers. @returns Nothing. */
+        override postMessage(message: { method?: string }, transfer: Transferable[]) {
+          const late = message.method === "getPageFonts" || message.method === "measurePageBlock";
+          setTimeout(() => super.postMessage(message, transfer), late ? 1000 : 0);
+        }
+      };
+    });
+    /** @param target A frame. @returns How tall its text is, whichever way it reads. */
+    const thickness = async (target: Locator) => {
+      const { width, height } = await bounds(target);
+      return Math.min(width, height);
+    };
+    await openForEditing(page, file ? corpus(file) : await blankLines(info));
+    // Not by role: other paragraphs start alike, and this one is away until its change is read back.
+    const frame = page.locator(`[aria-label^="Edit text: "][aria-label*="${text}"]`).first();
+    const home = await thickness(frame);
+    await press(frame);
+    const outline = outlineOf(page);
+    await expect(outline).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+a");
+    const size = page.getByRole("toolbar", { name: "Text formatting" }).getByRole("textbox", { name: "Font size" });
+    await size.fill(points);
+    await size.press("Enter");
+    const draft = page.locator("[data-page-text-editor] [style*=--pdf-text-scale]").first();
+    await expect(draft).toHaveCSS("opacity", "0");
+    await expect(draft).toHaveCSS("opacity", "1");
+    await expect.poll(() => thickness(outline)).toBeGreaterThan(home * 1.8);
+    const open = await bounds(outline);
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect(outline).toHaveCount(0);
+    await expect(frame).toBeVisible();
+    const closed = await bounds(frame);
+    for (const side of ["x", "y", "width", "height"] as const) {
+      expect(Math.abs(open[side] - closed[side]), side).toBeLessThanOrEqual(2 * FRAME_SLACK);
+    }
+  });
+}
