@@ -93,16 +93,22 @@ async function finish(page: Page) {
   await palette(page, ">Edit text");
 }
 
-const SLOW_FONT = /playpen-sans\.ttf$/;
+/** The font's file, whose name has a hash in a built site. */
+const SLOW_FONT = /\/playpen-sans[^/]*\.ttf$/;
 
-/** @param page Browser tab. @returns Lets the slow font load, which it does not before. */
+/** @param page Browser tab. @returns Lets the slow font load once it was asked for, which it does not before. */
 async function holdFont(page: Page) {
   const held = Promise.withResolvers<void>();
+  let asked = false;
   await page.route(SLOW_FONT, async (route) => {
+    asked = true;
     await held.promise;
     await route.continue();
   });
-  return held.resolve;
+  return async () => {
+    await expect.poll(() => asked).toBe(true);
+    held.resolve();
+  };
 }
 
 /** @param page Browser tab. @returns What was copied last. */
@@ -446,7 +452,7 @@ test("a box closed before its pasted font has loaded is still written in that fo
   await paste(page, '<p style="font: 20pt Playpen Sans">Kind regards</p>', "Kind regards");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(box(page)).toHaveCount(0);
-  release();
+  await release();
   await palette(page, ">Edit text");
   await frameOf(page, "Kind regards").dblclick();
   await expect(page.getByRole("button", { name: /^Font: Playpen ?Sans/ }).first()).toBeVisible();
@@ -464,7 +470,7 @@ test("a font that loads late leaves the look chosen in the meantime", async ({ p
   const chosen = await looks(page);
   expect(chosen[0]).toHaveLength(1);
   const loaded = page.waitForResponse(SLOW_FONT);
-  release();
+  await release();
   await loaded;
   await page.waitForTimeout(300);
   expect(await looks(page)).toEqual(chosen);
@@ -482,7 +488,7 @@ test("a font that loads late leaves the focus where it is", async ({ page }) => 
   await size.click();
   await expect(size).toBeFocused();
   const loaded = page.waitForResponse(SLOW_FONT);
-  release();
+  await release();
   await loaded;
   await page.waitForTimeout(300);
   await expect(size).toBeFocused();
