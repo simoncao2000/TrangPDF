@@ -8,6 +8,7 @@ import { FormLayer } from "../forms/FormLayer";
 import { PageTextLayer } from "../page-text/PageTextLayer";
 import { useAnnotationShortcuts } from "../annotations/use-annotation-shortcuts";
 import { phoneBottomPadding } from "../shell/phone-surface";
+import { PagePaintScope } from "./PagePaintScope";
 import { PageCanvas } from "./PageCanvas";
 import { SearchHighlight } from "./SearchHighlight";
 import { usePinchZoom } from "./use-pinch-zoom";
@@ -134,26 +135,28 @@ export function PageViewport({ narrow }: PageViewportProps) {
               className="absolute border border-paper-line has-[[data-dragging]]:z-10"
               style={{ top: box.top, left: Math.max(spacing.padding, (contentWidth - box.width) / 2) }}
             >
-              <PageCanvas
-                docId={page.docId}
-                pageIndex={page.sourceIndex}
-                rotation={page.rotation}
-                revision={page.revision}
-                hideEditable
-                width={box.width}
-                height={box.height}
-                priority={Math.abs(box.index - current)}
-              />
-              <SearchHighlight page={page} zoom={zoom} width={box.width} height={box.height} />
-              <PageTextLayer
-                onEmptyDoubleTap={doubleTap}
-                page={page}
-                zoom={zoom}
-                width={box.width}
-                height={box.height}
-              />
-              <FormLayer page={page} zoom={zoom} width={box.width} height={box.height} />
-              <AnnotationLayer page={page} zoom={zoom} width={box.width} height={box.height} />
+              <PagePaintScope>
+                <PageCanvas
+                  docId={page.docId}
+                  pageIndex={page.sourceIndex}
+                  rotation={page.rotation}
+                  revision={page.revision}
+                  hideEditable
+                  width={box.width}
+                  height={box.height}
+                  priority={Math.abs(box.index - current)}
+                />
+                <SearchHighlight page={page} zoom={zoom} width={box.width} height={box.height} />
+                <PageTextLayer
+                  onEmptyDoubleTap={doubleTap}
+                  page={page}
+                  zoom={zoom}
+                  width={box.width}
+                  height={box.height}
+                />
+                <FormLayer page={page} zoom={zoom} width={box.width} height={box.height} />
+                <AnnotationLayer page={page} zoom={zoom} width={box.width} height={box.height} />
+              </PagePaintScope>
             </div>
           );
         })}

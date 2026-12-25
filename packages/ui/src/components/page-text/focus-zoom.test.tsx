@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { PageTextCover } from "../text-format/PageTextCover";
+import { DraftBox } from "../text-format/DraftBox";
 import { FOCUS_ZOOM_MIN_PX, focusZoomFactor } from "./focus-zoom";
 import { revealDelta } from "./reveal-line";
 
@@ -15,13 +15,7 @@ it("inflates the editable to >=16px while its painted box equals the line box", 
   const fontPx = 10;
   const inflate = focusZoomFactor(fontPx, true);
   const markup = renderToStaticMarkup(
-    <PageTextCover
-      background="white"
-      width={200}
-      height={14}
-      inflate={inflate}
-      style={{ fontSize: fontPx * inflate }}
-    />,
+    <DraftBox width={200} height={14} inflate={inflate} style={{ fontSize: fontPx * inflate }} />,
   );
   const size = Number(/font-size:([\d.]+)px/.exec(markup)?.[1]);
   const minWidth = Number(/min-width:([\d.]+)px/.exec(markup)?.[1]);

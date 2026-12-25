@@ -27,7 +27,7 @@ export async function pageHit(
   session: DocumentSession,
   pageId: string,
   point: PdfPoint,
-  gesture: { tool: Tool; outline?: PageTextObject; pendingCommit?: Promise<void> } = { tool: "select" },
+  gesture: { tool: Tool; outline?: PageTextObject; pendingCommit?: Promise<unknown> } = { tool: "select" },
 ) {
   if (gesture.pendingCommit) {
     await gesture.pendingCommit;

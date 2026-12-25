@@ -1,0 +1,355 @@
+import { expect, test, type Locator, type Page } from "playwright/test";
+import { bounds, corpus, openPdf, palette, rendered } from "./helpers";
+
+interface InkFrame {
+  readonly open: boolean;
+  readonly retained: boolean;
+  readonly original: boolean;
+  readonly ink: boolean;
+  readonly masks: number;
+  readonly copies: number;
+  readonly raster: number;
+}
+
+type Sampler = Window & { textFrames(): InkFrame[] };
+
+/**
+ * @param page The browser.
+ * @param file The PDF fixture.
+ * @param failRewrite Whether the test requires a rejected edit.
+ * @returns When the original page is sharp.
+ */
+async function editText(page: Page, file: string, failRewrite = false) {
+  await page.addInitScript((failRewrite) => {
+    const NativeWorker = Worker;
+    window.Worker = class DelayedPageWorker extends NativeWorker {
+      private readonly renders = new Set<number>();
+
+      /** @param message The engine request. @param transfer Its buffers. @returns Nothing. */
+      override postMessage(message: { method?: string; requestId: number }, transfer: Transferable[]) {
+        if (message.method === "renderPage") this.renders.add(message.requestId);
+        if (failRewrite && message.method === "rewritePageBlock") {
+          const data = {
+            requestId: message.requestId,
+            ok: false,
+            error: { code: "text-edit-failed", message: "Rejected" },
+          };
+          setTimeout(() => this.dispatchEvent(new MessageEvent("message", { data })), 50);
+        } else super.postMessage(message, transfer);
+      }
+
+      /** @param type The worker event. @param listener The engine listener. @returns Nothing. */
+      override addEventListener(type: string, listener: (event: MessageEvent) => void) {
+        super.addEventListener(type, (event: MessageEvent) => {
+          if (this.renders.delete(event.data.requestId)) setTimeout(() => listener(event), 150);
+          else listener(event);
+        });
+      }
+    };
+  }, failRewrite);
+  await page.goto("/app");
+  await openPdf(page, corpus(file));
+  await rendered(page);
+  await palette(page, ">Edit text");
+}
+
+/** @param page The browser. @param target A closed text frame. @returns Starts sampling the displayed text. */
+async function sampleText(page: Page, target: Locator) {
+  await target.scrollIntoViewIfNeeded();
+  const rect = await bounds(target);
+  await page.evaluate((rect) => {
+    const paper = document.querySelector("[data-page]")!;
+    const canvas = paper.querySelector<HTMLCanvasElement>("[data-page-canvas]")!;
+    const context = canvas.getContext("2d")!;
+    const box = canvas.getBoundingClientRect();
+    const scale = canvas.width / box.width;
+    const x = Math.floor((rect.x - box.x) * scale);
+    const y = Math.floor((rect.y - box.y) * scale);
+    const width = Math.ceil(rect.width * scale);
+    const height = Math.ceil(rect.height * scale);
+    const original = context.getImageData(x, y, width, height).data;
+    const frames: InkFrame[] = [];
+    /** @returns The samples up to the last animation frame. */
+    const samples = () => frames;
+    Object.assign(window, { textFrames: samples });
+    /** @returns Nothing. */
+    const sample = () => {
+      const pixels = context.getImageData(x, y, width, height).data;
+      frames.push({
+        open: !!paper.querySelector("[data-page-text-editor]"),
+        retained: !!paper.querySelector("[data-text-paint-preview]"),
+        original: pixels.every((value, index) => value === original[index]),
+        ink: pixels.some((value, index) => index % 4 !== 3 && value < 180),
+        masks: paper.querySelectorAll("[data-text-ink-mask]").length,
+        copies: paper.querySelectorAll("[data-page-text-editor], [data-text-paint-preview]").length,
+        raster: paper.querySelectorAll("[data-page-picture]").length,
+      });
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  }, rect);
+}
+
+for (const { kind, file, label, key } of [
+  { kind: "line", file: "text.pdf", label: /^Edit text: Tide tables/, key: "Enter" },
+  { kind: "paragraph", file: "text-blocks.pdf", label: /^Edit text: The survey crew/, key: "ControlOrMeta+Enter" },
+  {
+    kind: "bullet",
+    file: "text-word-list.pdf",
+    label: /^Edit text: .*Count the young trees/,
+    key: "ControlOrMeta+Enter",
+  },
+  { kind: "italic", file: "fonts-standard14.pdf", label: /^Edit text: Courier$/, key: "Enter" },
+]) {
+  test(`keeps ${kind} ink through closing until the page paints`, async ({ page }) => {
+    await editText(page, file);
+    const target = page.getByRole("button", { name: label }).first();
+    await sampleText(page, target);
+    const box = await bounds(target);
+    await page.mouse.click(box.x + box.width / 2, box.y + 8);
+    const editor = page.getByRole("textbox", { name: /^(Page|Paragraph) text$/ });
+    await expect(editor).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+a");
+    if (kind === "italic") {
+      await page.getByRole("toolbar", { name: "Text formatting" }).getByRole("button", { name: "Italic" }).click();
+      await editor.focus();
+    } else {
+      await page.keyboard.press("ArrowLeft");
+      await page.keyboard.insertText("X");
+    }
+    await page.keyboard.press(key);
+    await expect(editor).toHaveCount(0);
+    await page.waitForFunction(() => (window as Sampler).textFrames().some(({ original }) => !original));
+    const frames = await readFrames(page);
+    expect(frames).toContainEqual(expect.objectContaining({ open: true, original: true, ink: true, masks: 0 }));
+    expect(frames).toContainEqual(expect.objectContaining({ retained: true, original: true }));
+    expect(frames.filter(({ copies }) => copies > 1)).toEqual([]);
+    expect(frames.filter(({ retained, masks }) => retained && !masks)).toEqual([]);
+    expect(frames.filter(({ open, retained, original }) => !open && !retained && original)).toEqual([]);
+    expect(frames.filter(({ open, retained, original }) => !open && retained && !original)).toEqual([]);
+    expect(frames.filter(({ open, retained, ink }) => !open && !retained && !ink)).toEqual([]);
+  });
+}
+
+/** @param page The browser. @returns The rendered frames since the editor opened. */
+async function readFrames(page: Page): Promise<InkFrame[]> {
+  return page.evaluate(() => {
+    const frames = (window as Sampler).textFrames();
+    return frames.slice(frames.findIndex(({ open }) => open));
+  });
+}
+
+test("a failed text edit removes its retained picture and leaves the old ink", async ({ page }) => {
+  await editText(page, "text.pdf", true);
+  const target = page.getByRole("button", { name: /^Edit text: Tide tables/ });
+  await sampleText(page, target);
+  const box = await bounds(target);
+  await page.mouse.click(box.x + box.width / 2, box.y + 8);
+  const editor = page.getByRole("textbox", { name: "Page text" });
+  await expect(editor).toBeFocused();
+  await page.keyboard.insertText("X");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Couldn’t finish: edit text.")).toBeVisible();
+  await expect(page.locator("[data-text-paint-preview]")).toHaveCount(0);
+  await expect(target).toBeVisible();
+  const frames = await readFrames(page);
+  expect(frames).toContainEqual(expect.objectContaining({ retained: true, original: true }));
+  expect(frames.every(({ original }) => original)).toBe(true);
+});
+
+test("moves the open line as page pixels and paints the same pixels at its new place", async ({ page }) => {
+  await editText(page, "fonts-type3.pdf");
+  await page.getByRole("button", { name: /^Zoom:/ }).click();
+  await page.getByRole("menuitemradio", { name: "75%" }).click();
+  const canvas = await rendered(page);
+  await expect
+    .poll(() =>
+      canvas.evaluate((node: HTMLCanvasElement) => {
+        const box = node.getBoundingClientRect();
+        return (
+          node.width === Math.round(box.width * devicePixelRatio) &&
+          node.height === Math.round(box.height * devicePixelRatio)
+        );
+      }),
+    )
+    .toBe(true);
+  const target = page.getByRole("button", { name: /^Edit text: AAA$/ });
+  await sampleText(page, target);
+  const original = await bounds(target);
+  const before = await crop(canvas, original);
+  await page.mouse.click(original.x + original.width / 2, original.y + 8);
+  const editor = page.getByRole("textbox", { name: "Page text" });
+  await expect(editor).toBeFocused();
+  const grip = await bounds(page.getByRole("button", { name: "Move text box" }));
+  const by = { x: 40, y: 64 };
+  await page.keyboard.down("Alt");
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + grip.width / 2 + by.x, grip.y + grip.height / 2 + by.y, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  const preview = page.locator("[data-page-text-editor] [data-page-picture]");
+  await expect(preview).toHaveCount(1);
+  expect(await preview.evaluate((node: HTMLCanvasElement) => node.width)).toBeGreaterThan(20);
+  await editor.focus();
+  await page.keyboard.press("Enter");
+  await expect(editor).toHaveCount(0);
+  await expect.poll(async () => (await bounds(target)).x).toBeCloseTo(original.x + by.x, 0);
+  await expect(page.locator("[data-text-paint-preview]")).toHaveCount(0);
+  const moved = await bounds(target);
+  const after = await crop(canvas, moved);
+  expect(moved.y - original.y).toBeCloseTo(by.y, 0);
+  expect(after.length).toBe(before.length);
+  expect(after.every((pixel, index) => pixel === before[index])).toBe(true);
+  const frames = await readFrames(page);
+  expect(frames).toContainEqual(expect.objectContaining({ open: true, masks: 1, raster: 1 }));
+  expect(frames).toContainEqual(expect.objectContaining({ retained: true, masks: 1, raster: 1 }));
+  expect(frames.filter(({ masks, raster }) => masks && !raster)).toEqual([]);
+});
+
+/** @param canvas The painted page. @param rect The crop in client pixels. @returns RGBA samples in pixel order. */
+async function crop(canvas: Locator, rect: { x: number; y: number; width: number; height: number }) {
+  return canvas.evaluate((node: HTMLCanvasElement, area) => {
+    const box = node.getBoundingClientRect();
+    const sx = node.width / box.width;
+    const sy = node.height / box.height;
+    const data = node
+      .getContext("2d")!
+      .getImageData(
+        Math.round((area.x - box.x) * sx),
+        Math.round((area.y - box.y) * sy),
+        Math.round(area.width * sx),
+        Math.round(area.height * sy),
+      ).data;
+    return Array.from(data);
+  }, rect);
+}
+
+for (const { pointer, file } of ["text-loose-bullets.pdf", "text-word-list.pdf"].flatMap((file) => [
+  { file, pointer: "mouse" },
+  { file, pointer: "phone gestures" },
+])) {
+  test(`${pointer} open the marker's item at its start in ${file}`, async ({ page }, info) => {
+    await editText(page, file);
+    const target = page.getByRole("button", { name: /^Edit text: .*Count the young trees/ }).first();
+    await target.scrollIntoViewIfNeeded();
+    const box = await bounds(target);
+    const point = { x: box.x + 7, y: box.y + box.height / 2 };
+    const clip = { x: Math.floor(box.x + 5), y: Math.floor(point.y - 3), width: 5, height: 6 };
+    const canvas = page.locator("[data-page] [data-page-canvas]").first();
+    const originalCanvas = await bounds(canvas);
+    const before = await page.screenshot({ clip, caret: "hide" });
+    const touch = await page.evaluate(() => matchMedia("(pointer: coarse)").matches);
+    if (touch) await page.touchscreen.tap(point.x, point.y);
+    else await page.mouse.click(point.x, point.y);
+    const editor = page.getByRole("textbox", { name: /^(Page|Paragraph) text$/ });
+    await expect(editor).toBeFocused();
+    await page.keyboard.insertText("X");
+    await expect(editor).toHaveText(/^XCount the young trees/);
+    await expect(page.locator("[data-page-text-editor] [data-block-marker]")).toHaveCount(0);
+    const currentCanvas = await bounds(canvas);
+    const after = await page.screenshot({
+      clip: { ...clip, x: clip.x + currentCanvas.x - originalCanvas.x, y: clip.y + currentCanvas.y - originalCanvas.y },
+      caret: "hide",
+    });
+    const originalInk = await grayInk(page, before);
+    const draftInk = await grayInk(page, after);
+    if (originalInk.some((pixel, index) => pixel !== draftInk[index])) {
+      await info.attach("marker-pixels.txt", {
+        body: JSON.stringify({ clip, originalInk, draftInk }),
+        contentType: "text/plain",
+      });
+    }
+    expect(originalInk.some((pixel) => pixel < 180)).toBe(true);
+    expect(draftInk).toEqual(originalInk);
+  });
+}
+
+/** @param page The browser. @param png The marker screenshot. @returns Grayscale ink, excluding coloured outlines. */
+async function grayInk(page: Page, png: Buffer) {
+  return page.evaluate(
+    async (url) => {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext("2d")!;
+      context.drawImage(image, 0, 0);
+      const pixels = context.getImageData(0, 0, image.width, image.height).data;
+      return Array.from({ length: pixels.length / 4 }, (_, index) => {
+        const [red, green, blue] = pixels.subarray(index * 4);
+        return red === green && green === blue ? red : 255;
+      });
+    },
+    `data:image/png;base64,${png.toString("base64")}`,
+  );
+}
+
+for (const { file, label, faces } of [
+  { file: "fonts-type3.pdf", label: /^Edit text: AAA$/, faces: 0 },
+  { file: "fonts-standard14.pdf", label: /^Edit text: Courier$/, faces: 0 },
+  { file: "fonts-cid-unicode.pdf", label: /^Edit text: Tiếng/, faces: 1 },
+  { file: "fonts-truetype-subset.pdf", label: /^Edit text: Harbour/, faces: 6 },
+]) {
+  test(`keeps the original ${file} ink until the first letter`, async ({ page }, info) => {
+    await editText(page, file);
+    const target = page.getByRole("button", { name: label }).first();
+    const box = await bounds(target);
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    const editor = page.getByRole("textbox", { name: "Page text" });
+    await expect(editor).toBeFocused();
+    const ink = editor.locator("[data-lexical-text]").first();
+    await expect(ink).toHaveCSS("-webkit-text-fill-color", "rgba(0, 0, 0, 0)");
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            [...document.fonts].filter(({ family, status }) => family.startsWith("pdf-face-") && status === "loaded")
+              .length,
+        ),
+      )
+      .toBe(faces);
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.insertText("X");
+    await expect(editor).toHaveText(/^X/);
+    await expect(ink).not.toHaveCSS("-webkit-text-fill-color", "rgba(0, 0, 0, 0)");
+    const style = await ink.evaluate((node) => {
+      const { fontFamily, fontSize, fontWeight, fontStyle } = getComputedStyle(node);
+      return { fontFamily, fontSize, fontWeight, fontStyle };
+    });
+    await info.attach("first-letter-style.json", { body: JSON.stringify(style), contentType: "application/json" });
+  });
+}
+
+test("dragging a typed paragraph keeps the untouched line as page pixels under the draft", async ({ page }) => {
+  await editText(page, "text-blocks.pdf");
+  const target = page.getByRole("button", { name: /^Edit text: The survey crew/ }).first();
+  const box = await bounds(target);
+  await page.mouse.click(box.x + box.width / 2, box.y + 8);
+  const editor = page.getByRole("textbox", { name: "Paragraph text" });
+  await expect(editor).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.insertText("X");
+  const grip = page.getByRole("button", { name: "Move text box" });
+  await grip.focus();
+  await page.keyboard.press("Shift+ArrowRight");
+  const draft = page.locator("[data-page-text-editor]");
+  await expect(draft.locator("[data-page-picture]").first()).toBeVisible();
+  await expect(editor.locator("[data-lexical-text]").first()).toHaveCSS("-webkit-text-fill-color", "rgba(0, 0, 0, 0)");
+  await expect(editor.locator("[data-lexical-text]").last()).not.toHaveCSS(
+    "-webkit-text-fill-color",
+    "rgba(0, 0, 0, 0)",
+  );
+  await editor.focus();
+  await page.keyboard.press("ControlOrMeta+Enter");
+  const retained = page.locator("[data-text-paint-preview]");
+  await expect(retained.locator("[data-page-picture]").first()).toBeVisible();
+  await expect(retained).toHaveAttribute("aria-hidden", "true");
+  await expect(retained).toHaveAttribute("inert", "");
+  await expect(retained.locator("[data-text-editor-outline]")).toHaveCount(0);
+  await expect(retained).toHaveCount(0);
+});

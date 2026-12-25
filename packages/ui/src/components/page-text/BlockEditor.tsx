@@ -2,6 +2,7 @@ import {
   blockEdges,
   CSS_PIXELS_PER_POINT,
   editableBlock,
+  pdfRectToScreen,
   resizeBlock,
   runsSignature,
   type EditableBlock,
@@ -35,19 +36,22 @@ import { documentChoiceId } from "../text-format/font-model";
 import { TEXT_OUTLINE_GAP, textFrameRect } from "../text-format/frame-edge";
 import { screenBoxOf } from "../text-format/snap-guides";
 import { pageSides, scaleSides, textBoxRect, type Edges } from "../text-format/text-box-geometry";
-import { LeftBehind, TextBoxFrame } from "../text-format/TextBoxFrame";
+import { TextBoxFrame } from "../text-format/TextBoxFrame";
 import { penOffset, useTextBox, useTextGrowth } from "../text-format/use-text-box";
-import { PageTextCover } from "../text-format/PageTextCover";
+import { DraftBox } from "../text-format/DraftBox";
 import { registerEditFonts } from "../text-format/register-edit-fonts";
 import { letterRuns } from "../text-format/letter-runs";
 import { fitEditorRuns, measurePdfRuns } from "../text-format/run-fit";
 import { editedPageTextRuns, runFamily, type RunStyle } from "../text-format/text-runs";
 import { useTextStyleDraft } from "../text-format/use-text-style";
-import { blockLeft, inkEdge, localRect, type EditorView } from "./block-geometry";
+import { blockLeft, localRect, type EditorView } from "./block-geometry";
 import { $loadBlock, blockPieces, editedItems, keepOriginalLines } from "./block-lexical";
+import { markDraftSelection, useTextPaint } from "../viewer/page-paint";
+import { DraggedText } from "./DraggedText";
+import { blockInk } from "./block-ink";
 import { BlockMarkers } from "./BlockMarkers";
 import { focusZoomFactor, TOUCH_POINTER_QUERY } from "./focus-zoom";
-import { useLineEdgeKeys, usePaperColour, usePlacedCaret, useRevealOnTouch, useSourceFaces } from "./page-editor-hooks";
+import { useLineEdgeKeys, usePlacedCaret, useRevealOnTouch, useSourceFaces } from "./page-editor-hooks";
 import { PageTextControls } from "./PageTextControls";
 import { useBlockItems } from "./use-block-items";
 
@@ -71,8 +75,8 @@ interface BlockEditorProps {
   readonly clickPoint?: ScreenPoint;
   /** @param commit Completion of font registration and draft dispatch. @returns Nothing. */
   onPendingCommit?(commit: Promise<void>): void;
-  /** @param draft The changes, or null on cancel. @returns Nothing. */
-  onDone(draft: BlockDraft | null): void;
+  /** @param draft The changes, or null on cancel. @returns The write result when a command is needed. */
+  onDone(draft: BlockDraft | null): Promise<boolean> | void;
 }
 
 /**
@@ -216,6 +220,7 @@ function Draft({
   const text = useRef<HTMLDivElement>(null);
   const probe = useRef<HTMLSpanElement>(null);
   const finished = useRef(false);
+  const commitPaint = useTextPaint(pageId);
   const outline = textFrameRect(block.bounds, frame);
   const loneLine = block.lines.length === 1;
   const first = editable.items[0]?.source[0];
@@ -258,13 +263,7 @@ function Draft({
   const height = block.bounds.height * pixels + 2 * TEXT_OUTLINE_GAP;
   useTextStyleDraft(editor, pageId, defaults, true);
   useLineEdgeKeys(editor);
-  const [faceRuns] = useState(() => [
-    ...source,
-    ...editable.items.flatMap(({ marker }) => (marker ? [marker.run] : [])),
-  ]);
-  const facesReady = useSourceFaces(session, pageId, faceRuns);
-  const moved = offset.x !== 0 || offset.y !== 0;
-  const redrawn = moved || column !== null;
+  const facesReady = useSourceFaces(session, pageId, source);
   const left = blockLeft(editable);
   const textLeft = blockLeft(shaped);
   const right = left + shaped.right - textLeft;
@@ -277,7 +276,6 @@ function Draft({
       rotation: frame.rotation,
       // Fonts that finish loading change every width, so they lay the text out again.
       facesReady,
-      redrawn,
       right,
       fixed,
       rewrap,
@@ -296,19 +294,11 @@ function Draft({
         fit: (paragraph: HTMLElement) => fitEditorRuns(paragraph, ctx, metrics, firstLine.bounds.width * scale),
       },
     };
-  }, [scale, inflate, frame.rotation, facesReady, redrawn, right, fixed, rewrap, loneLine, firstLine, source, faceId]);
+  }, [scale, inflate, frame.rotation, facesReady, right, fixed, rewrap, loneLine, firstLine, source, faceId]);
   useEffect(() => keepOriginalLines(editor), [editor]);
-  const { items, latest, tops, growth, change } = useBlockItems(editor, editable, view);
-  const background = usePaperColour(
-    overlay,
-    {
-      left: outline.x + TEXT_OUTLINE_GAP,
-      top: outline.y + TEXT_OUTLINE_GAP,
-      width: outline.width - 2 * TEXT_OUTLINE_GAP,
-      height: outline.height - 2 * TEXT_OUTLINE_GAP,
-    },
-    defaults.color,
-  );
+  const layout = useBlockItems(editor, editable, view);
+  const { items, latest, tops, growth } = layout;
+  const ink = blockInk({ block: editable, objects, frame, offset, layout, scale, resizeShift: textLeft - left });
   const gap = TEXT_OUTLINE_GAP * inflate;
   const baseline = (bounds.y + bounds.height - editable.baseline) * scale + gap;
 
@@ -320,7 +310,29 @@ function Draft({
       : localRect(probe.current, text.current, view);
     text.current.style.top = `${baseline - mark.y - mark.height}px`;
   }, [baseline, editor, loneLine, view]);
-  const markInteracted = usePlacedCaret(editor, clickPoint, facesReady);
+  /** @param point The opening click in client pixels. @returns The index of the list item hit, if any. */
+  const itemAt = useCallback(
+    (point: ScreenPoint) => {
+      const page = overlay.current?.closest("[data-page]")?.querySelector("[data-page-canvas]");
+      const box = page?.getBoundingClientRect();
+      if (!box) return undefined;
+      const x = point.x - box.left;
+      const y = point.y - box.top;
+      const index = editable.items.findIndex(({ marker }) => {
+        if (!marker?.bounds) return false;
+        const { left, top, width, height } = pdfRectToScreen(marker.bounds, frame);
+        return (
+          x >= left - TEXT_OUTLINE_GAP &&
+          x <= left + width &&
+          y >= top - TEXT_OUTLINE_GAP &&
+          y <= top + height + TEXT_OUTLINE_GAP
+        );
+      });
+      return index < 0 ? undefined : index;
+    },
+    [editable, frame],
+  );
+  const markInteracted = usePlacedCaret(editor, clickPoint, facesReady, itemAt);
   useRevealOnTouch(editor, touch);
   const textGrowth = useTextGrowth(editor, opened, view, facesReady);
 
@@ -341,25 +353,29 @@ function Draft({
         edited.length === editable.items.length &&
         edited.every(({ runs }, index) => runsSignature(runs) === runsSignature(editable.items[index]!.runs));
       const draft = { offset: offsetRef.current, growth: growth / scale };
-      if (same && !column) {
-        onDone({ ...draft, block: null });
+      const written = same && !column ? null : { ...editable, items: edited };
+      if (!written && !draft.offset.x && !draft.offset.y) {
+        onDone(null);
         return;
       }
-      // Words are placed one by one, so no face has to write a blank, and unchanged items need no font at all.
-      // A resized box is written again as a whole.
+      // Words are placed one by one. A resized box is written again as a whole.
       const before = new Set(column ? [] : editable.items.map((item) => runsSignature(item.runs)));
-      const runs = edited
+      const runs = written?.items
         .filter((item) => !before.has(runsSignature(item.runs)))
         .flatMap((item) => item.runs.map((run) => ({ ...run, text: run.text.replace(/\s+/gu, "") })))
         .filter(({ text }) => text);
-      const written = { ...editable, items: edited };
-      const commit = registerEditFonts(session, pageId, runs).then(() =>
-        onDone({ ...draft, block: column ? resizeBlock(written, column) : written }),
-      );
-      onPendingCommit?.(commit);
+      const block = column && written ? resizeBlock(written, column) : written;
+      const ready = runs?.length ? registerEditFonts(session, pageId, runs) : undefined;
+      const commit = commitPaint(overlay.current, () => onDone({ ...draft, block }), ready);
+      if (onPendingCommit) onPendingCommit(commit);
+      else
+        void commit.catch(() => {
+          onDone(null);
+        });
     },
     [
       column,
+      commitPaint,
       defaults,
       editable,
       editor,
@@ -379,8 +395,7 @@ function Draft({
   /** @returns Nothing. */
   const commitLine = useCallback(() => finish(true), [finish]);
   usePlainParagraphs(editor, loneLine ? commitLine : undefined);
-  const edge = change && inkEdge(editable, change);
-  const coverTop = edge === undefined || edge === null ? 0 : (bounds.y + bounds.height - edge) * scale + gap;
+
   const sized = shaped.fixedWidth ? blockEdges(shaped) : undefined;
   // Text that starts at the column's left never reaches further left; only centred and right aligned text does.
   const anchored = editable.items.every(({ align }) => align === "left" || align === "justify");
@@ -403,9 +418,8 @@ function Draft({
       className="absolute z-4"
       style={{ left: outline.x + offset.x, top: outline.y + offset.y }}
     >
-      {redrawn && <LeftBehind offset={offset} width={outline.width} height={outline.height} colour={background} />}
-      <PageTextCover
-        background="transparent"
+      <DraggedText frame={frame} objects={ink} origin={{ x: outline.x + offset.x, y: outline.y + offset.y }} />
+      <DraftBox
         width={width}
         height={height}
         inflate={inflate}
@@ -425,13 +439,6 @@ function Draft({
         }
         onPointerDownCapture={markInteracted}
       >
-        {change && !redrawn && (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0"
-            style={{ top: coverTop, backgroundColor: background }}
-          />
-        )}
         <div
           ref={opened}
           aria-hidden="true"
@@ -476,7 +483,7 @@ function Draft({
             }
             ErrorBoundary={LexicalErrorBoundary}
           />
-          <BlockMarkers items={items} tops={tops} change={change} scale={scale} left={left} faceId={faceId} />
+          <BlockMarkers items={items} tops={tops} scale={scale} left={left} faceId={faceId} />
         </div>
         <TextBoxFrame
           ref={outlineRef}
@@ -486,9 +493,9 @@ function Draft({
           onStep={step}
           onReturn={() => editor.focus()}
         />
-        <SelectionAlwaysOnDisplay />
+        <SelectionAlwaysOnDisplay onReposition={markDraftSelection} />
         <AutoFocusPlugin />
-      </PageTextCover>
+      </DraftBox>
       {guides}
       <PageTextControls
         editor={editor}

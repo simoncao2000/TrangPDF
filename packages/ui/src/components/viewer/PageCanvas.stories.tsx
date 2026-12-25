@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { EditorFixture, PageFixture } from "../../../stories/fixtures";
+import { PagePaintScope } from "./PagePaintScope";
 import { PageCanvas } from "./PageCanvas";
 
 const meta = { title: "Viewer/PageCanvas" } satisfies Meta;
@@ -17,15 +18,17 @@ export const Default: Story = {
       <PageFixture>
         {/** @param page The sample page geometry. @returns The component on the page. */}
         {({ page, width, height }) => (
-          <PageCanvas
-            docId={page.docId}
-            pageIndex={page.sourceIndex}
-            rotation={page.rotation}
-            revision={page.revision}
-            width={width}
-            height={height}
-            priority={0}
-          />
+          <PagePaintScope>
+            <PageCanvas
+              docId={page.docId}
+              pageIndex={page.sourceIndex}
+              rotation={page.rotation}
+              revision={page.revision}
+              width={width}
+              height={height}
+              priority={0}
+            />
+          </PagePaintScope>
         )}
       </PageFixture>
     </EditorFixture>

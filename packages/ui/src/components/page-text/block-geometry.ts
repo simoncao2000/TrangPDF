@@ -7,9 +7,6 @@ const WRAP_SLACK_EM = 0.15;
 /** A word gap may shrink by this many ems; beyond it the letters take up the difference. */
 const MAX_SQUEEZE_EM = 0.12;
 
-/** How far letters reach below their baseline, in ems. */
-const DESCENT_EM = 0.25;
-
 /** The scale of the editor's own layout, which may be painted smaller and turned with the page. */
 export interface EditorView {
   /** Layout pixels per point. */
@@ -21,8 +18,6 @@ export interface EditorView {
   readonly facesReady: boolean;
   /** For each item, how much wider than on the page the browser's face sets a letter, in points (negated). */
   readonly tracking: Map<BlockItem, number>;
-  /** Whether the block was dragged or resized, so the editor draws all of it. */
-  readonly redrawn: boolean;
   /** The right edge of the column, in points, against the block's own left edge. */
   readonly right: number;
   /** The user sized the box: it wraps at exactly this width. */
@@ -258,42 +253,6 @@ export function fitOriginalLines(
     }
   }
   return lines.map(({ words }) => words);
-}
-
-/** A line of a block: its item and its place in it. */
-export interface BlockPlace {
-  readonly item: number;
-  readonly line: number;
-}
-
-/**
- * Finds the first line that no longer shows what the page shows.
- * @param block The block as it was read.
- * @param items The items the editor holds now.
- * @param kept How many lines of each are still in place.
- * @returns The line, or null while nothing changed.
- */
-export function firstChange(
-  block: EditableBlock,
-  items: readonly BlockItem[],
-  kept: readonly number[],
-): BlockPlace | null {
-  for (const [item, original] of block.items.entries()) {
-    if (items[item] !== original) return { item, line: 0 };
-    if (kept[item]! < original.source.length) return { item, line: kept[item]! };
-  }
-  return items.length > block.items.length ? { item: block.items.length, line: 0 } : null;
-}
-
-/**
- * Finds the edge between lines that still show the page's own ink and those drawn by the editor.
- * @param block The block as it was read.
- * @param change The first changed line.
- * @returns The height of the edge in PDF space, or undefined when the block changed from its first line.
- */
-export function inkEdge(block: EditableBlock, { item, line }: BlockPlace): number | undefined {
-  const above = line ? block.items[item]!.source[line - 1] : block.items[item - 1]?.source.at(-1);
-  return above && above.baseline - DESCENT_EM * above.runs[0]!.fontSize;
 }
 
 /**

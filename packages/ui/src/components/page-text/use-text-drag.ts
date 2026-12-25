@@ -1,4 +1,5 @@
 import { POINTER_GESTURE_SLOP } from "./use-line-range-gesture";
+import { flushSync } from "react-dom";
 import type { PageFrame, PageTextObject, ScreenPoint } from "@pdf-editor/core";
 import { displayedSize, screenDeltaToPdf } from "@pdf-editor/core";
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
@@ -40,8 +41,6 @@ export interface TextDrag {
   } | null;
   /** The alignment guides to draw while the text snaps, in page-local pixels. */
   readonly guides: SnapGuideLines | null;
-  /** Drops the preview (call when the page's fresh text arrives). */
-  clear(): void;
   onPointerDown(event: PointerEvent<SVGElement>, object: PageTextObject, lines?: readonly PageTextObject[]): void;
   onPointerMove(event: PointerEvent<SVGElement>): void;
   /** @param event The released pointer. @returns Whether this was an unmodified click. */
@@ -114,7 +113,6 @@ export function useTextDrag(
   return {
     moving,
     guides,
-    clear,
     /** @param event The press. @param object The pressed line. @param lines The lines to move. @returns Nothing. */
     onPointerDown(event, object, lines = [object]) {
       if (event.button !== 0) return;
@@ -153,10 +151,11 @@ export function useTextDrag(
       }
       const { offset } = offsetOf(state, event);
       setGuides(null);
-      // Kept until the page redraws with the text moved.
-      setMoving({ lines: state.lines, offset });
+      // Commit the same picture the release would show, even if it snapped after the last pointer move.
+      flushSync(() => setMoving({ lines: state.lines, offset }));
       const delta = screenDeltaToPdf(offset, frame);
-      onMove(state.lines, delta.x, delta.y);
+      if (delta.x || delta.y) onMove(state.lines, delta.x, delta.y);
+      setMoving(null);
       return false;
     },
     onPointerCancel(event) {

@@ -48,6 +48,7 @@ import { useBlockSelection } from "./use-block-selection";
 import { readingOrder, selectionLineIds, spanIds, unionBounds } from "./line-range";
 import { useLineRangeGesture } from "./use-line-range-gesture";
 import { useSelectText } from "./use-select-text";
+import { useTextPaint } from "../viewer/page-paint";
 import { useTextDrag } from "./use-text-drag";
 
 const NewTextEditor = lazy(async () => ({ default: (await import("../annotations/NewTextEditor")).NewTextEditor }));
@@ -196,7 +197,7 @@ export function PageTextLayer({ page, zoom, width, height, onEmptyDoubleTap }: P
    * @param lines The lines to move together.
    * @param dx The horizontal PDF displacement.
    * @param dy The vertical PDF displacement.
-   * @returns Nothing.
+   * @returns Whether the move applied.
    */
   const move = (lines: readonly PageTextObject[], dx: number, dy: number) =>
     session.dispatch((content) =>
@@ -205,7 +206,15 @@ export function PageTextLayer({ page, zoom, width, height, onEmptyDoubleTap }: P
         lines.map((line) => movePageText(content, page.id, line, { dx, dy })),
       ),
     );
-  const drag = useTextDrag(frame, move, objects);
+  const dragPicture = useRef<HTMLDivElement>(null);
+  const commitPaint = useTextPaint(page.id);
+  const drag = useTextDrag(
+    frame,
+    (lines, dx, dy) => {
+      void commitPaint(dragPicture.current, () => move(lines, dx, dy));
+    },
+    objects,
+  );
   const selectText = useSelectText(page.id, frame, tool === "select");
 
   /** @returns Nothing. */
@@ -296,10 +305,6 @@ export function PageTextLayer({ page, zoom, width, height, onEmptyDoubleTap }: P
     return () => cancelAnimationFrame(pending);
   }, [selectedBlock, formatting]);
 
-  // The page's fresh text (read after a move, as the page redraws) replaces the drag preview.
-  const { clear } = drag;
-  useEffect(clear, [objects, clear]);
-
   const touchPointer = useRef(false);
   const press = useRef<{ at: ScreenPoint; time: number; id: number } | null>(null);
   const lastTap = useRef<{ at: ScreenPoint; time: number } | null>(null);
@@ -359,39 +364,52 @@ export function PageTextLayer({ page, zoom, width, height, onEmptyDoubleTap }: P
     );
   };
 
+  /** @returns Nothing. */
+  const closeEditor = () => setEditing((current) => (current === editing ? null : current));
+
+  /** @param commit The preparation and write of a closed draft. @returns Nothing. */
+  const prepareNextEdit = (commit: Promise<void>) => {
+    closeEditor();
+    const pending = commit.catch(() => undefined);
+    pendingCommit.current = pending;
+    void pending.then(() => {
+      if (pendingCommit.current === pending) pendingCommit.current = undefined;
+    });
+  };
+
   /**
    * @param runs The changed runs.
    * @param offset The committed translation in screen pixels.
-   * @returns Nothing.
+   * @returns The write result if the line changed.
    */
   const finish = (runs: readonly TextRun[] | null, offset?: { x: number; y: number }) => {
     const open = editing;
-    setEditing((current) => (current === open ? null : current));
+    closeEditor();
     const delta = screenDeltaToPdf(offset ?? { x: 0, y: 0 }, frame);
     if (open) {
       const [line] = open.unit.members;
-      commitPageDraft(session, page.id, line, { runs, delta });
-      pendingCommit.current = session.settled();
+      return commitPageDraft(session, page.id, line, { runs, delta });
     }
   };
 
-  /** @param draft The changed paragraph and its translation, or null on cancel. @returns Nothing. */
+  /** @param draft The changed paragraph and its translation, or null on cancel. @returns Its write result. */
   const finishBlock = (draft: BlockDraft | null) => {
     const open = editing;
-    setEditing((current) => (current === open ? null : current));
+    closeEditor();
     if (!draft || !open?.unit.block) return;
     const { members, block } = open.unit;
     const delta = screenDeltaToPdf(draft.offset, frame);
     if (draft.block) {
       const ids = members.map(({ id }) => id);
-      commitBlockDraft(session, page.id, ids, { block: draft.block, delta });
+      const applied = commitBlockDraft(session, page.id, ids, { block: draft.block, delta });
       // A box made wider also reaches further across.
       const reached = { ...block, right: Math.max(block.right, draft.block.right) };
       if (!delta.x && !delta.y && growsOver(reached, draft.growth, open.objects)) {
         useToast.getState().show("The longer text now covers what is below it");
       }
-    } else if (delta.x || delta.y) move(members, delta.x, delta.y);
-    pendingCommit.current = session.settled();
+      return applied;
+    }
+    if (delta.x || delta.y) return move(members, delta.x, delta.y);
   };
 
   /** @param event The released Select pointer. @returns Nothing. */
@@ -508,6 +526,7 @@ export function PageTextLayer({ page, zoom, width, height, onEmptyDoubleTap }: P
               keyboardSpan.current = null;
               touchPointer.current = event.pointerType === "touch";
               if (touchPointer.current) {
+                event.preventDefault();
                 gesture.startTouch(event, unit.id);
                 return;
               }
@@ -641,7 +660,9 @@ export function PageTextLayer({ page, zoom, width, height, onEmptyDoubleTap }: P
         {range ? `${range.members.length} ${range.members.length === 1 ? "line" : "lines"} selected` : ""}
       </span>
       {drag.moving && (
-        <DraggedText pageId={page.id} objects={drag.moving.lines} offset={drag.moving.offset} frame={frame} />
+        <div ref={dragPicture} className="pointer-events-none absolute inset-0">
+          <DraggedText objects={drag.moving.lines} offset={drag.moving.offset} frame={frame} />
+        </div>
       )}
       {showPhoneBlock && (
         <PhoneBlockControls
@@ -687,9 +708,7 @@ export function PageTextLayer({ page, zoom, width, height, onEmptyDoubleTap }: P
           revision={page.revision}
           clickPoint={editPoint}
           frame={frame}
-          onPendingCommit={(commit) => {
-            pendingCommit.current = commit;
-          }}
+          onPendingCommit={prepareNextEdit}
           onDone={finishBlock}
         />
       )}
@@ -701,9 +720,7 @@ export function PageTextLayer({ page, zoom, width, height, onEmptyDoubleTap }: P
           revision={page.revision}
           clickPoint={editPoint}
           frame={frame}
-          onPendingCommit={(commit) => {
-            pendingCommit.current = commit;
-          }}
+          onPendingCommit={prepareNextEdit}
           onDone={finish}
         />
       )}

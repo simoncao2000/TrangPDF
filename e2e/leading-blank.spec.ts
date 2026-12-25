@@ -103,5 +103,10 @@ test("the blanks around a line are no part of its text", async ({ page }, info) 
   await page.keyboard.press("Enter");
   await expect(editor).toHaveCount(0);
   const frame = page.getByRole("button", { name: "Edit text: Simon", exact: true });
-  await expect.poll(async () => ((await bounds(frame)).x - (await screenX(page, 0))) / points).toBeCloseTo(pushed, 0);
+  await expect
+    .poll(async () => {
+      const box = await frame.boundingBox();
+      return box ? (box.x - (await screenX(page, 0))) / points : NaN;
+    })
+    .toBeCloseTo(pushed, 0);
 });

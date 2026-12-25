@@ -1,9 +1,9 @@
 /**
- * The colour behind a line of page text, so the in-place editor can cover the original with the
+ * The colour behind a line of page text, so text that is edited or moved can be covered with the
  * page's own colour: white text on a navy band is edited on navy, not on white where it would
  * vanish. Read from the rendered page just outside the text's box.
  */
-import type { Rgb } from "@pdf-editor/core";
+import type { Rgb, ScreenRect } from "@pdf-editor/core";
 
 /** Below this contrast the text would be unreadable on the sampled colour (WCAG ratio). */
 const MIN_CONTRAST = 1.5;
@@ -12,6 +12,8 @@ const DARK: Rgb = { r: 31, g: 31, b: 31 };
 const WHITE: Rgb = { r: 255, g: 255, b: 255 };
 /** Colours are grouped by their top 5 bits per channel, so anti-aliasing noise counts as one colour. */
 const BUCKET_SHIFT = 3;
+/** How far outside the text's box its paper is read, in CSS pixels. */
+const REACH = 4;
 
 /** RGBA pixels, like `ImageData`. */
 export interface Pixels {
@@ -82,6 +84,50 @@ export function editorBackground(around: readonly Rgb[], text: Rgb): Rgb {
   const page = dominantColor(around);
   if (page && contrastRatio(page, text) >= MIN_CONTRAST) return page;
   return contrastRatio(text, WHITE) >= contrastRatio(text, DARK) ? WHITE : DARK;
+}
+
+/**
+ * Finds the colour a line is printed on.
+ * @param canvas The page's canvas.
+ * @param box The line's box in the canvas's CSS pixels.
+ * @param text The text's colour.
+ * @returns The paper's colour, one the text can be read on.
+ */
+export function paperAround(canvas: HTMLCanvasElement, box: ScreenRect, text: Rgb): Rgb {
+  const pixels = pixelsIn(canvas, {
+    left: box.left - REACH,
+    top: box.top - REACH,
+    width: box.width + 2 * REACH,
+    height: box.height + 2 * REACH,
+  });
+  return editorBackground(pixels ? ringOf(pixels) : [], text);
+}
+
+/**
+ * Takes the paper out of a picture of ink. Laid on the same paper it looks as before; laid on anything else, that shows
+ * between the letters.
+ * @param data Opaque RGBA pixels, changed in place.
+ * @param paper The paper's colour.
+ * @returns Nothing.
+ */
+export function liftInk(data: Uint8ClampedArray, paper: Rgb): void {
+  const papers = [paper.r, paper.g, paper.b];
+  for (let pixel = 0; pixel < data.length; pixel += 4) {
+    if (data[pixel + 3] === 0) continue;
+    // The least ink that turns the paper into this colour.
+    let ink = 0;
+    for (let channel = 0; channel < 3; channel++) {
+      const base = papers[channel]!;
+      const away = data[pixel + channel]! - base;
+      if (away) ink = Math.max(ink, away / ((away > 0 ? 255 : 0) - base));
+    }
+    data[pixel + 3] = Math.round(ink * 255);
+    if (!ink) continue;
+    for (let channel = 0; channel < 3; channel++) {
+      const base = papers[channel]!;
+      data[pixel + channel] = base + (data[pixel + channel]! - base) / ink;
+    }
+  }
 }
 
 /**

@@ -1,3 +1,4 @@
+import { markDraftSelection, useTextPaint } from "../viewer/page-paint";
 import { commitAddedText } from "../page-text/draft-commands";
 import { TEXT_OUTLINE_GAP } from "../text-format/frame-edge";
 import { TextBoxFrame } from "../text-format/TextBoxFrame";
@@ -117,6 +118,8 @@ function Draft({
   const trigger = useRef<HTMLElement | null>(null);
   const returnToEditor = useRef(false);
   const finished = useRef(false);
+  const picture = useRef<HTMLDivElement>(null);
+  const commitPaint = useTextPaint(pageId);
   const pen = useRef<PenOffset>(undefined);
   const lines = usePageTextObjects(pageId, revision, true);
   const { outlineRef, offset, offsetRef, step, guides } = useTextBox({ lines, frame, origin: pen, typed: true });
@@ -151,7 +154,9 @@ function Draft({
       },
       frame,
     );
-    commitAddedText(session, pageId, lines, { origin, angle: frame.rotation, fontSize });
+    void commitPaint(picture.current, () =>
+      commitAddedText(session, pageId, lines, { origin, angle: frame.rotation, fontSize }),
+    );
     onDone();
   };
 
@@ -295,6 +300,7 @@ function Draft({
   return (
     <>
       <div
+        ref={picture}
         data-added-text-editor=""
         data-annotation=""
         className="absolute z-4"
@@ -353,7 +359,7 @@ function Draft({
           onStep={step}
           onReturn={() => editor.focus()}
         />
-        <SelectionAlwaysOnDisplay />
+        <SelectionAlwaysOnDisplay onReposition={markDraftSelection} />
         <AutoFocusPlugin />
         {missingGlyph && (
           <div

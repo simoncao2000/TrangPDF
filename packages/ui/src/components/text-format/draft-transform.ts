@@ -1,5 +1,5 @@
 /** A transform and the origin it is applied around. */
-export interface CoverTransform {
+export interface DraftTransform {
   readonly transform: string;
   readonly origin: string;
 }
@@ -12,12 +12,12 @@ export interface CoverTransform {
  * @param rotation Page rotation in degrees.
  * @returns The CSS transform and origin, or undefined when nothing changes.
  */
-export function coverTransform(
+export function draftTransform(
   width: number,
   height: number,
   inflate: number,
   rotation: number,
-): CoverTransform | undefined {
+): DraftTransform | undefined {
   if (inflate === 1 && !rotation) return undefined;
   const cx = (width * inflate) / 2;
   const cy = (height * inflate) / 2;

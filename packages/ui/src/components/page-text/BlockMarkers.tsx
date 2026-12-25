@@ -1,6 +1,5 @@
 import type { TextRun } from "@pdf-editor/core";
 import { colorHex, runFamily } from "../text-format/text-runs";
-import type { BlockPlace } from "./block-geometry";
 import type { KeyedItems } from "./use-block-items";
 
 interface BlockMarkersProps {
@@ -8,8 +7,6 @@ interface BlockMarkersProps {
   readonly items: KeyedItems;
   /** Where each paragraph starts, in layout pixels. */
   readonly tops: ReadonlyMap<string, number>;
-  /** The first line the editor draws itself; markers above it are still the page's own ink. */
-  readonly change: BlockPlace | null;
   /** Layout pixels per point. */
   readonly scale: number;
   /** The block's left edge in PDF space. */
@@ -40,11 +37,10 @@ function markerStyle(run: TextRun, scale: number, faceId: (id: string) => string
  * @param props The items, their places and the font lookup.
  * @returns The markers, placed over the editor.
  */
-export function BlockMarkers({ items, tops, change, scale, left, faceId }: BlockMarkersProps) {
-  return [...items].map(([key, { marker, pitch }], index) => {
+export function BlockMarkers({ items, tops, scale, left, faceId }: BlockMarkersProps) {
+  return [...items].map(([key, { marker, pitch }]) => {
     const top = tops.get(key);
-    if (!marker || top === undefined || !change) return null;
-    if (index < change.item || (index === change.item && change.line)) return null;
+    if (!marker || marker.bounds || marker.copyOf !== undefined || top === undefined) return null;
     return (
       <span
         key={key}

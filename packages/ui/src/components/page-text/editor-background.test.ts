@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { contrastRatio, dominantColor, editorBackground, ringOf } from "./editor-background";
+import { contrastRatio, dominantColor, editorBackground, liftInk, ringOf } from "./editor-background";
 
 const WHITE = { r: 255, g: 255, b: 255 };
 const BLACK = { r: 0, g: 0, b: 0 };
@@ -55,5 +55,35 @@ describe("editor background", () => {
     expect(contrastRatio(light, WHITE)).toBeGreaterThan(4.5);
     expect(editorBackground([], BLACK)).toEqual(WHITE);
     expect(contrastRatio(editorBackground([], WHITE), WHITE)).toBeGreaterThan(4.5);
+  });
+});
+
+describe("ink lifted off its paper", () => {
+  const PALE = { r: 200, g: 220, b: 255 };
+  const RED = { r: 190, g: 20, b: 30 };
+
+  /** @param ink The ink. @param paper What it is laid on. @returns The colour that shows. */
+  const over = ([r = 0, g = 0, b = 0, a = 0]: readonly number[], paper: typeof WHITE) =>
+    [r - paper.r, g - paper.g, b - paper.b].map((away, i) => [paper.r, paper.g, paper.b][i]! + (away * a) / 255);
+
+  it.each([
+    ["black on white", BLACK, WHITE],
+    ["red on a pale band", RED, PALE],
+    ["white on navy", WHITE, NAVY],
+  ])("looks the same on its own paper, solid or anti-aliased: %s", (_name, ink, paper) => {
+    for (const share of [0, 0.2, 0.5, 1]) {
+      const seen = (["r", "g", "b"] as const).map((c) => Math.round(paper[c] + (ink[c] - paper[c]) * share));
+      const data = new Uint8ClampedArray([...seen, 255]);
+      liftInk(data, paper);
+      for (const [i, value] of over([...data], paper).entries()) {
+        expect(Math.abs(value - seen[i]!)).toBeLessThanOrEqual(1.5);
+      }
+    }
+  });
+
+  it("leaves nothing where there was only paper, so what lies beneath shows", () => {
+    const { data } = image(2, PALE, PALE);
+    liftInk(data, PALE);
+    expect([...data].filter((_, i) => i % 4 === 3)).toEqual([0, 0, 0, 0]);
   });
 });

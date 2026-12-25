@@ -22,7 +22,7 @@ import { groupText, regroupText } from "../../state/text-group-store";
  * @param pageId The destination page.
  * @param lines The styled paragraphs.
  * @param placement The final baseline and rotation.
- * @returns Nothing.
+ * @returns Whether the command applied, if there was anything to write.
  */
 export function commitAddedText(
   session: DocumentSession,
@@ -31,7 +31,7 @@ export function commitAddedText(
   placement: TextRunPlacement,
 ) {
   if (lines.some((line) => line.some((run) => run.text.length))) {
-    session.dispatch((content) => addPageText(content, pageId, lines, placement));
+    return session.dispatch((content) => addPageText(content, pageId, lines, placement));
   }
 }
 
@@ -41,7 +41,7 @@ export function commitAddedText(
  * @param pageId The edited page.
  * @param object The original line.
  * @param draft The changed runs and displacement in PDF units.
- * @returns Nothing.
+ * @returns Whether the command applied, if there was anything to write.
  */
 export function commitPageDraft(
   session: DocumentSession,
@@ -50,10 +50,13 @@ export function commitPageDraft(
   draft: { runs: readonly TextRun[] | null; delta: PdfPoint },
 ) {
   const { runs, delta } = draft;
-  if (delta.x || delta.y) {
-    session.dispatch((content) => movePageText(content, pageId, object, { dx: delta.x, dy: delta.y }));
-  }
-  if (runs) session.dispatch((content) => editPageText(content, pageId, object, runs));
+  const moved =
+    delta.x || delta.y
+      ? session.dispatch((content) => movePageText(content, pageId, object, { dx: delta.x, dy: delta.y }))
+      : undefined;
+  const edited = runs ? session.dispatch((content) => editPageText(content, pageId, object, runs)) : undefined;
+  if (moved || edited)
+    return Promise.all([moved, edited]).then((results) => results.every((result) => result !== false));
 }
 
 /**
@@ -63,7 +66,7 @@ export function commitPageDraft(
  * @param pageId The edited page.
  * @param ids The block's fragments before the edit.
  * @param draft The edited block and its displacement in PDF units.
- * @returns Nothing.
+ * @returns Whether the command applied, if there was anything to write.
  */
 export function commitBlockDraft(
   session: DocumentSession,
@@ -73,7 +76,7 @@ export function commitBlockDraft(
 ) {
   const moving = delta.x !== 0 || delta.y !== 0;
   const placed = moving ? moveBlock(block, delta) : block;
-  session.dispatch((content) => {
+  return session.dispatch((content) => {
     const edit = editPageBlock(content, pageId, placed, (added) => {
       if (placed.items.length === 1) groupText(pageId, [...ids, ...added], true);
       else regroupText(pageId, ids);

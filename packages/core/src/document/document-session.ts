@@ -112,8 +112,9 @@ export interface DocumentSession {
   /**
    * Runs an edit and records it for undo.
    * @param input The command, or a builder that receives the current content.
+   * @returns Whether the command applied to the current document.
    */
-  dispatch(input: CommandInput): void;
+  dispatch(input: CommandInput): Promise<boolean>;
   /** Undoes the newest edit. */
   undo(): void;
   /** Re-applies the newest undone edit. */
@@ -372,36 +373,41 @@ export function createDocumentSession(engine: SessionEngine): DocumentSession {
    * @param work The command's `applyInEngine` or `undoInEngine`.
    * @param label The command's label, reported if the work fails.
    * @param discard The command to discard if its initial apply fails.
-   * @returns Nothing.
+   * @returns Whether the engine applied the work.
    */
   const runInEngine = (
     work: ((engine: CommandEngine) => Promise<unknown>) | undefined,
     label: string,
     discard?: Command,
-  ): void => {
-    if (!work) return;
+  ): Promise<boolean> => {
+    if (!work) return Promise.resolve(true);
     const loadedAt = generation;
-    const pending = work(callEngine).catch(() => {
-      if (loadedAt !== generation) return;
-      const failedEdit = { label, serial: ++failures };
-      if (!discard) {
-        store.setState({ failedEdit });
-        return;
-      }
-      const state = store.getState();
-      // The rejected edit left the page intact. Keep the revision token used by queued reads.
-      commit(
-        contentOf(state),
-        {
-          ...history,
-          undoStack: history.undoStack.filter((entry) => entry !== discard),
-          redoStack: history.redoStack.filter((entry) => entry !== discard),
-        },
-        { failedEdit, ...(state.status === "saving" && { status: state.status }) },
-      );
-    });
+    const pending = work(callEngine).then(
+      () => loadedAt === generation,
+      () => {
+        if (loadedAt !== generation) return false;
+        const failedEdit = { label, serial: ++failures };
+        if (!discard) {
+          store.setState({ failedEdit });
+          return false;
+        }
+        const state = store.getState();
+        // The rejected edit left the page intact. Keep the revision token used by queued reads.
+        commit(
+          contentOf(state),
+          {
+            ...history,
+            undoStack: history.undoStack.filter((entry) => entry !== discard),
+            redoStack: history.redoStack.filter((entry) => entry !== discard),
+          },
+          { failedEdit, ...(state.status === "saving" && { status: state.status }) },
+        );
+        return false;
+      },
+    );
     pendingEdits.add(pending);
     void pending.finally(() => pendingEdits.delete(pending));
+    return pending;
   };
 
   /** Writes content and history into the store, deriving status, selection and undo labels. */
@@ -534,14 +540,19 @@ export function createDocumentSession(engine: SessionEngine): DocumentSession {
     },
 
     dispatch(input) {
-      if (!editable()) return;
+      if (!editable()) return Promise.resolve(false);
       const current = contentOf(store.getState());
       const command = typeof input === "function" ? input(current) : input;
       const dropped = history.redoStack;
       const step = execute({ content: current, history }, command);
       for (const entry of dropped) runInEngine(entry.dropInEngine, entry.label);
-      runInEngine(command.applyInEngine, command.label, command.discardOnApplyFailure ? command : undefined);
+      const applied = runInEngine(
+        command.applyInEngine,
+        command.label,
+        command.discardOnApplyFailure ? command : undefined,
+      );
       commit(step.content, step.history);
+      return applied;
     },
 
     undo() {

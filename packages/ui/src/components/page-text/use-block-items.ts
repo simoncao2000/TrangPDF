@@ -1,16 +1,7 @@
 import { itemsForKeys, type BlockItem, type EditableBlock } from "@pdf-editor/core";
 import type { EditorState, LexicalEditor } from "lexical";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
-import {
-  blockLeft,
-  firstChange,
-  fitOriginalLines,
-  itemStyle,
-  originalHeight,
-  showInk,
-  type BlockPlace,
-  type EditorView,
-} from "./block-geometry";
+import { blockLeft, fitOriginalLines, itemStyle, originalHeight, showInk, type EditorView } from "./block-geometry";
 import { paragraphKeys } from "./block-lexical";
 
 /** The items the editor's paragraphs carry: by paragraph key, in paragraph order. */
@@ -22,12 +13,14 @@ interface BlockLayout {
   readonly tops: ReadonlyMap<string, number>;
   /** How much taller than the original the text is, in layout pixels. */
   readonly growth: number;
-  /** The first line the editor draws itself; everything above it is still the page's own ink. */
-  readonly change: BlockPlace | null;
+  /** How many original lines still show page pixels, by item. */
+  readonly kept: ReadonlyMap<BlockItem, number>;
+  /** Each item's original top in points, measured before any edits. */
+  readonly originalTops: ReadonlyMap<BlockItem, number>;
 }
 
 /** What the editor shows besides its text. */
-interface BlockItemsView extends BlockLayout {
+export interface BlockItemsView extends BlockLayout {
   /** The item of each paragraph, for rendering. */
   readonly items: KeyedItems;
   /** The same items, always current. */
@@ -38,11 +31,9 @@ interface BlockItemsView extends BlockLayout {
  * @param layout A layout.
  * @returns The same as plain data, to compare it by value.
  */
-function plain({ tops, growth, change }: BlockLayout) {
-  return [[...tops], growth, change];
+function plain({ tops, growth, kept }: BlockLayout) {
+  return [[...tops], growth, [...kept.values()]];
 }
-
-const START: BlockPlace = { item: 0, line: 0 };
 
 /**
  * Keeps track of which item each editor paragraph carries as Enter splits paragraphs and Backspace merges them, and
@@ -54,7 +45,13 @@ const START: BlockPlace = { item: 0, line: 0 };
  */
 export function useBlockItems(editor: LexicalEditor, block: EditableBlock, view: EditorView): BlockItemsView {
   const [items, setItems] = useState<KeyedItems>(new Map());
-  const [layout, setLayout] = useState<BlockLayout>({ tops: new Map(), growth: 0, change: null });
+  const originalTops = useRef(new Map<BlockItem, number>());
+  const [layout, setLayout] = useState<BlockLayout>({
+    tops: new Map(),
+    growth: 0,
+    kept: new Map(),
+    originalTops: new Map(),
+  });
   const latest = useRef(items);
   useLayoutEffect(() => {
     /** @param state The editor snapshot. @returns Nothing. */
@@ -70,26 +67,24 @@ export function useBlockItems(editor: LexicalEditor, block: EditableBlock, view:
       }
       const edges = { left: blockLeft(block), right: view.right, scale: view.scale, fixed: view.fixed };
       const tops = new Map<string, number>();
-      const rows: (readonly HTMLElement[])[][] = [];
+      const kept = new Map<BlockItem, number>();
       let previous: BlockItem | undefined;
       for (const [key, item] of latest.current) {
         const element = editor.getElementByKey(key);
         if (!element) continue;
         element.style.cssText = itemStyle(item, previous, edges);
-        rows.push(fitOriginalLines(element, item, view));
+        const lines = fitOriginalLines(element, item, view);
+        for (const words of lines) showInk(words, true);
+        kept.set(item, view.facesReady ? lines.length : item.source.length);
         tops.set(key, element.offsetTop);
-        previous = item;
-      }
-      const kept = rows.map((lines) => lines.length);
-      const change = view.redrawn ? START : firstChange(block, [...latest.current.values()], kept);
-      for (const [index, lines] of rows.entries()) {
-        for (const [line, elements] of lines.entries()) {
-          showInk(elements, !change || index < change.item || (index === change.item && line < change.line));
+        if (originalTops.current.size < block.items.length && block.items.includes(item)) {
+          if (!originalTops.current.has(item)) originalTops.current.set(item, element.offsetTop / view.scale);
         }
+        previous = item;
       }
       const height = editor.getRootElement()?.offsetHeight ?? 0;
       const growth = Math.max(0, Math.round(height - originalHeight(block.items) * view.scale));
-      const next = { tops, growth, change };
+      const next = { tops, growth, kept, originalTops: originalTops.current };
       setLayout((before) => (JSON.stringify(plain(before)) === JSON.stringify(plain(next)) ? before : next));
     };
     reconcile(editor.getEditorState());

@@ -29,7 +29,6 @@ export const Default: Story = {
       <BlockMarkers
         items={new Map(MARKERS.map((text) => [text, item(text)]))}
         tops={new Map(MARKERS.map((text, index) => [text, index * PITCH * 1.5]))}
-        change={{ item: 0, line: 0 }}
         scale={1.5}
         left={0}
         faceId={(id) => id}

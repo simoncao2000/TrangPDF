@@ -60,10 +60,13 @@ function splitMarker(fragments: readonly PageTextObject[]): {
     // A bullet is only ever drawn again with the font object the file drew it with.
     ...(BULLET.test(glyph) && { copyOf: head.id }),
   };
-  if (start === undefined) return { marker: { ...marker, id: head.id }, body };
+  if (start === undefined) return { marker: { ...marker, id: head.id, bounds: head.bounds }, body };
   const { x, width } = head.bounds;
   const bounds = { ...head.bounds, x: start, width: x + width - start };
-  return { marker, body: [{ ...head, runs: others, bounds }, ...body] };
+  return {
+    marker: { ...marker, bounds: { ...head.bounds, width: start - x } },
+    body: [{ ...head, runs: others, bounds }, ...body],
+  };
 }
 
 /**

@@ -91,7 +91,7 @@ export function releaseDocumentFont(id: string | undefined): void {
   const entry = choices.get(id ?? "");
   if (!id || !entry) return;
   entry.unsubscribe();
-  if (entry.face) document.fonts.delete(entry.face);
+  if (entry.face && !retainedFaces.has(entry.face)) document.fonts.delete(entry.face);
   choices.delete(id);
 }
 
@@ -118,6 +118,31 @@ export function releaseDocumentFonts(pageId: string, session: DocumentSession, p
   for (const [id, entry] of choices) {
     if (entry.pageId === pageId && entry.session === session && id !== preserve) releaseDocumentFont(id);
   }
+}
+
+const retainedFaces = new Map<FontFace, number>();
+
+/**
+ * Keeps an inert draft's already loaded faces available through the next page paint.
+ * @param pageId The draft's page.
+ * @param session The document.
+ * @returns Releases the faces once the draft is gone.
+ */
+export function retainDocumentFaces(pageId: string, session: DocumentSession): () => void {
+  const faces = [...choices.values()].flatMap((entry) =>
+    entry.pageId === pageId && entry.session === session && entry.face ? [entry.face] : [],
+  );
+  for (const face of faces) retainedFaces.set(face, (retainedFaces.get(face) ?? 0) + 1);
+  return () => {
+    for (const face of faces) {
+      const leases = retainedFaces.get(face)! - 1;
+      if (leases) retainedFaces.set(face, leases);
+      else {
+        retainedFaces.delete(face);
+        if (![...choices.values()].some((entry) => entry.face === face)) document.fonts.delete(face);
+      }
+    }
+  };
 }
 
 /**

@@ -1,5 +1,5 @@
 /** An editable block of text, and where its lines go once it is written back. */
-import type { PdfPoint } from "@pdf-editor/shared";
+import type { PdfPoint, PdfRect } from "@pdf-editor/shared";
 import { sameRunStyle, type LineWrap, type PageTextObject, type TextRun } from "./page-text";
 import { baselineOf } from "./text-lines-merge";
 import {
@@ -51,6 +51,8 @@ export interface BlockItem {
   readonly marker?: {
     readonly run: TextRun;
     readonly x: number;
+    /** The original ink, including when this marker shares a fragment with the text. */
+    readonly bounds?: PdfRect;
     readonly id?: string;
     /** The fragment whose font object draws this bullet; without it the marker is written like any text. */
     readonly copyOf?: string;

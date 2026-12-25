@@ -1,7 +1,8 @@
 /** What the line editor and the paragraph editor share. */
-import type { DocumentSession, Rgb, ScreenPoint, TextRun } from "@pdf-editor/core";
+import type { DocumentSession, ScreenPoint, TextRun } from "@pdf-editor/core";
 import {
   $getNearestNodeFromDOMNode,
+  $isElementNode,
   $getRoot,
   $getSelection,
   $isRangeSelection,
@@ -10,26 +11,19 @@ import {
   KEY_DOWN_COMMAND,
   type LexicalEditor,
 } from "lexical";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { cssColor } from "../annotations/annotation-display";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   activateDocumentFont,
   documentChoiceId,
   pageFontChoice,
   releaseDocumentFonts,
 } from "../text-format/font-model";
-import { TEXT_OUTLINE_GAP } from "../text-format/frame-edge";
 import { getNextTextStyle, refreshTextStyle } from "../text-format/use-text-style";
 import { caretAtPoint, collapsedTextSelection } from "./caret-at-point";
-import { editorBackground, pixelsIn, ringOf } from "./editor-background";
 import { revealEditedLine } from "./reveal-line";
 
 /** Wait for the on-screen keyboard to settle before scrolling the line into view. */
 const REVEAL_SETTLE_MS = 300;
-/** Distance beyond the editor padding used to sample the page background. */
-const SAMPLE_GAP = 2;
-/** The sampled paper colour, once it is known. */
-const PAPER = "--pdf-paper";
 
 /**
  * @param editor The text editor.
@@ -121,12 +115,14 @@ export function useSourceFaces(session: DocumentSession, pageId: string, source:
  * @param editor The text editor.
  * @param clickPoint The click in client coordinates, if one opened the editor.
  * @param facesReady Whether the page fonts have loaded.
+ * @param itemAt Finds the item whose marker opened the editor, if there was one.
  * @returns Tells the hook that the user has touched the editor.
  */
 export function usePlacedCaret(
   editor: LexicalEditor,
   clickPoint: ScreenPoint | undefined,
   facesReady: boolean,
+  itemAt?: (point: ScreenPoint) => number | undefined,
 ): () => void {
   const placed = useRef(false);
   const interacted = useRef(false);
@@ -143,8 +139,19 @@ export function usePlacedCaret(
     const { left, top } = root.getBoundingClientRect();
     origin.current ??= { left, top };
     const at = { x: clickPoint.x + left - origin.current.left, y: clickPoint.y + top - origin.current.top };
+    const item = itemAt?.(at);
     const caret = caretAtPoint(document, root, at);
     editor.update(() => {
+      if (item !== undefined) {
+        const paragraph = $getRoot().getChildAtIndex(item);
+        const first = $isElementNode(paragraph) ? paragraph.getFirstChild() : null;
+        if ($isTextNode(first)) {
+          const selection = first.select(0, 0);
+          selection.setStyle(first.getStyle());
+          selection.setFormat(first.getFormat());
+          return;
+        }
+      }
       if (!caret || caret.kind === "start" || caret.kind === "end") {
         if (caret?.kind === "start") $getRoot().selectStart();
         else if (caret?.kind === "end") $getRoot().selectEnd();
@@ -159,7 +166,7 @@ export function usePlacedCaret(
       selection.setStyle(lexicalNode.getStyle());
       selection.setFormat(lexicalNode.getFormat());
     });
-  }, [clickPoint, editor, facesReady]);
+  }, [clickPoint, editor, facesReady, itemAt]);
   return useCallback(() => {
     interacted.current = true;
   }, []);
@@ -187,33 +194,4 @@ export function useRevealOnTouch(editor: LexicalEditor, touch: boolean): void {
       viewport?.removeEventListener("resize", reveal);
     };
   }, [editor, touch]);
-}
-
-/**
- * Finds the paper colour around the edited text.
- * @param overlay An element on the page, around everything that uses the colour.
- * @param box The text's box in page-local pixels.
- * @param ink The text's own colour, which the paper must differ from.
- * @returns The CSS colour.
- */
-export function usePaperColour(
-  overlay: RefObject<HTMLElement | null>,
-  box: { readonly left: number; readonly top: number; readonly width: number; readonly height: number },
-  ink: Rgb,
-): string {
-  useLayoutEffect(() => {
-    const canvas = overlay.current
-      ?.closest("[data-page]")
-      ?.querySelector<HTMLCanvasElement>("canvas[data-page-canvas]");
-    if (!canvas) return;
-    const reach = TEXT_OUTLINE_GAP + SAMPLE_GAP;
-    const pixels = pixelsIn(canvas, {
-      left: box.left - reach,
-      top: box.top - reach,
-      width: box.width + 2 * reach,
-      height: box.height + 2 * reach,
-    });
-    overlay.current?.style.setProperty(PAPER, cssColor(editorBackground(pixels ? ringOf(pixels) : [], ink)));
-  }, [overlay, box.left, box.top, box.width, box.height, ink]);
-  return `var(${PAPER}, ${cssColor(editorBackground([], ink))})`;
 }

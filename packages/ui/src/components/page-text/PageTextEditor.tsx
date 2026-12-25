@@ -1,12 +1,11 @@
 import { TEXT_OUTLINE_GAP, textFrameRect } from "../text-format/frame-edge";
 import { screenBoxOf } from "../text-format/snap-guides";
 import { pageSides, scaleSides, textBoxRect } from "../text-format/text-box-geometry";
-import { LeftBehind, TextBoxFrame } from "../text-format/TextBoxFrame";
+import { TextBoxFrame } from "../text-format/TextBoxFrame";
 import { penOffset, useTextBox, useTextGrowth } from "../text-format/use-text-box";
 import {
   CSS_PIXELS_PER_POINT,
   pdfToScreen,
-  pdfRectToScreen,
   sameRunStyle,
   type PageFrame,
   type PageTextObject,
@@ -35,7 +34,7 @@ import { documentChoiceId } from "../text-format/font-model";
 import { letterRuns, type LetterRuns } from "../text-format/letter-runs";
 import { registerEditFonts } from "../text-format/register-edit-fonts";
 import { fitEditorRuns, measurePdfRuns } from "../text-format/run-fit";
-import { PageTextCover } from "../text-format/PageTextCover";
+import { DraftBox } from "../text-format/DraftBox";
 import {
   $loadPageTextRuns,
   editedPageTextRuns,
@@ -44,7 +43,9 @@ import {
   type RunStyle,
 } from "../text-format/text-runs";
 import { useTextStyleDraft } from "../text-format/use-text-style";
-import { useLineEdgeKeys, usePaperColour, usePlacedCaret, useRevealOnTouch, useSourceFaces } from "./page-editor-hooks";
+import { useLineEdgeKeys, usePlacedCaret, useRevealOnTouch, useSourceFaces } from "./page-editor-hooks";
+import { markDraftSelection, useTextPaint } from "../viewer/page-paint";
+import { DraggedText } from "./DraggedText";
 import { PageTextControls } from "./PageTextControls";
 import { focusZoomFactor, TOUCH_POINTER_QUERY } from "./focus-zoom";
 
@@ -61,9 +62,9 @@ interface PageTextEditorProps {
   /**
    * @param runs The edited line, or null on cancel.
    * @param offset How far it was dragged, in screen pixels.
-   * @returns Nothing.
+   * @returns The write result when a command is needed.
    */
-  onDone(runs: readonly TextRun[] | null, offset?: { x: number; y: number }): void;
+  onDone(runs: readonly TextRun[] | null, offset?: ScreenPoint): Promise<boolean> | void;
 }
 
 /**
@@ -141,8 +142,8 @@ function Draft({
   const { session } = useEditorServices();
   const overlay = useRef<HTMLDivElement>(null);
   const finished = useRef(false);
+  const commitPaint = useTextPaint(pageId);
   const scale = frame.zoom * CSS_PIXELS_PER_POINT;
-  const box = pdfRectToScreen(object.bounds, frame);
   // The draft lies along the text, so where the page or the text is turned the outline's sides swap.
   const turn = (frame.rotation - (object.turn ?? 0) + 360) % 360;
   const [width, height] = turn % 180 ? [outline.height, outline.width] : [outline.width, outline.height];
@@ -154,7 +155,7 @@ function Draft({
   const marker = useRef<HTMLSpanElement>(null);
   // Until something changes the page's own ink stays in view, whatever face the browser has for it.
   const moved = offset.x !== 0 || offset.y !== 0;
-  const ink = !edited && !moved;
+  const ink = !edited || !facesReady;
   const opened = useRef<HTMLDivElement>(null);
   const view = useMemo(() => ({ scale: scale * inflate, inflate, rotation: turn }), [scale, inflate, turn]);
   const growth = useTextGrowth(editor, opened, view, facesReady);
@@ -213,7 +214,6 @@ function Draft({
 
   const markInteracted = usePlacedCaret(editor, clickPoint, facesReady);
   useRevealOnTouch(editor, touch);
-  const background = usePaperColour(overlay, box, object.color);
 
   /** @param keep Whether to commit the draft. @returns Nothing. */
   const finish = useCallback(
@@ -221,18 +221,22 @@ function Draft({
       if (finished.current) return;
       finished.current = true;
       const runs = keep ? editedPageTextRuns(editor.getEditorState(), source, defaults) : null;
-      if (!runs || samePageTextRuns(source, runs)) {
-        onDone(null, keep ? offsetRef.current : undefined);
+      const offset = offsetRef.current;
+      const whole = runs && !samePageTextRuns(source, runs) ? letters.restore(runs) : null;
+      if (!keep || (!whole && !offset.x && !offset.y)) {
+        onDone(null);
         return;
       }
-      const whole = letters.restore(runs);
-      const changed = whole.filter((run) => !line.some((old) => old.text === run.text && sameRunStyle(old, run)));
-      if (changed.length) {
-        const commit = registerEditFonts(session, pageId, changed).then(() => onDone(whole, offsetRef.current));
-        onPendingCommit?.(commit);
-      } else onDone(whole, offsetRef.current);
+      const changed = whole?.filter((run) => !line.some((old) => old.text === run.text && sameRunStyle(old, run)));
+      const ready = changed?.length ? registerEditFonts(session, pageId, changed) : undefined;
+      const commit = commitPaint(overlay.current, () => onDone(whole, offset), ready);
+      if (onPendingCommit) onPendingCommit(commit);
+      else
+        void commit.catch(() => {
+          onDone(null);
+        });
     },
-    [defaults, editor, letters, line, offsetRef, onDone, onPendingCommit, pageId, session, source],
+    [commitPaint, defaults, editor, letters, line, offsetRef, onDone, onPendingCommit, pageId, session, source],
   );
 
   useEffect(() => {
@@ -282,9 +286,14 @@ function Draft({
       className="absolute z-4"
       style={{ left: outline.x + offset.x, top: outline.y + offset.y }}
     >
-      {moved && <LeftBehind offset={offset} width={outline.width} height={outline.height} colour={background} />}
-      <PageTextCover
-        background={ink ? "transparent" : background}
+      {(moved || !ink) && (
+        <DraggedText
+          frame={frame}
+          objects={[{ ...object, offset: ink ? offset : undefined }]}
+          origin={{ x: outline.x + offset.x, y: outline.y + offset.y }}
+        />
+      )}
+      <DraftBox
         width={width}
         height={height}
         inflate={inflate}
@@ -338,9 +347,9 @@ function Draft({
           />
         </div>
         <TextBoxFrame ref={outlineRef} box={rect} inflate={inflate} onStep={step} onReturn={() => editor.focus()} />
-        <SelectionAlwaysOnDisplay />
+        <SelectionAlwaysOnDisplay onReposition={markDraftSelection} />
         <AutoFocusPlugin />
-      </PageTextCover>
+      </DraftBox>
       {guides}
       <PageTextControls
         editor={editor}

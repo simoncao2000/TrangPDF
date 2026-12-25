@@ -57,31 +57,6 @@ export function HandleMark({ x, y, ...rest }: { x: number; y: number } & React.S
   );
 }
 
-/**
- * The paper over the place a box was dragged or resized away from, so its old ink does not show through.
- * @param props How far the box is from there, the size of the place and the paper's colour.
- * @returns The patch.
- */
-export function LeftBehind({
-  offset,
-  width,
-  height,
-  colour,
-}: {
-  readonly offset: ScreenPoint;
-  readonly width: number;
-  readonly height: number;
-  readonly colour: string;
-}) {
-  return (
-    <div
-      aria-hidden="true"
-      className="pointer-events-none absolute"
-      style={{ left: -offset.x, top: -offset.y, width, height, backgroundColor: colour }}
-    />
-  );
-}
-
 interface TextBoxFrameProps {
   /** Where the outline lies in its parent. */
   readonly box: CSSProperties;
@@ -115,7 +90,7 @@ export function TextBoxFrame({ box, inflate = 1, resizable = false, ref, onStep,
   };
   const scale = { transform: `scale(${inflate})`, transformOrigin: "0 0" };
   return (
-    <div ref={ref} className="pointer-events-none absolute" style={box}>
+    <div ref={ref} data-text-paint-chrome="" className="pointer-events-none absolute" style={box}>
       <svg aria-hidden="true" className="absolute inset-0 size-full overflow-visible">
         <rect
           data-text-editor-outline=""
