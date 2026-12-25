@@ -206,9 +206,9 @@ async function checkResize(at: Address, group: TextBlock, mode: Resize): Promise
   }
   expect(added.length).toBeGreaterThan(0);
   checkGroups({ before, own: group.lineIds }, at);
-  value(engine.showPageText(at, hidden, added));
+  value(engine.togglePageTextEdit(at, mode, false));
   expect(read(at)).toEqual(closeNumbers(before));
-  value(engine.showPageText(at, added, hidden));
+  value(engine.togglePageTextEdit(at, mode, true));
   expect(read(at)).toEqual(closeNumbers(after));
   checkSaved(at, texts(after));
   const docId = value(engine.open(value(engine.assemble([{ ...at, rotation: 0 }])))).docId;
@@ -288,11 +288,11 @@ async function apply(at: Address, group: TextBlock, mode: Mode): Promise<(redo: 
   const moved = mode === "append and move";
   const block = changeBlock(editableBlock(group, before), mode);
   if (moved) shift(at, group.lineIds, 1);
-  const { added, hidden } = value(await engine.rewritePageBlock(at, moved ? moveBlock(block, DELTA) : block, mode));
+  const { added } = value(await engine.rewritePageBlock(at, moved ? moveBlock(block, DELTA) : block, mode));
   expect(added.length).toBeGreaterThan(0);
   return (redo) => {
     if (redo && moved) shift(at, group.lineIds, 1);
-    value(engine.showPageText(at, redo ? added : hidden, redo ? hidden : added));
+    value(engine.togglePageTextEdit(at, mode, redo));
     if (!redo && moved) shift(at, group.lineIds, -1);
   };
 }

@@ -7,6 +7,7 @@ import type { PdfPoint, PdfRect } from "@pdf-editor/shared";
 
 export const FLOAT_BYTES = 4;
 export const INT_BYTES = 4;
+export const DOUBLE_BYTES = 8;
 const UTF16_BYTES = 2;
 /** FS_POINTF: x, y. */
 export const POINT_BYTES = 2 * FLOAT_BYTES;

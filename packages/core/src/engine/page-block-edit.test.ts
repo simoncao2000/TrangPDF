@@ -156,7 +156,7 @@ describe.each(PAGES.map((name, index) => [name, index] as const))("blocks of the
       );
       expect(right).toBeLessThan(block.right + 2);
       expect(letters(objects)).toBe([...original, ..."morewordshere"].sort().join(""));
-      const shown = engine.showPageText(at, hidden, added);
+      const shown = engine.togglePageTextEdit(at, `edit${number}`, false);
       expect(shown.ok).toBe(true);
       expect(differences(before, pixels(at))).toBe(0);
     }

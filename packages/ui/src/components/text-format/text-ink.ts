@@ -83,14 +83,18 @@ function piecesOf(element: Element, from: Element, view: View): Piece[] {
   let node: Node = element;
   while (node.firstChild) node = node.firstChild;
   const font = fontOf(element);
+  // The browser puts it after the last letter too. A style without any says "normal".
+  const spacing = Number.parseFloat(getComputedStyle(element).letterSpacing) || 0;
   const range = document.createRange();
   /** @param text Some letters. @param start Where they start. @returns Their pieces. */
   const measure = (text: string, start: number): Piece[] => {
     range.setStart(node, start);
     range.setEnd(node, start + text.length);
     const letters = Array.from(text);
-    if (letters.length < 2 || range.getClientRects().length < 2)
-      return [{ text, font, box: localRect(range, from, view) }];
+    if (letters.length < 2 || range.getClientRects().length < 2) {
+      const box = localRect(range, from, view);
+      return [{ text, font, box: { ...box, width: box.width - spacing } }];
+    }
     let at = start;
     return letters.flatMap((letter) => {
       at += letter.length;

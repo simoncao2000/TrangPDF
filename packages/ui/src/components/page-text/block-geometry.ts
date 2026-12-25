@@ -1,7 +1,7 @@
 /** Where a block's paragraphs and original lines sit inside its editor. */
-import { styleKey, type BlockItem, type EditableBlock, type ItemFit, type TextRun } from "@pdf-editor/core";
+import { fitKey, type BlockItem, type EditableBlock, type ItemFit, type TextRun } from "@pdf-editor/core";
 import { blankWidth, fontOf } from "../text-format/text-ink";
-import { SOURCE_RUN, type RunStyle } from "../text-format/text-runs";
+import { LETTER_SPACING, SOURCE_RUN, type RunStyle } from "../text-format/text-runs";
 import { KEPT_LINE, LINE_END } from "./block-lexical";
 
 /** Covers the rounding between the browser's widths and the page writer's when text wraps, in points. */
@@ -206,7 +206,7 @@ function styleOf(element: HTMLElement, source: readonly TextRun[]): { key: strin
   const { fontSize, fontStyle, fontWeight } = getComputedStyle(element);
   const run = source[Number.parseInt(element.style.getPropertyValue(SOURCE_RUN), 10)];
   const same = run && run.bold === Number(fontWeight) > 500 && run.italic === (fontStyle !== "normal");
-  return { key: same ? styleKey(run) : undefined, em: Number.parseFloat(fontSize) };
+  return { key: same ? fitKey(run) : undefined, em: Number.parseFloat(fontSize) };
 }
 
 /**
@@ -248,7 +248,8 @@ function setAsWritten(elements: readonly HTMLElement[], fit: DraftFit | undefine
   for (const element of elements) {
     const { key, em } = styleOf(element, view.source);
     const style = key === undefined ? undefined : fit.styles[key];
-    const tracking = (key === undefined ? 0 : (fit.tracking?.[key] ?? 0)) * em;
+    const spacing = Number(element.style.getPropertyValue(LETTER_SPACING));
+    const tracking = ((key === undefined ? undefined : fit.tracking?.[key]) ?? spacing) * em;
     const blank = blankWidth(fontOf(element));
     const gap = style && blank !== undefined ? style.space * em - blank - tracking : 0;
     element.style.letterSpacing = `${tracking}px`;

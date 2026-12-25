@@ -28,6 +28,8 @@ export interface PageTextObject {
   readonly style: FontStyle;
   /** Styles of the individual objects that make up this line. */
   readonly runs?: readonly TextRun[];
+  /** How wide a blank between its words is, in ems, when that is not how wide its font draws one. */
+  readonly space?: number;
   readonly walls?: TextWalls;
   /** The block writer cannot redraw this line (turned, skewed, mirrored, squeezed or right to left). */
   readonly lineWriterOnly?: true;
@@ -122,6 +124,7 @@ export function sameRunStyle(a: TextRun, b: TextRun): boolean {
   return (
     sameRunFont(textRunFont(a), textRunFont(b)) &&
     a.fontSize === b.fontSize &&
+    (a.letterSpacing ?? 0) === (b.letterSpacing ?? 0) &&
     a.bold === b.bold &&
     a.italic === b.italic &&
     a.underline === b.underline &&

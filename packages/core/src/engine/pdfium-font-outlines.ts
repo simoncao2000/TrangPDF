@@ -6,8 +6,9 @@ import type { WrappedPdfiumModule } from "@embedpdf/pdfium";
 import { outlineFont, OUTLINE_EM, type OutlineGlyph, type OutlineStep } from "../page-text/outline-font";
 import { FLOAT_BYTES, PdfiumHeap } from "./pdfium-heap";
 import { MIN_SPACE_EM } from "./pdfium-text-measure";
-import { DEFAULT_WORD_GAP_EM } from "./pdfium-text-words";
 
+/** How wide a space is, in em, when the font gives it no width. */
+const DEFAULT_WORD_GAP_EM = 0.3;
 /** FPDF_SEGMENT_*. */
 const LINE_TO = 0;
 const BEZIER_TO = 1;

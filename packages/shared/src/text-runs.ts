@@ -27,6 +27,8 @@ export interface TextRun {
   readonly fontFamily?: TextRunFamily;
   readonly font?: TextRunFont;
   readonly fontSize: number;
+  /** How much further apart its letters are set than its font sets them, in ems; negative when closer. */
+  readonly letterSpacing?: number;
   readonly bold: boolean;
   readonly italic: boolean;
   readonly underline: boolean;

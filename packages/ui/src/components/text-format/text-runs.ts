@@ -27,6 +27,8 @@ import { bundledFontBytes, chosenFont, embeddedRunFont } from "./font-model";
 /** Visual grouping survives a font replacement that clears the original PDF font identity. */
 export const FIT_RUN = "--pdf-fit-run";
 export const SOURCE_RUN = "--pdf-source-run";
+/** A run's letter spacing in ems. The browser is told how to show it once its own letters are measured. */
+export const LETTER_SPACING = "--pdf-letter-spacing";
 
 export const FAMILIES: Record<TextRunFamily, { name: string; css: string }> = {
   Helvetica: { name: "Sans", css: "Helvetica, Arial, sans-serif" },
@@ -84,12 +86,14 @@ export function readRunStyle(css: string, formats: Pick<RangeSelection, "hasForm
   const family =
     standard === "Times" || standard === "Courier" || standard === "Helvetica" ? standard : defaults.fontFamily;
   // A CSS custom property scales the authored point size with the page.
+  const letterSpacing = Number(style[LETTER_SPACING] ?? 0);
   const size = Number(/var\(--pdf-text-scale\) \* ([\d.e+-]+)\)/i.exec(style["font-size"] ?? "")?.[1]);
   return {
     fontFamily: family,
     ...(name?.startsWith("pdf-face-") && { fontChoice: name.slice(9) }),
     ...(fallback?.startsWith("pdf-face-") && { fontFallback: fallback.slice(9) }),
     fontSize: Number.isFinite(size) ? size : defaults.fontSize,
+    ...(letterSpacing && { letterSpacing }),
     color: parseHex(style.color ?? "") ?? defaults.color,
     bold: formats.hasFormat("bold"),
     italic: formats.hasFormat("italic"),
@@ -124,6 +128,7 @@ export function $createRunNode(run: TextRun, index: number, faceId: (id: string)
     `color: ${colorHex(run.color)};`,
     `${SOURCE_RUN}: ${index};`,
     `${FIT_RUN}: ${index};`,
+    ...(run.letterSpacing ? [`${LETTER_SPACING}: ${run.letterSpacing};`] : []),
   ].join(" ");
   const node = $createTextNode(run.text).setStyle(css);
   if (run.bold) node.toggleFormat("bold");

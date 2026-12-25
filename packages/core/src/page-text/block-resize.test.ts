@@ -256,7 +256,7 @@ it("wraps a word with stand-in letters as one word, and still breaks it after it
   const metrics: TextMetrics = { ...METRICS, split: (run) => faces.split(run), face: (run) => faces.resolve(run)! };
   /** @param width The room. @returns The words' parts once they fit it. */
   const parts = (width: number) =>
-    fitLongWords(wordsOf([{ ...PLAIN, text: "lazy far-off" }], metrics, 0)!, width, metrics)!.map((word) =>
+    fitLongWords(wordsOf([{ ...PLAIN, text: "lazy far-off" }], metrics, metrics.space)!, width, metrics)!.map((word) =>
       word.parts.map(({ run }) => run.text),
     );
   expect(parts(100)).toEqual([["la", "z", "y"], ["far", "-"], ["off"]]);

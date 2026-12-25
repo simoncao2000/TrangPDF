@@ -5,14 +5,13 @@ import type { WrappedPdfiumModule } from "@embedpdf/pdfium";
 import type { PdfPoint, PdfRect } from "@pdf-editor/shared";
 import { mergeIntoLines } from "../annotations/text-lines";
 import type { TextMatch, TextSelection } from "../page-text/page-text";
-import { PdfiumHeap } from "./pdfium-heap";
+import { DOUBLE_BYTES, PdfiumHeap } from "./pdfium-heap";
 
 /** Characters of context either side of a search match. */
 const SNIPPET_CONTEXT = 32;
 const UTF16_BYTES = 2;
 /** How far from a character a point may be and still hit it, in points. */
 const HIT_TOLERANCE = 6;
-const DOUBLE_BYTES = 8;
 const NO_SELECTION: TextSelection = { rects: [], text: "" };
 
 export class PageText {

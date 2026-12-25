@@ -3,7 +3,8 @@
  * have any width, and how long an existing text object is along its baseline.
  */
 import type { WrappedPdfiumModule } from "@embedpdf/pdfium";
-import { FLOAT_BYTES, PdfiumHeap, QUAD_BYTES } from "./pdfium-heap";
+import type { PdfPoint } from "@pdf-editor/shared";
+import { DOUBLE_BYTES, FLOAT_BYTES, PdfiumHeap, QUAD_BYTES } from "./pdfium-heap";
 
 /** A space narrower than this (in em) counts as missing; real fonts' spaces are about 0.25 em. */
 export const MIN_SPACE_EM = 0.1;
@@ -98,6 +99,34 @@ export class TextMeasure {
     const withProbe = this.inkOf(face, word + probe);
     const alone = this.inkOf(face, probe);
     return withProbe && alone ? withProbe.right - alone.right : null;
+  }
+
+  /**
+   * @param font A font handle.
+   * @param size The font size.
+   * @param letter One character.
+   * @returns How far it moves the pen in text space, or null when the font does not have it.
+   */
+  glyphWidth(font: number, size: number, letter: string): number | null {
+    return this.heap.withBuffer(FLOAT_BYTES, (ptr) =>
+      this.pdfium.FPDFFont_GetGlyphWidth(font, letter.codePointAt(0)!, size, ptr) ? this.heap.float(ptr) : null,
+    );
+  }
+
+  /**
+   * @param textPage The loaded PDFium text page.
+   * @param index A native character index.
+   * @returns Where the character's pen starts in PDF space, or null if PDFium cannot say.
+   */
+  charOrigin(textPage: number, index: number): PdfPoint | null {
+    return this.heap.withBuffer(2 * DOUBLE_BYTES, (ptr) =>
+      this.pdfium.FPDFText_GetCharOrigin(textPage, index, ptr, ptr + DOUBLE_BYTES)
+        ? {
+            x: this.pdfium.pdfium.getValue(ptr, "double"),
+            y: this.pdfium.pdfium.getValue(ptr + DOUBLE_BYTES, "double"),
+          }
+        : null,
+    );
   }
 
   /**

@@ -9,6 +9,8 @@ import {
   type PageTextObject,
   type TextRun,
 } from "./page-text";
+import { SAME_SPACE_EM } from "./letter-spacing";
+import { median } from "./median";
 import { baselineOf } from "./text-lines-merge";
 import {
   cutRuns,
@@ -37,6 +39,8 @@ export interface SourceLine {
   readonly right: number;
   readonly baseline: number;
   readonly continuesWord?: true;
+  /** How wide a blank between its words is, in ems, when that is not how wide its font draws one. */
+  readonly space?: number;
 }
 
 /** A paragraph of the block: text that wraps as one flow. */
@@ -220,26 +224,27 @@ export function mapBlockRuns(block: EditableBlock, change: (run: TextRun) => Tex
 }
 
 /**
- * Measures the word gap of the original lines, for faces that draw no space of their own.
+ * Finds how wide an item's blanks are: as its lines were set, or as the face draws them when that is the same. The
+ * blanks of a justified line are stretched, so there the face goes first.
  * @param item The item.
  * @param metrics The faces' widths.
- * @returns The usual gap in ems.
+ * @returns Tells how wide one blank of a run is.
  */
-function sourceSpace(item: BlockItem, metrics: TextMetrics): number {
-  const gaps = item.source.flatMap(({ runs, left, right }) => {
-    const words = wordsOf(runs, metrics, 0);
-    const blanks = words?.slice(0, -1).reduce((sum, word) => sum + textOf(word.blanks).length, 0) ?? 0;
-    if (!words || !blanks) return [];
-    const ink = words.reduce((sum, { width }) => sum + width, 0);
-    return [(right - left - ink) / blanks / runs[0]!.fontSize];
-  });
-  const usual = gaps.sort((a, b) => a - b)[Math.floor(gaps.length / 2)];
-  return usual !== undefined && usual > 0.1 && usual < 1 ? usual : DEFAULT_SPACE_EM;
+function blanksOf(item: BlockItem, metrics: TextMetrics): (blanks: TextRun) => number {
+  const spaced = item.source.filter(({ runs }) => /\S\s+\S/.test(textOf(runs)));
+  const spaces = spaced.flatMap(({ space }) => space ?? []);
+  const usual = median(spaces) ?? DEFAULT_SPACE_EM;
+  const plain = item.align === "justify" || spaces.length * 2 <= spaced.length;
+  return (blanks) => {
+    const own = metrics.space(blanks);
+    const set = usual * blanks.fontSize;
+    return own && (plain || Math.abs(set - own) < SAME_SPACE_EM * blanks.fontSize) ? own : set;
+  };
 }
 
 /**
- * Places one line's words. Blanks are written as characters where the face has them and the line is not stretched;
- * otherwise each word is placed by itself, as the original did.
+ * Places one line's words. Blanks are written as characters where they are as wide as the face draws them; otherwise
+ * each word is placed by itself, as the original did.
  * @param words The line's words.
  * @param start Where the line starts.
  * @param stretch Extra width for each gap.
@@ -252,20 +257,21 @@ function placeWords(words: readonly Word[], start: number, stretch: number, metr
   for (const [index, word] of words.entries()) {
     const last = index === words.length - 1;
     const tail = metrics.face(word.parts.at(-1)!.run);
-    /** @param run Blanks. @returns Whether the word's own object can draw them. */
-    const drawable = (run: TextRun) => metrics.space(run) > 0 && sameRunStyle(metrics.face(run), tail);
-    const drawn = !stretch && word.blanks.every(drawable);
-    for (const [part, { run, width }] of word.parts.entries()) {
-      const apart = !last && part === word.parts.length - 1 && !drawn && word.blanks.length > 0;
-      pieces.push({ run: metrics.face(run), x, spaceAfter: apart });
+    const own = word.blanks.reduce((sum, run) => sum + run.text.length * metrics.space(run), 0);
+    // Only the word's own object can draw them.
+    const drawn =
+      !stretch &&
+      own > 0 &&
+      Math.abs(word.gap - own) < ROUNDING &&
+      word.blanks.every((run) => sameRunStyle(metrics.face(run), tail));
+    for (const { run, width } of word.parts) {
+      pieces.push({ run: metrics.face(run), x, spaceAfter: false });
       x += width;
     }
     if (last || !word.blanks.length) continue;
-    if (drawn) {
-      const blank = textOf(word.blanks).replace(/\s/g, " ");
-      const end = pieces.at(-1)!;
-      pieces[pieces.length - 1] = { ...end, run: { ...end.run, text: end.run.text + blank } };
-    }
+    const end = pieces.pop()!;
+    const text = end.run.text + textOf(word.blanks).replace(/\s/g, " ");
+    pieces.push(drawn ? { ...end, run: { ...end.run, text } } : { ...end, spaceAfter: true });
     x += word.gap + stretch;
   }
   return joinPieces(pieces);
@@ -330,10 +336,10 @@ function wrapItem(item: BlockItem, column: Column, metrics: TextMetrics, like: B
   // The line the change starts in, and none after it, is wrapped again.
   const kept = Math.max(0, original.starts.filter((start) => start <= shared).length - 1);
   const [, rest] = cutRuns(item.runs, original.starts[kept] ?? 0);
-  const usual = sourceSpace(like, metrics);
-  const words = wordsOf(rest, metrics, usual);
+  const blankWidth = blanksOf(like, metrics);
+  const words = wordsOf(rest, metrics, blankWidth);
   if (!words) return null;
-  const lead = kept ? 0 : typedLead(item, metrics, usual);
+  const lead = kept ? 0 : typedLead(item, blankWidth);
   const { slack, squeeze } = roomOf(like, column, metrics);
   const edge = column.right + slack;
   const width = edge - item.restLeft;
@@ -355,16 +361,15 @@ function wrapItem(item: BlockItem, column: Column, metrics: TextMetrics, like: B
 
 /**
  * @param item The item.
- * @param metrics The faces' widths.
- * @param emptySpace The gap to use, in ems, for a face that draws no space.
+ * @param blankWidth Tells how wide one blank of a run is.
  * @returns The width of the blanks typed before the item's first letter, which text read from a page never has.
  */
-function typedLead(item: BlockItem, metrics: TextMetrics, emptySpace: number): number {
+function typedLead(item: BlockItem, blankWidth: (blanks: TextRun) => number): number {
   const text = textOf(item.runs);
   const blanks = text.length - text.trimStart().length;
   const [head] = item.runs;
   if (!blanks || !head || item.align === "center" || item.align === "right") return 0;
-  return blanks * (metrics.space({ ...head, text: " " }) || emptySpace * head.fontSize);
+  return blanks * blankWidth({ ...head, text: " " });
 }
 
 /**
@@ -376,7 +381,8 @@ function typedLead(item: BlockItem, metrics: TextMetrics, emptySpace: number): n
 function slackOf(item: BlockItem, column: Column, metrics: TextMetrics): number {
   if (column.fixed) return ROUNDING;
   // A line that was set a little tighter than its face must still fit once it is measured by it.
-  const tighter = item.source.map((line) => advanceOf(line, metrics) - (line.right - line.left));
+  const blankWidth = blanksOf(item, metrics);
+  const tighter = item.source.map((line) => advanceOf(line, metrics, blankWidth) - (line.right - line.left));
   return Math.max(item.fitWidth ? 0 : WRAP_SLACK_EM * item.fontSize, ...tighter);
 }
 
@@ -412,8 +418,16 @@ export interface StyleFit {
 
 /** The page writer's own numbers for an item, by which a draft of it can look and wrap as the page will. */
 export interface ItemFit extends WrapRoom {
-  /** By `styleKey`. */
+  /** By `fitKey`. */
   readonly styles: Readonly<Record<string, StyleFit>>;
+}
+
+/**
+ * @param run A run.
+ * @returns A key equal for runs the page writer sets alike, whatever their size.
+ */
+export function fitKey(run: TextRun): string {
+  return `${styleKey(run)} ${run.letterSpacing ?? 0}`;
 }
 
 /**
@@ -424,15 +438,13 @@ export interface ItemFit extends WrapRoom {
 export function blockFit(block: EditableBlock, metrics: TextMetrics): ItemFit[] {
   const column: Column = { right: block.right, fixed: !!block.fixedWidth, whole: false };
   return block.items.map((item) => {
-    const usual = sourceSpace(item, metrics);
-    const words = item.source.flatMap(({ runs }) => wordsOf(runs, metrics, usual) ?? []);
+    const blankWidth = blanksOf(item, metrics);
+    const words = item.source.flatMap(({ runs }) => wordsOf(runs, metrics, blankWidth) ?? []);
     const styles: Record<string, StyleFit> = {};
     for (const { run, width } of words.flatMap(({ parts }) => parts)) {
-      const { letters, space } = styles[styleKey(run)] ?? {
-        letters: 0,
-        space: metrics.space({ ...run, text: " " }) / run.fontSize || usual,
-      };
-      styles[styleKey(run)] = { letters: letters + width / run.fontSize, space };
+      const { letters } = styles[fitKey(run)] ?? { letters: 0 };
+      const space = blankWidth({ ...run, text: " " }) / run.fontSize;
+      styles[fitKey(run)] = { letters: letters + width / run.fontSize, space };
     }
     return { styles, ...roomOf(item, column, metrics) };
   });
@@ -451,11 +463,12 @@ function lineSignature(runs: readonly TextRun[]): string {
  * Measures an original line the way new ones are measured, so that both line up: the page only tells where ink ends.
  * @param line The original line.
  * @param metrics The faces' widths.
+ * @param blankWidth Tells how wide one blank of a run is.
  * @returns Its advance, or its ink width when it was set tighter or wider than its face.
  */
-function advanceOf(line: SourceLine, metrics: TextMetrics): number {
+function advanceOf(line: SourceLine, metrics: TextMetrics, blankWidth: (blanks: TextRun) => number): number {
   const ink = line.right - line.left;
-  const words = wordsOf(line.runs, metrics, DEFAULT_SPACE_EM);
+  const words = wordsOf(line.runs, metrics, blankWidth);
   const advance = words?.reduce((sum, { width, gap }, index) => sum + width + (words[index + 1] ? gap : 0), 0) ?? ink;
   return Math.abs(advance - ink) < ALIGN_SLACK_EM * line.runs[0]!.fontSize ? advance : ink;
 }
@@ -475,16 +488,18 @@ function alignLine(
   metrics: TextMetrics,
 ): { start: number; stretch: number } {
   const { words } = line;
+  /** @param source An original line. @returns How far its text reaches. */
+  const reach = (source: SourceLine) => advanceOf(source, metrics, blanksOf(item, metrics));
   const left = line.first ? item.firstLeft : item.restLeft;
   const width = words.reduce((sum, word, index) => sum + word.width + (index < words.length - 1 ? word.gap : 0), 0);
   const room = right - left - width;
   const [source] = fixed || item.fitWidth ? [] : item.source;
   if (item.align === "center") {
-    const middle = source ? source.left + advanceOf(source, metrics) / 2 : (left + right) / 2;
+    const middle = source ? source.left + reach(source) / 2 : (left + right) / 2;
     return { start: middle - width / 2, stretch: 0 };
   }
   if (item.align === "right") {
-    return { start: (source ? source.left + advanceOf(source, metrics) : right) - width, stretch: 0 };
+    return { start: (source ? source.left + reach(source) : right) - width, stretch: 0 };
   }
   const gaps = words.slice(0, -1).filter(({ blanks }) => blanks.length).length;
   const stretch = item.align === "justify" && !line.last && gaps ? room / gaps : 0;
@@ -572,7 +587,7 @@ function placeBlock(block: EditableBlock, metrics: TextMetrics, crowded: boolean
     const rewritten = marked || (item.marker && item.marker.id === undefined && !kept.has(item.source[0]!));
     for (const [row, line] of lines.entries()) {
       if (line.same && kept.has(line.same)) continue;
-      const words = line.words ?? wordsOf(line.runs, metrics, sourceSpace(like, metrics));
+      const words = line.words ?? wordsOf(line.runs, metrics, blanksOf(like, metrics));
       if (!words) return null;
       const place = { first: row === 0, last: row === lines.length - 1 };
       const placed = line.lead ? { ...item, firstLeft: item.firstLeft + line.lead } : item;
@@ -605,7 +620,9 @@ function placeBlock(block: EditableBlock, metrics: TextMetrics, crowded: boolean
  */
 function markerPieces({ run, x, copyOf }: NonNullable<BlockItem["marker"]>, metrics: TextMetrics): PlacedPiece[] {
   const plain = withoutOrigin(run);
-  const words = copyOf ? null : wordsOf([plain], metrics, DEFAULT_SPACE_EM);
+  /** @param blanks Blanks. @returns How wide one of them is. */
+  const blankWidth = (blanks: TextRun) => metrics.space(blanks) || DEFAULT_SPACE_EM * blanks.fontSize;
+  const words = copyOf ? null : wordsOf([plain], metrics, blankWidth);
   if (!words) return [{ run: metrics.face(plain), x, spaceAfter: true, ...(copyOf && { copyOf }) }];
   const pieces = placeWords(words, x, 0, metrics);
   return [...pieces.slice(0, -1), { ...pieces.at(-1)!, spaceAfter: true }];

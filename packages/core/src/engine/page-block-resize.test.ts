@@ -92,9 +92,9 @@ async function rewrite(at: Address, block: EditableBlock, idBase: string) {
   const before = read(at);
   const { added, hidden } = value(await engine.rewritePageBlock(at, block, idBase));
   const after = read(at);
-  value(engine.showPageText(at, hidden, added));
+  value(engine.togglePageTextEdit(at, idBase, false));
   expect(read(at)).toEqual(before);
-  value(engine.showPageText(at, added, hidden));
+  value(engine.togglePageTextEdit(at, idBase, true));
   expect(read(at)).toEqual(after);
   return { added, hidden, after };
 }

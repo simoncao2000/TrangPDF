@@ -118,8 +118,6 @@ export interface EngineMethods {
   getTextObjects: { params: PageAddress; result: PageTextObject[] };
   /** The page text object under a point, or `null`. */
   getTextObjectAt: { params: PageAddress & { point: PdfPoint }; result: PageTextObject | null };
-  /** Replaces a text object's text; the original is switched off and the replacement gets `newId`. */
-  replacePageText: { params: PageAddress & { id: string; newId: string; text: string }; result: null };
   /** Commits one line edit, identified by an opaque history key. */
   editPageText: {
     params: PageAddress & { id: string; editId: string; runs: readonly TextRun[] };
@@ -146,8 +144,6 @@ export interface EngineMethods {
   movePageText: { params: PageAddress & { id: string; dx: number; dy: number }; result: null };
   /** Draws one page text object on a transparent background (for dragging it). */
   renderTextObject: { params: PageAddress & { id: string; scale: number }; result: RenderedPage };
-  /** Switches page text objects on and off (undo and redo of text edits). */
-  showPageText: { params: PageAddress & { show: readonly string[]; hide: readonly string[] }; result: null };
   assemble: { params: { parts: readonly AssemblePart[] } & AssembleOptions; result: { bytes: ArrayBuffer } };
 }
 

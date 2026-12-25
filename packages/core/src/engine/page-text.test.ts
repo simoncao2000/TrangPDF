@@ -65,6 +65,20 @@ const COURIER_RUN: TextRun = {
   underline: true,
   color: BLACK,
 };
+/**
+ * Gives a line on page 1 another text.
+ * @param docId An open document.
+ * @param point A point on the line.
+ * @param text The new text.
+ * @returns The key that undoes the edit.
+ */
+async function retype(docId: string, point: { x: number; y: number }, text: string): Promise<string> {
+  const { id, runs } = await objectAt(docId, point);
+  const editId = `edit of ${id}`;
+  await engine.call("editPageText", { docId, pageIndex: 0, id, editId, runs: [{ ...runs![0]!, text }] }).promise;
+  return editId;
+}
+
 /** Where new text starts: an empty part of the page. */
 const START = { x: 72, y: 500 };
 
@@ -127,50 +141,24 @@ describe("page text", () => {
 
   it("replaces text, and the saved file has only the new text", async () => {
     const docId = await openText();
-    const line = await objectAt(docId, FIRST_LINE);
-    await engine.call("replacePageText", {
-      docId,
-      pageIndex: 0,
-      id: line.id,
-      newId: "new-1",
-      text: "Tide tables for the bay",
-    }).promise;
+    await retype(docId, FIRST_LINE, "Tide tables for the bay");
     expect(await texts(docId)).toEqual(["Tide tables for the bay", "Check before you walk"]);
     expect(await texts(await saveAndReopen(docId))).toEqual(["Tide tables for the bay", "Check before you walk"]);
   });
 
-  it("keeps a line typed back as it was readable, and undo puts the original back in place", async () => {
+  it("switches edits on and off by id, in any order, even after a save", async () => {
     const docId = await openText();
     const line = await objectAt(docId, FIRST_LINE);
-    await engine.call("replacePageText", {
-      docId,
-      pageIndex: 0,
-      id: line.id,
-      newId: "same",
-      text: "Tide tables for the headland",
-    }).promise;
-    expect(await texts(docId)).toEqual(["Tide tables for the headland", "Check before you walk"]);
-    expect(
-      await engine.call("findText", { docId, pageIndexes: [0], query: "headland", limit: 5 }).promise,
-    ).toHaveLength(1);
-
-    await engine.call("showPageText", { docId, pageIndex: 0, show: [line.id], hide: ["same"] }).promise;
-    expect((await objectAt(docId, FIRST_LINE)).bounds).toEqual(line.bounds);
-  });
-
-  it("switches text on and off by id, in any order, even after a save", async () => {
-    const docId = await openText();
-    const first = await objectAt(docId, FIRST_LINE);
-    const second = await objectAt(docId, SECOND_LINE);
-    await engine.call("replacePageText", { docId, pageIndex: 0, id: second.id, newId: "b", text: "Check twice" })
-      .promise;
-    await engine.call("replacePageText", { docId, pageIndex: 0, id: first.id, newId: "a", text: "Tides" }).promise;
+    const second = await retype(docId, SECOND_LINE, "Check twice");
+    const first = await retype(docId, FIRST_LINE, "Tides");
     await saveAndReopen(docId);
 
     // Undo the older edit first: ids still find the right objects although indexes have moved.
-    await engine.call("showPageText", { docId, pageIndex: 0, show: [second.id], hide: ["b"] }).promise;
+    const at = { docId, pageIndex: 0 };
+    await engine.call("togglePageTextEdit", { ...at, editId: second, applied: false }).promise;
     expect(await texts(docId)).toEqual(["Tides", "Check before you walk"]);
-    await engine.call("showPageText", { docId, pageIndex: 0, show: [first.id], hide: ["a"] }).promise;
+    await engine.call("togglePageTextEdit", { ...at, editId: first, applied: false }).promise;
+    expect((await objectAt(docId, FIRST_LINE)).bounds).toEqual(line.bounds);
     expect(await texts(await saveAndReopen(docId))).toEqual(["Tide tables for the headland", "Check before you walk"]);
   });
 
@@ -187,7 +175,7 @@ describe("page text", () => {
     const all = ["Tide tables for the headland", "Check before you walk", "Low tide at noon", "Bring a jacket"];
     expect(await texts(await saveAndReopen(docId))).toEqual(all);
 
-    await engine.call("showPageText", { docId, pageIndex: 0, show: [], hide: ["new:0", "new:1"] }).promise;
+    await engine.call("togglePageTextEdit", { docId, pageIndex: 0, editId: "new", applied: false }).promise;
     expect(await texts(docId)).toEqual(all.slice(0, 2));
   });
 
@@ -229,9 +217,9 @@ describe("page text", () => {
     ]);
     // Four Courier characters advance 48 pt.
     expect(line.runs![1]!.baseline!.x).toBeCloseTo(120, 2);
-    await engine.call("showPageText", { ...at, show: [], hide: ["new:0"] }).promise;
+    await engine.call("togglePageTextEdit", { ...at, editId: "new", applied: false }).promise;
     expect(await texts(docId)).toEqual(["Tide tables for the headland", "Check before you walk"]);
-    await engine.call("showPageText", { ...at, show: ["new:0"], hide: [] }).promise;
+    await engine.call("togglePageTextEdit", { ...at, editId: "new", applied: true }).promise;
     expect((await texts(docId)).at(-1)).toBe("Low tide");
   });
 
@@ -263,7 +251,7 @@ describe("page text", () => {
   it("refuses an unknown id", async () => {
     const docId = await openText();
     const error = await engine
-      .call("replacePageText", { docId, pageIndex: 0, id: "nope", newId: "x", text: "x" })
+      .call("editPageText", { docId, pageIndex: 0, id: "nope", editId: "x", runs: [COURIER_RUN] })
       .promise.catch((e: unknown) => e);
     expect((error as { detail: { code: string } }).detail.code).toBe("text-edit-failed");
   });

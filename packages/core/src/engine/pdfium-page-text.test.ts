@@ -47,7 +47,7 @@ it("writes text and underlines atomically and toggles both kinds of object toget
   pdfium.PDFiumExt_Init();
   const doc = pdfium.FPDF_CreateNewDocument();
   const page = pdfium.FPDFPage_New(doc, 0, 612, 792);
-  const at = { doc, page, ids: new TextObjectIds() };
+  const at = { doc, page, index: 0, ids: new TextObjectIds() };
   const writer = new PageTextObjects(pdfium);
   const run: TextRun = {
     text: "A ",
@@ -101,7 +101,7 @@ it("recovers several coincident native objects with one extra text page", async 
   pdfium.PDFiumExt_Init();
   const doc = pdfium.FPDF_CreateNewDocument();
   const page = pdfium.FPDFPage_New(doc, 0, 612, 792);
-  const at = { doc, page, ids: new TextObjectIds() };
+  const at = { doc, page, index: 0, ids: new TextObjectIds() };
   const writer = new PageTextObjects(pdfium);
   const heap = new PdfiumHeap(pdfium);
 

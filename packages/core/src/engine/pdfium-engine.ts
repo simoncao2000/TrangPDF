@@ -491,27 +491,6 @@ export class PdfiumEngine {
   }
 
   /**
-   * Replaces a line's text, keeping the original (switched off) for undo.
-   * @param at An open document's page.
-   * @param id The line's id.
-   * @param newId The id to give the replacement.
-   * @param text The new text.
-   * @returns `text-edit-failed` if the line is not visible text or PDFium refused the text.
-   */
-  replacePageText(
-    at: PageAddress,
-    id: string,
-    newId: string,
-    text: string,
-  ): Result<null, "unknown-document" | "text-edit-failed"> {
-    return this.withHeldPage(
-      at,
-      (page) => (this.textObjects.replace(page, id, newId, text) ? ok(null) : err("text-edit-failed")),
-      true,
-    );
-  }
-
-  /**
    * Checks whether a draft run can use the requested document font.
    * @param at The target page.
    * @param run The draft and its style.
@@ -848,13 +827,13 @@ export class PdfiumEngine {
   }
 
   /**
-   * Switches lines of page text on and off: undo and redo of text edits.
+   * Switches lines of page text on and off: undo and redo of a block edit.
    * @param at An open document's page.
    * @param show Ids to switch on.
    * @param hide Ids to switch off.
    * @returns `text-edit-failed` if an id is not on the page.
    */
-  showPageText(
+  private showPageText(
     at: PageAddress,
     show: readonly string[],
     hide: readonly string[],
@@ -882,7 +861,7 @@ export class PdfiumEngine {
     const page = this.holdPage(at);
     if (!doc || !page) return err("unknown-document");
     if (edits) doc.edited.add(at.pageIndex);
-    return work({ doc: doc.handle, page, ids: doc.textIds });
+    return work({ doc: doc.handle, page, index: at.pageIndex, ids: doc.textIds });
   }
 
   /**

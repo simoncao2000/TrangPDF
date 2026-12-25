@@ -24,6 +24,7 @@ export * from "./page-text/block-items";
 export {
   blockEdges,
   firstBaselineOf,
+  fitKey,
   hasText,
   moveBlock,
   newTextBlock,

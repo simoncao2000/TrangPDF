@@ -61,8 +61,9 @@ export function textOf(runs: readonly TextRun[]): string {
 export function runsSignature(runs: readonly TextRun[]): string {
   const pieces: [string, string][] = [];
   for (const run of runs.filter(({ text }) => text)) {
-    const { fontSize, bold, italic, underline, color } = run;
-    const key = JSON.stringify([textRunFont(run), Math.round(fontSize * 20), bold, italic, underline, color]);
+    const { fontSize, letterSpacing = 0, bold, italic, underline, color } = run;
+    const size = Math.round(fontSize * 20);
+    const key = JSON.stringify([textRunFont(run), size, letterSpacing, bold, italic, underline, color]);
     const last = pieces.at(-1);
     if (last?.[1] === key) last[0] += run.text;
     else pieces.push([run.text, key]);
@@ -170,10 +171,14 @@ export function lettersOf(text: string): string[] {
  * Splits runs into measured words, keeping the style of every piece.
  * @param runs The flow.
  * @param metrics The faces' widths.
- * @param emptySpace The gap to use, in ems, for a face that draws no space.
+ * @param blankWidth Tells how wide one blank of a run is.
  * @returns The words, or null when a face cannot write one of them. Blanks before the first word are dropped.
  */
-export function wordsOf(runs: readonly TextRun[], metrics: TextMetrics, emptySpace: number): Word[] | null {
+export function wordsOf(
+  runs: readonly TextRun[],
+  metrics: TextMetrics,
+  blankWidth: (blanks: TextRun) => number,
+): Word[] | null {
   const words: { parts: { run: TextRun; width: number }[]; width: number; gap: number; blanks: TextRun[] }[] = [];
   for (const run of runs) {
     for (const text of run.text.split(WORD_CUTS).filter(Boolean)) {
@@ -181,7 +186,7 @@ export function wordsOf(runs: readonly TextRun[], metrics: TextMetrics, emptySpa
       const current = words.at(-1);
       if (/^\s/.test(text)) {
         if (!current) continue;
-        current.gap += text.length * (metrics.space(piece) || emptySpace * run.fontSize);
+        current.gap += text.length * blankWidth(piece);
         current.blanks.push(piece);
         continue;
       }

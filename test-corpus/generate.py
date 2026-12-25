@@ -159,6 +159,31 @@ def latex_spaces():
         f"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding /FirstChar 32 /LastChar 126 /Widths [{zero_space_widths}] >>",
     )
 
+def word_marks():
+    """Repeat the edited latex-spaces line as earlier versions of the app saved it: a marked object per word."""
+    words = [("Dean", 72), ("List7", 143.76), ("times", 208.848), ("recipient", 280.584)]
+    content = "".join(
+        f"/TrangPDFLine <</gap 14.4000015/id(new-1)>> BDC\nBT /F1 24 Tf 1 0 0 1 {x} 700 Tm ({word}) Tj ET\nEMC\n"
+        for word, x in words
+    )
+    return text_pdf(
+        content.encode(),
+        f"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding /FirstChar 32 /LastChar 126 /Widths [{zero_space_widths}] >>",
+    )
+
+def spaced_text():
+    """Draw lines whose letters or words are set apart: by letter spacing, by word spacing and by kerning."""
+    rows = [
+        ("3 Tc", 14, "(HARBOUR OPENING HOURS)"), ("6 Tw", 12, "(Boats wait beside the outer wall)"),
+        ("0.4 Tc", 12, "(Loose letters along this line)"), ("-0.3 Tc", 12, "(Tight letters along this line)"),
+        ("0 Tc", 12, "(W) 40 (av) 25 (es break) 20 ( ov) 25 (er the low w) 30 (all)"),
+    ]
+    return page("".join(
+        f"BT 0 Tc 0 Tw {spacing} /F1 {size} Tf 1 0 0 1 72 {700 - 60 * row} Tm [{text}] TJ ET\n"
+        for row, (spacing, size, text) in enumerate(rows)
+    ), "/Font << /F1 5 0 R >>", [HELV])
+
+
 FONTS = HERE.parent / "packages/ui/src/assets/fonts"
 ARABIC = (HERE.parent / "packages/ui/node_modules/@fontsource-variable/playpen-sans-arabic/files"
           / "playpen-sans-arabic-arabic-wght-normal.woff2")
@@ -674,7 +699,9 @@ def main():
     """Select builders without touching other fixtures or the founder's performance sample."""
     builders = {
         "three-pages": three_pages, "encrypted-harbour": encrypted, "annotated": annotated, "form": form_pdf,
-        "text": plain_text, "latex-spaces": latex_spaces, "damaged": lambda: three_pages()[:180],
+        "text": plain_text, "latex-spaces": latex_spaces, "text-word-marks": word_marks,
+        "text-spaced": spaced_text,
+        "damaged": lambda: three_pages()[:180],
         "not-a-pdf": lambda: bytes.fromhex("89504e470d0a1a0a0000000d49484452") + bytes(64),
         "fonts-standard14": partial(canvas_pdf, standard_fonts), "fonts-truetype-subset": partial(canvas_pdf, subset_fonts),
         "fonts-embedded-tj": partial(cid_font, "Tide tables today", 800),

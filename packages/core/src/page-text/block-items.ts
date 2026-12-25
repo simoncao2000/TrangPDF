@@ -1,6 +1,7 @@
 /** Reads a detected block back into items: each paragraph or list item with its own indent, spacing and marker. */
 import type { PdfRect } from "@pdf-editor/shared";
 import { lineClearance } from "./line-clearance";
+import { median } from "./median";
 import { TEXT_RUN_LINE_HEIGHT, type PageTextObject, type TextRun } from "./page-text";
 import { largestSize, type BlockItem, type EditableBlock, type ItemAlign, type SourceLine } from "./block-layout";
 import type { TextBlock, TextBlockLine } from "./text-blocks";
@@ -95,6 +96,7 @@ function readRow(line: TextBlockLine, byId: ReadonlyMap<string, PageTextObject>)
     right = bounds.x + bounds.width;
   }
   const em = Math.max(...fragments.map(({ fontSize }) => fontSize));
+  const space = median(body.flatMap((fragment) => fragment.space ?? []));
   const [first, ...rest] = runs;
   const indented = !first || /^\s/.test(first.text);
   const text = first ? [{ ...first, text: first.text.trimStart() }, ...rest] : [];
@@ -107,6 +109,7 @@ function readRow(line: TextBlockLine, byId: ReadonlyMap<string, PageTextObject>)
     em,
     start: marker?.x ?? (first?.baseline ?? body[0]!.bounds).x,
     continuesWord: body.at(-1)?.continuesWord,
+    ...(space !== undefined && { space }),
     ...(marker && { marker }),
   };
 }
@@ -135,14 +138,6 @@ function alignOf(rows: readonly Row[]): ItemAlign {
   if (even(lefts)) return rows.length > 2 && even(rows.slice(0, -1).map(({ right }) => right)) ? "justify" : "left";
   if (even(rows.map(({ left, right }) => left + right))) return "center";
   return even(rows.map(({ right }) => right)) ? "right" : "left";
-}
-
-/**
- * @param values Numbers.
- * @returns The middle one, or undefined for none.
- */
-function median(values: readonly number[]): number | undefined {
-  return [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
 }
 
 /**
@@ -187,13 +182,14 @@ export function editableBlock(block: TextBlock, objects: readonly PageTextObject
       pitch: pitches[index] ?? usual ?? head!.em * TEXT_RUN_LINE_HEIGHT,
       spacing: index ? paragraphs[index - 1]!.at(-1)!.baseline - head!.baseline : 0,
       ...(head!.marker && { marker: head!.marker }),
-      source: rows.map(({ ids, runs, left, right, baseline, continuesWord }) => ({
+      source: rows.map(({ ids, runs, left, right, baseline, continuesWord, space }) => ({
         ids,
         runs,
         left,
         right,
         baseline,
         continuesWord,
+        ...(space !== undefined && { space }),
       })),
     };
   });

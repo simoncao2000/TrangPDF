@@ -38,7 +38,6 @@ type EngineApi = Pick<
   | "findText"
   | "getTextObjects"
   | "getTextObjectAt"
-  | "replacePageText"
   | "editPageText"
   | "togglePageTextEdit"
   | "dropPageTextEdit"
@@ -48,7 +47,6 @@ type EngineApi = Pick<
   | "releaseFont"
   | "checkPageTextFont"
   | "getPageFonts"
-  | "showPageText"
   | "movePageText"
   | "renderTextObject"
 >;
@@ -119,7 +117,7 @@ function checkedTextRun(run: TextRun, mayBeEmpty = false): TextRun {
     !run ||
     typeof run.text !== "string" ||
     (!run.text && !mayBeEmpty) ||
-    !Number.isFinite(run.fontSize) ||
+    ![run.fontSize, run.letterSpacing ?? 0].every(Number.isFinite) ||
     !(run.font?.kind === "embedded"
       ? typeof run.font.fontId === "string" &&
         typeof run.font.name === "string" &&
@@ -342,9 +340,6 @@ export function createEngineHost(deps: EngineHostDeps): { receive(request: Engin
     async getTextObjectAt({ point, ...at }) {
       return [unwrap(requireEngine().getTextObjectAt(at, point))];
     },
-    async replacePageText({ id, newId, text, ...at }) {
-      return [unwrap(requireEngine().replacePageText(at, id, newId, text))];
-    },
     async editPageText({ id, editId, runs, ...at }) {
       return [unwrap(await requireEngine().editPageText(at, id, editId, checkedEditRuns(runs)))];
     },
@@ -396,9 +391,6 @@ export function createEngineHost(deps: EngineHostDeps): { receive(request: Engin
       const rendered = unwrap(requireEngine().renderTextObject(at, id, scale));
       const bitmap = await deps.toBitmap(rendered);
       return [{ bitmap, width: rendered.width, height: rendered.height }, [bitmap]];
-    },
-    async showPageText({ show, hide, ...at }) {
-      return [unwrap(requireEngine().showPageText(at, show, hide))];
     },
     async assemble({ parts, flatten }) {
       const built = requireEngine().assemble(parts, { flatten });

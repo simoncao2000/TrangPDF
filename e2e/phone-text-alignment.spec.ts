@@ -473,9 +473,12 @@ test("editor startup preserves glyph widths for embedded TJ gaps", async ({ page
   await run.evaluate((piece) => window.getSelection()!.collapse(piece.firstChild!, piece.textContent!.length));
   await page.keyboard.insertText("\u00a0Tide");
   await expect(editor).toHaveText("Tide tables today Tide");
-  // The draft now has the blanks the page writer will write, a hair off the mean of the two on the page.
-  const spacing = await run.evaluate((piece) => parseFloat(getComputedStyle(piece).wordSpacing));
-  expect(Math.abs(spacing - original.spacing)).toBeLessThan(0.1);
+  // The draft now has the blanks the page writer will write: the file's own gap, of which the face draws 250 units.
+  const { spacing, size } = await run.evaluate((piece) => {
+    const { wordSpacing, fontSize } = getComputedStyle(piece);
+    return { spacing: parseFloat(wordSpacing), size: parseFloat(fontSize) };
+  });
+  expect(spacing).toBeCloseTo(((800 - 250) / 1000) * size, 2);
   const applied = await run.evaluate((piece) => {
     // WebKit rounds the rects of text ranges to whole pixels, but not those of elements.
     const spaced = piece.getBoundingClientRect().width;

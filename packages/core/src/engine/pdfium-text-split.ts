@@ -10,7 +10,6 @@ import { TextMeasure } from "./pdfium-text-measure";
 import { TextObjectAccess } from "./pdfium-text-object";
 import { MAX_GAP_EM } from "./text-regions";
 
-const DOUBLE_BYTES = 8;
 /** Text render mode that only fills glyphs; other modes carry strokes or clips a new object would lose. */
 const FILL_MODE = 0;
 /** A jump must also be this many times the object's usual word gap, so loosely justified lines stay whole. */
@@ -92,7 +91,7 @@ export class WideTextSplitter {
       const glyphs = wide.get(this.pdfium.FPDFText_GetTextObject(textPage, index));
       if (!glyphs || this.pdfium.FPDFText_IsGenerated(textPage, index) === 1) continue;
       const unicode = this.pdfium.FPDFText_GetUnicode(textPage, index);
-      const origin = this.originOf(textPage, index);
+      const origin = this.measure.charOrigin(textPage, index);
       // A glyph PDFium cannot name or place makes the pieces incomplete, which the ink check then refuses.
       if (origin && unicode > 0) glyphs.push({ text: String.fromCodePoint(unicode), origin });
     }
@@ -148,23 +147,6 @@ export class WideTextSplitter {
   }
 
   /**
-   * Reads where the pen stood for a character.
-   * @param textPage The loaded text page.
-   * @param index The character index.
-   * @returns The origin in page space, or null when PDFium cannot say.
-   */
-  private originOf(textPage: number, index: number): PdfPoint | null {
-    return this.heap.withBuffer(2 * DOUBLE_BYTES, (ptr) =>
-      this.pdfium.FPDFText_GetCharOrigin(textPage, index, ptr, ptr + DOUBLE_BYTES)
-        ? {
-            x: this.pdfium.pdfium.getValue(ptr, "double"),
-            y: this.pdfium.pdfium.getValue(ptr + DOUBLE_BYTES, "double"),
-          }
-        : null,
-    );
-  }
-
-  /**
    * @param handle A text object.
    * @returns Its drawn font size in points.
    */
@@ -208,7 +190,7 @@ export class WideTextSplitter {
     const pieces: Piece[] = [];
     let pen = NaN;
     for (const glyph of placed) {
-      const width = this.widthOf(font, size, glyph.text);
+      const width = this.measure.glyphWidth(font, size, glyph.text);
       if (width === null) return null;
       const last = pieces.at(-1);
       if (last && Math.abs(glyph.at - pen) <= tolerance) {
@@ -220,18 +202,6 @@ export class WideTextSplitter {
       }
     }
     return pieces.filter(({ text }) => text.trim());
-  }
-
-  /**
-   * @param font The font handle.
-   * @param size The font size.
-   * @param glyph One character.
-   * @returns Its advance in text space, or null when the font does not have it.
-   */
-  private widthOf(font: number, size: number, glyph: string): number | null {
-    return this.heap.withBuffer(FLOAT_BYTES, (ptr) =>
-      this.pdfium.FPDFFont_GetGlyphWidth(font, glyph.codePointAt(0)!, size, ptr) ? this.heap.float(ptr) : null,
-    );
   }
 
   /**

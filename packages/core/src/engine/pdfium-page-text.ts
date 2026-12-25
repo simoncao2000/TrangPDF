@@ -2,14 +2,22 @@
  * The page's own text (PDF text objects) on a loaded PDFium page: finding it, changing it, adding
  * new lines of it.
  *
- * Rich edits exchange detached objects with their exact originals. Written blocks and legacy replacement text
- * use the active flag for undo. The engine holds pages open so their object handles remain valid.
+ * Line edits exchange detached objects with their exact originals. Written blocks use the active flag for undo.
+ * The engine holds pages open so their object handles remain valid.
  *
- * A line is usually one text object. A line whose font cannot draw spaces is written one object
- * per word (`pdfium-text-words.ts`); an id then stands for all of its words.
+ * A line is one text object or several: a piece per style or, where the font cannot draw spaces, per word. Its id
+ * stands for all of them (`pdfium-line-marks.ts`).
  */
-import { blockFit, layoutBlock, type EditableBlock, type ItemFit, type PlacedLine } from "../page-text/block-layout";
-import type { TextMetrics } from "../page-text/wrap-text";
+import {
+  blockFit,
+  layoutBlock,
+  type EditableBlock,
+  type ItemFit,
+  type PlacedLine,
+  type PlacedPiece,
+} from "../page-text/block-layout";
+import { lineSpacing, type LineSpacing, type SetLetter } from "../page-text/letter-spacing";
+import { lettersOf, type TextMetrics } from "../page-text/wrap-text";
 import { BlockFaces, faceKey } from "./block-faces";
 import type { WrappedPdfiumModule } from "@embedpdf/pdfium";
 import type { PdfPoint, PdfRect } from "@pdf-editor/shared";
@@ -25,21 +33,20 @@ import {
   type TextRunFamily,
 } from "../page-text/page-text";
 import { canSubsetFont, fontTable, missingFontCharacter } from "../page-text/sfnt";
-import { FLOAT_BYTES, PdfiumHeap, RECT_BYTES, type BitmapPixels } from "./pdfium-heap";
+import { DOUBLE_BYTES, FLOAT_BYTES, PdfiumHeap, RECT_BYTES, type BitmapPixels } from "./pdfium-heap";
 import { LineMarks, type AttachedLineMark, type LineMark } from "./pdfium-line-marks";
 import { FontOutlines, TYPED_CHARACTERS } from "./pdfium-font-outlines";
-import { MATRIX_BYTES, MIN_SPACE_EM, TextMeasure } from "./pdfium-text-measure";
-import { TextObjectAccess, type TextPlacement } from "./pdfium-text-object";
+import { MATRIX_BYTES, MIN_SPACE_EM, TextMeasure, type FontFace } from "./pdfium-text-measure";
+import { SpacedText } from "./pdfium-spaced-text";
+import { TextObjectAccess } from "./pdfium-text-object";
 import { readTextSeparators } from "./pdfium-text-separators";
 import type { BlockChange, Rotation } from "./protocol";
 import { readTextWalls, wallsAround, type PageWalls } from "./pdfium-text-walls";
 import { WideTextSplitter } from "./pdfium-text-split";
-import { WordWriter } from "./pdfium-text-words";
 import { detectTextRegions, needsTextSpace, type TextFragment } from "./text-regions";
 
 /** A point this close to a text object's box (in points) still hits it. */
 const HIT_TOLERANCE = 2;
-const DOUBLE_BYTES = 8;
 const OPAQUE = 255;
 const PATH_OBJECT = 2;
 const WINDING_FILL = 2;
@@ -50,35 +57,6 @@ const EXACT_RUN = -1;
 const BLANK = /[\s\u200b\u2060\ufeff]/u;
 /** A text that draws nothing at all. */
 const ONLY_BLANKS = /^[\s\u200b\u2060\ufeff]+$/u;
-/**
- * @param matrix A text object's matrix.
- * @returns How far it is turned counterclockwise when that is a whole number of quarters, otherwise nothing.
- */
-function quarterTurn([a = 1, b = 0]: readonly number[]): 90 | 180 | 270 | undefined {
-  const quarters = (Math.atan2(b, a) * 2) / Math.PI;
-  // shortcut: a line at a slant is edited flat; give the editor its exact angle if that matters.
-  if (Math.abs(quarters - Math.round(quarters)) > 0.001) return undefined;
-  return ([undefined, 90, 180, 270] as const)[(Math.round(quarters) + 4) % 4];
-}
-
-/**
- * @param matrix A matrix.
- * @param angle A turn about the origin, counterclockwise.
- * @returns The matrix followed by the turn.
- */
-function turned(matrix: readonly number[], angle: Rotation): number[] {
-  const [cos, sin] = ({ 0: [1, 0], 90: [0, 1], 180: [-1, 0], 270: [0, -1] } as const)[angle];
-  const [a = 1, b = 0, c = 0, d = 1, e = 0, f = 0] = matrix;
-  return [
-    a * cos - b * sin,
-    a * sin + b * cos,
-    c * cos - d * sin,
-    c * sin + d * cos,
-    e * cos - f * sin,
-    e * sin + f * cos,
-  ];
-}
-
 /** The characters a symbol font maps into Unicode's private area. */
 const PRIVATE_USE = /[\uf020-\uf0ff]/u;
 /** A text with a blank at its start, and one with a blank at its end. */
@@ -119,6 +97,14 @@ interface WrittenRun {
   readonly advance: number;
 }
 
+/** A text object that is not on the page yet, how far it moves the pen, and the linear part of its matrix. */
+interface DetachedRun {
+  readonly handle: number;
+  readonly advance: number;
+  /** An identity matrix when missing. */
+  readonly matrix?: readonly number[];
+}
+
 /** The page being edited: its document, the loaded page and the document's text ids. */
 export interface PageContext {
   readonly fallbackSlots?: ReadonlySet<number>;
@@ -128,6 +114,8 @@ export interface PageContext {
   readonly doc: number;
   /** A loaded (held) page handle. */
   readonly page: number;
+  /** The page's index in the document. */
+  readonly index: number;
   readonly ids: TextObjectIds;
 }
 
@@ -356,7 +344,6 @@ export class PageTextObjects {
   private readonly objects: TextObjectAccess;
   private readonly measure: TextMeasure;
   private readonly marks: LineMarks;
-  private readonly words: WordWriter;
   private readonly splitter: WideTextSplitter;
   private readonly outlines: FontOutlines;
 
@@ -369,7 +356,6 @@ export class PageTextObjects {
     this.objects = new TextObjectAccess(pdfium);
     this.measure = new TextMeasure(pdfium);
     this.marks = new LineMarks(pdfium);
-    this.words = new WordWriter(pdfium);
     this.splitter = new WideTextSplitter(pdfium);
     this.outlines = new FontOutlines(pdfium);
   }
@@ -615,7 +601,7 @@ export class PageTextObjects {
     for (let index = count - 1; index >= 0; index--) {
       const handle = this.pdfium.FPDFPage_GetObject(page.page, index);
       if (!this.objects.isActiveText(handle) || !hits(this.objects.boundsOf(handle), point)) continue;
-      const context = { ...page, fonts: new Map<number, FontStyle>() };
+      const context: DescribeContext = { ...page, fonts: new Map(), widths: new Map() };
       return this.objects.withTextPage(page.page, (textPage) => {
         const read = this.pageRegions(page, textPage);
         const region = read.regions.find(({ members }) => members.some((member) => member.handle === handle));
@@ -634,7 +620,7 @@ export class PageTextObjects {
    */
   list(page: PageContext): PageTextObject[] {
     this.splitWideText(page);
-    const context = { ...page, fonts: new Map<number, FontStyle>() };
+    const context: DescribeContext = { ...page, fonts: new Map(), widths: new Map() };
     return this.objects.withTextPage(page.page, (textPage) => {
       const read = this.pageRegions(page, textPage);
       const walls = readTextWalls(this.pdfium, page.page);
@@ -947,8 +933,8 @@ export class PageTextObjects {
     const scale = Math.hypot(a, b) || 1;
     const u = a / scale;
     const v = b / scale;
-    const origin = this.charOrigin(textPage, source.first) ?? { x, y };
-    const letter = source.letter > source.first ? this.charOrigin(textPage, source.letter) : null;
+    const origin = this.measure.charOrigin(textPage, source.first) ?? { x, y };
+    const letter = source.letter > source.first ? this.measure.charOrigin(textPage, source.letter) : null;
     const start = u * origin.x + v * origin.y;
     // Negative word spacing can put the letters before the blank; the box then starts at the letters.
     const textStart = letter && u * letter.x + v * letter.y > start ? letter : null;
@@ -978,60 +964,6 @@ export class PageTextObjects {
   }
 
   /**
-   * @param textPage The loaded PDFium text page.
-   * @param index A native character index.
-   * @returns Where the character's pen starts in PDF space, or null if PDFium cannot say.
-   */
-  private charOrigin(textPage: number, index: number): PdfPoint | null {
-    return this.heap.withBuffer(2 * DOUBLE_BYTES, (ptr) =>
-      this.pdfium.FPDFText_GetCharOrigin(textPage, index, ptr, ptr + DOUBLE_BYTES)
-        ? {
-            x: this.pdfium.pdfium.getValue(ptr, "double"),
-            y: this.pdfium.pdfium.getValue(ptr + DOUBLE_BYTES, "double"),
-          }
-        : null,
-    );
-  }
-
-  /**
-   * Replaces a line's text: switches the original off and inserts a replacement right after it.
-   * Tries, in order: the original font; the original font one object per word, with the original
-   * gaps (for fonts whose space has no width); the closest standard font.
-   * @param page The page.
-   * @param id The line's id.
-   * @param newId The id to give the replacement.
-   * @param text The new text.
-   * @returns False if `id` is not visible text on this page or PDFium refused the text.
-   */
-  replace(page: PageContext, id: string, newId: string, text: string): boolean {
-    const originals = page.ids.handlesOf(id);
-    const indexes = originals.map((handle) => this.objects.indexOf(page.page, handle));
-    const visible = originals.every((handle) => this.objects.isActiveText(handle));
-    if (originals.length === 0 || indexes.some((index) => index < 0) || !visible) return false;
-    // Read while the original still shows: PDFium cannot read the text of a switched-off object,
-    // and parking moves it.
-    const first = originals[0]!;
-    const placement: TextPlacement = {
-      at: Math.max(...indexes) + 1,
-      model: { object: first, matrix: this.measure.matrixOf(first) },
-    };
-    const gap = this.words.gapOf(page, originals);
-    // Off before writing, so the replacement is read on its own.
-    for (const original of originals) this.switchOff(page.ids, original);
-    const inFont = this.writeInFont(page, placement, text);
-    const made =
-      inFont.made ??
-      (inFont.lettersFit ? this.words.write(page, placement, { id: newId, gap }, text) : null) ??
-      this.writeInStandardFont(page, placement, text);
-    if (!made) {
-      for (const original of originals) this.switchOn(page.ids, original);
-      return false;
-    }
-    page.ids.register(newId, made);
-    return true;
-  }
-
-  /**
    * Reads one line and matches its unchanged runs before any font is prepared.
    * @param page The loaded page.
    * @param id The line id.
@@ -1041,7 +973,7 @@ export class PageTextObjects {
   planEdit(page: PageContext, id: string, runs: readonly TextRun[]): LineEditPlan | null {
     const handles = page.ids.handlesOf(id);
     if (!handles.length) return null;
-    const context = { ...page, fonts: new Map<number, FontStyle>() };
+    const context: DescribeContext = { ...page, fonts: new Map(), widths: new Map() };
     return this.objects.withTextPage(page.page, (textPage) => {
       const read = this.pageRegions(page, textPage);
       const region = read.regions.find((candidate) => candidate.id === id);
@@ -1075,7 +1007,9 @@ export class PageTextObjects {
     const trailingSpace =
       mark?.gap === RUN_WITH_TRAILING_SPACE || (!mark && !!member.imported && member.imported.text !== run.text);
     const width = this.measure.advanceOf({ doc: page.doc, font, size }, run.text);
-    const advance = (width ?? this.measure.lengthAlongBaseline(handle)) * Math.hypot(matrix[0]!, matrix[1]!);
+    const spacing = width === null ? 0 : lettersOf(run.text).length * spacingAfter({ ...run, fontSize: size });
+    const advance =
+      ((width ?? this.measure.lengthAlongBaseline(handle)) + spacing) * Math.hypot(matrix[0]!, matrix[1]!);
     const underline = this.underlineAt(page.page, index + 1);
     return { handle, index, matrix, advance, underline, trailingSpace, mark };
   }
@@ -1089,10 +1023,11 @@ export class PageTextObjects {
    */
   commitEdit(page: PageContext, plan: LineEditPlan, runs: readonly TextRun[]): HeldLineEdit | null {
     const fonts = new Map<string, number>();
+    const spaced = new SpacedText(this.pdfium, page.doc, page.index);
     const layout: EditLayout = { incoming: [], inPlace: new Set(), translations: [] };
     let committed = false;
     try {
-      const editedLine = this.stageEdit({ page, plan, fonts, layout }, runs);
+      const editedLine = this.stageEdit({ page, plan, fonts, spaced, layout }, runs);
       if (!editedLine) return null;
       const originals = plan.original.flatMap(({ handle, index, underline }) =>
         underline ? [{ handle, index }, underline] : [{ handle, index }],
@@ -1146,6 +1081,7 @@ export class PageTextObjects {
           if (!retained) this.pdfium.FPDFPageObj_Destroy(handle);
         }
       }
+      spaced.close();
       for (const font of fonts.values()) this.pdfium.FPDFFont_Close(font);
     }
   }
@@ -1251,14 +1187,14 @@ export class PageTextObjects {
     const { anchor, slot } = target;
     const prepared = this.prepareGeometry(context, run, model, slot);
     if (!prepared) return null;
-    const { handle, advance, matrix, sized, width } = prepared;
+    const { handle, advance, matrix, sized, width, scale } = prepared;
     layout.incoming.push({ handle, anchor });
     if (slot && !slot.trailingSpace && width > slot.advance) {
       if (this.crossesDivider(page, slot, matrix[4]! + width)) return null;
       this.shiftFollowing(context, slot, width - slot.advance);
     }
 
-    if (!this.setMatrix(handle, matrix)) return null;
+    if (!this.setMatrix(handle, [...matrix.slice(0, 4).map((value) => value * scale), ...matrix.slice(4)])) return null;
     if (run.underline) {
       const paths: number[] = [];
       const staged = this.stageUnderline({ run: sized, advance }, matrix, paths);
@@ -1278,14 +1214,17 @@ export class PageTextObjects {
    */
   private prepareGeometry(context: EditStageContext, run: TextRun, model: number[], slot?: EditSourceRun) {
     const sized = { ...run, fontSize: run.fontSize / (Math.hypot(model[2]!, model[3]!) || 1) };
-    const written = this.writeRun(context.page, sized, context.fonts);
+    const spaced = this.writeSpaced(context.page, sized, context.fonts, context.spaced);
+    // shortcut: a face the page does not space the letters of sets them by itself; the block writer places each letter.
+    const written = spaced ?? this.writeRun(context.page, sized, context.fonts);
     if (!written) return null;
-    const natural = written.advance * Math.hypot(model[0]!, model[1]!);
+    const advance = written.advance + (spaced ? lettersOf(run.text).length * spacingAfter(sized) : 0);
+    const natural = advance * Math.hypot(model[0]!, model[1]!);
     const fit = slot && natural > 0 ? Math.max(MIN_FIT_SCALE, Math.min(1, slot.advance / natural)) : 1;
     const matrix = [...model];
     matrix[0] = model[0]! * fit;
     matrix[1] = model[1]! * fit;
-    return { ...written, sized, matrix, width: natural * fit };
+    return { handle: written.handle, advance, sized, matrix, width: natural * fit, scale: spaced?.matrix?.[0] ?? 1 };
   }
 
   /**
@@ -1455,6 +1394,7 @@ export class PageTextObjects {
   ): BlockChange | null {
     const fonts = new Map<string, number>();
     const lines: { id: string; texts: number[]; all: number[] }[] = [];
+    const spaced = new SpacedText(this.pdfium, page.doc, page.index);
     let inserted = false;
     try {
       const metrics = this.blockMetrics(page, options.faces, fonts);
@@ -1466,7 +1406,8 @@ export class PageTextObjects {
         lines.push(staged);
         const flow = typeof line.flow === "number" ? `${options.idBase}:flow:${line.flow}` : line.flow;
         const turnedLine = { ...line, flow, angle: block.angle ?? 0 };
-        if (page.ids.handlesOf(staged.id).length || !this.stageBlockLine(page, turnedLine, fonts, staged)) return null;
+        if (page.ids.handlesOf(staged.id).length || !this.stageBlockLine(page, turnedLine, { fonts, spaced }, staged))
+          return null;
       }
       this.show(page, [], changes.hide);
       const placed = lines.map(({ all }, index) => ({ all, baseline: changes.write[index]!.baseline }));
@@ -1482,6 +1423,7 @@ export class PageTextObjects {
       return { added: lines.map(({ id }) => id), hidden: changes.hide };
     } finally {
       if (!inserted) for (const { all } of lines) for (const handle of all) this.pdfium.FPDFPageObj_Destroy(handle);
+      spaced.close();
       for (const font of fonts.values()) this.pdfium.FPDFFont_Close(font);
     }
   }
@@ -1572,7 +1514,8 @@ export class PageTextObjects {
       face: (run) => faces.resolve(run) ?? run,
       width: (run) => {
         const written = faces.resolve(run);
-        return written && measure(written);
+        const width = written && measure(written);
+        return width && width + lettersOf(run.text).length * spacingAfter(run);
       },
       space: (run) => {
         const letter = faces.spaceProbe(run);
@@ -1581,7 +1524,7 @@ export class PageTextObjects {
         const pair = measure({ ...blank, text: `${letter} ${letter}` });
         const single = measure({ ...blank, text: letter });
         const space = pair === null || single === null ? 0 : pair - 2 * single;
-        return space < MIN_SPACE_EM * run.fontSize ? 0 : space;
+        return space < MIN_SPACE_EM * run.fontSize ? 0 : space + spacingAfter(run);
       },
     };
   }
@@ -1590,33 +1533,70 @@ export class PageTextObjects {
    * Creates one line's objects without adding them to the page.
    * @param page The page with its prepared faces.
    * @param line Where its pieces go, and how far its points are turned to the page's.
-   * @param fonts Font handles owned by this write.
+   * @param owned Font handles owned by this write, and the page's own objects for spaced letters.
    * @param staged Collects the line's text objects, and all its objects in drawing order.
    * @returns Whether every piece is ready.
    */
   private stageBlockLine(
     page: PageContext,
     line: PlacedLine & { readonly flow?: string; readonly angle: Rotation },
-    fonts: Map<string, number>,
+    { fonts, spaced }: { readonly fonts: Map<string, number>; readonly spaced: SpacedText },
     staged: { readonly id: string; readonly texts: number[]; readonly all: number[] },
   ): boolean {
-    const { angle } = line;
-    for (const [order, { run, x, spaceAfter, copyOf }] of line.pieces.entries()) {
-      const written: { handle: number; advance: number; matrix?: readonly number[] } | null =
-        copyOf === undefined ? this.writeRun(page, run, fonts) : this.copyBullet(page, run, copyOf, fonts);
-      if (!written) return false;
-      staged.texts.push(written.handle);
-      staged.all.push(written.handle);
-      const matrix = turned([...(written.matrix ?? [1, 0, 0, 1]), x, line.baseline], angle);
-      const { flow, continuesWord, markerless, wrap } = line;
-      const gap = spaceAfter ? RUN_WITH_TRAILING_SPACE : EXACT_RUN;
-      const mark = { id: staged.id, order: order + 1, gap, flow, continuesWord, markerless, wrap };
-      if (!this.setMatrix(written.handle, matrix) || !this.marks.tag(page.doc, written.handle, mark)) return false;
-      if (!run.underline) continue;
-      if (!this.stageUnderline({ run, advance: written.advance }, matrix, staged.all)) return false;
-      if (!this.tagUnderline(page, staged.all.at(-1)!)) return false;
+    const { angle, flow, continuesWord, markerless, wrap } = line;
+    let pen = 0;
+    for (const piece of line.pieces) {
+      const whole = piece.copyOf === undefined ? this.writeSpaced(page, piece.run, fonts, spaced) : null;
+      for (const { run, spaceAfter, copyOf, x = pen } of whole ? [piece] : lettersApart(piece)) {
+        const written: DetachedRun | null =
+          whole ?? (copyOf === undefined ? this.writeRun(page, run, fonts) : this.copyBullet(page, run, copyOf, fonts));
+        if (!written) return false;
+        staged.texts.push(written.handle);
+        staged.all.push(written.handle);
+        const advance = written.advance + lettersOf(run.text).length * spacingAfter(run);
+        pen = x + advance;
+        const matrix = turned([...(written.matrix ?? [1, 0, 0, 1]), x, line.baseline], angle);
+        const gap = spaceAfter ? RUN_WITH_TRAILING_SPACE : EXACT_RUN;
+        const mark = { id: staged.id, order: staged.texts.length, gap, flow, continuesWord, markerless, wrap };
+        if (!this.setMatrix(written.handle, matrix) || !this.marks.tag(page.doc, written.handle, mark)) return false;
+        if (!run.underline) continue;
+        const under = turned([1, 0, 0, 1, x, line.baseline], angle);
+        if (!this.stageUnderline({ run, advance }, under, staged.all)) return false;
+        if (!this.tagUnderline(page, staged.all.at(-1)!)) return false;
+      }
     }
     return true;
+  }
+
+  /**
+   * Writes a run with spaced letters as one object.
+   * @param page The page with its prepared faces.
+   * @param run The run in its final face.
+   * @param fonts Font handles owned by this write.
+   * @param spaced The page's own objects for spaced letters.
+   * @returns The detached run and its advance without the spacing, or null when its letters are not spaced or the page
+   * has no object that spaces them so.
+   */
+  private writeSpaced(
+    page: PageContext,
+    run: TextRun,
+    fonts: Map<string, number>,
+    spaced: SpacedText,
+  ): DetachedRun | null {
+    if (!run.letterSpacing || lettersOf(run.text).length < 2) return null;
+    const plain = this.writeRun(page, run, fonts);
+    if (!plain) return null;
+    try {
+      const font = this.pdfium.FPDFTextObj_GetFont(plain.handle);
+      const object = spaced.take({ font, text: run.text, spacing: run.letterSpacing });
+      if (!object) return null;
+      const scale = run.fontSize / object.size;
+      if (this.fillRun(object.handle, run)) return { ...plain, ...object, matrix: [scale, 0, 0, scale] };
+      this.pdfium.FPDFPageObj_Destroy(object.handle);
+      return null;
+    } finally {
+      this.pdfium.FPDFPageObj_Destroy(plain.handle);
+    }
   }
 
   /**
@@ -1941,45 +1921,6 @@ export class PageTextObjects {
   }
 
   /**
-   * Writes text as one object in the model's font.
-   * @param page The page.
-   * @param placement Where it goes and what it is modelled on.
-   * @param text The new text.
-   * @returns The new object (`null` if the font lacks a glyph or its spaces have no width), and
-   *   whether the font has every letter of the text, so its words could be written one by one.
-   */
-  private writeInFont(
-    page: PageContext,
-    placement: TextPlacement,
-    text: string,
-  ): { made: number[] | null; lettersFit: boolean } {
-    const face = this.words.faceOf(page.doc, placement.model.object);
-    const created = this.pdfium.FPDFPageObj_CreateTextObj(face.doc, face.font, face.size);
-    const made = this.objects.insertLike(page.page, placement, created, text);
-    if (!made) return { made: null, lettersFit: false };
-    // A missing glyph makes the text read back differently.
-    const readBack = this.objects.withTextPage(page.page, (textPage) => this.objects.readText(textPage, made));
-    if (readBack === text && !this.measure.spacesCollapse(face, text)) return { made: [made], lettersFit: true };
-    this.objects.discard(page.page, [made]);
-    return { made: null, lettersFit: withoutSpaces(readBack) === withoutSpaces(text) };
-  }
-
-  /**
-   * Writes text as one object in the standard font closest to the model's.
-   * @param page The page.
-   * @param placement Where it goes and what it is modelled on.
-   * @param text The new text.
-   * @returns The new object, or `null` if PDFium refused the text.
-   */
-  private writeInStandardFont(page: PageContext, placement: TextPlacement, text: string): number[] | null {
-    const original = placement.model.object;
-    const fallback = standardFontFor(this.objects.styleOf(this.pdfium.FPDFTextObj_GetFont(original)));
-    const created = this.pdfium.FPDFPageObj_NewTextObj(page.doc, fallback, this.objects.fontSizeOf(original));
-    const made = this.objects.insertLike(page.page, placement, created, text);
-    return made ? [made] : null;
-  }
-
-  /**
    * Describes a line (one object, or a line of words) and registers its handles in the worker.
    * @param textPage The page's loaded text page.
    * @param context The document's id registry and font styles read so far.
@@ -2011,6 +1952,7 @@ export class PageTextObjects {
       }
       return this.describeRun({ ...member, matrix: matrices[index]!, width: widths[index] }, object, text, context);
     });
+    const { letters, space } = this.spacingOf(textPage, context, members, runs);
     // The block writer places words left to right at one scale, so it cannot redraw these.
     const lineWriterOnly =
       runs.some(({ text }) => RIGHT_TO_LEFT.test(text)) ||
@@ -2022,7 +1964,11 @@ export class PageTextObjects {
     return {
       ...objects[0]!,
       text: runs.map((run) => run.text).join(""),
-      runs,
+      runs: runs.map((run) => {
+        const letterSpacing = letters.get(spacingStyle(run));
+        return letterSpacing ? { ...run, letterSpacing } : run;
+      }),
+      ...(space && { space }),
       ...(lineWriterOnly && { lineWriterOnly }),
       ...(turn && { turn }),
       ...(flow && { flow }),
@@ -2030,6 +1976,71 @@ export class PageTextObjects {
       ...(markerless && { markerless }),
       ...(wrap && { wrap }),
     };
+  }
+
+  /**
+   * Reads how far apart a line's letters and words are.
+   * @param textPage The page's loaded text page.
+   * @param context The cache of the text page's letters.
+   * @param members The line's objects in logical order.
+   * @param runs What each of them says and looks like.
+   * @returns How the line is set.
+   */
+  private spacingOf(
+    textPage: number,
+    context: DescribeContext,
+    members: readonly RegionMember[],
+    runs: readonly TextRun[],
+  ): LineSpacing {
+    context.letters ??= this.letterIndices(textPage);
+    const line: SetLetter[] = [];
+    for (const [index, { handle }] of members.entries()) {
+      const run = runs[index]!;
+      const [a = 1, b = 0] = this.measure.matrixOf(handle);
+      const scale = Math.hypot(a, b) || 1;
+      const face = { font: this.pdfium.FPDFTextObj_GetFont(handle), size: this.objects.fontSizeOf(handle) };
+      const set = { style: spacingStyle(run), em: run.fontSize };
+      const blankWidth = (this.letterWidth(context, face, " ") ?? 0) * scale;
+      const leading = run.text.length - run.text.trimStart().length;
+      const previous = line.at(-1);
+      if (leading && previous) {
+        line[line.length - 1] = { ...previous, blanks: previous.blanks + leading, blankWidth };
+      }
+      if (!run.text.trim()) continue;
+      const trailing = run.text.length - run.text.trimEnd().length;
+      const own = context.letters.get(handle) ?? [];
+      // PDFium leaves some objects out of the text page.
+      if (!own.length) line.push({ ...set, at: NaN, width: NaN, blanks: trailing, blankWidth });
+      for (const [order, at] of own.entries()) {
+        const origin = this.measure.charOrigin(textPage, at);
+        const letter = String.fromCodePoint(this.pdfium.FPDFText_GetUnicode(textPage, at));
+        line.push({
+          ...set,
+          at: origin ? (a * origin.x + b * origin.y) / scale : NaN,
+          width: (this.letterWidth(context, face, letter) ?? NaN) * scale,
+          blanks: order < own.length - 1 ? own[order + 1]! - at - 1 : trailing,
+          blankWidth,
+        });
+      }
+    }
+    return lineSpacing(line);
+  }
+
+  /**
+   * @param context The cache of widths.
+   * @param face The font handle and size.
+   * @param letter One character.
+   * @returns How far it moves the pen in text space, or null when the font does not have it.
+   */
+  private letterWidth(
+    { widths }: DescribeContext,
+    { font, size }: Pick<FontFace, "font" | "size">,
+    letter: string,
+  ): number | null {
+    const key = `${font} ${size} ${letter}`;
+    let width = widths.get(key);
+    if (width === undefined) widths.set(key, (width = this.measure.glyphWidth(font, size, letter)));
+    return width;
   }
 
   /**
@@ -2180,17 +2191,58 @@ export class PageTextObjects {
   }
 }
 
+/**
+ * @param run A run read from the page.
+ * @returns A key equal for runs in the same face and size, even when every object has a font object of its own.
+ */
+function spacingStyle({ font, fontSize, bold, italic }: TextRun): string {
+  return JSON.stringify([font?.kind === "embedded" && font.name, fontSize, bold, italic]);
+}
+
+/**
+ * @param run A run.
+ * @returns How much further than its font it moves the pen after each letter, in points.
+ */
+function spacingAfter({ letterSpacing = 0, fontSize }: TextRun): number {
+  return letterSpacing * fontSize;
+}
+
+/** A piece to write; one without an `x` goes where the pen is. */
+type LetterPiece = Omit<PlacedPiece, "x"> & { readonly x?: number };
+
+/**
+ * Cuts text whose letters are spaced into letters, because PDFium cannot space those of one object.
+ * @param piece What to write.
+ * @returns It, or its letters with the blanks after them.
+ */
+function lettersApart(piece: PlacedPiece): LetterPiece[] {
+  if (!piece.run.letterSpacing || piece.copyOf !== undefined) return [piece];
+  const letters: string[] = [];
+  for (const letter of lettersOf(piece.run.text)) {
+    if (letter.trim() || !letters.length) letters.push(letter);
+    else letters[letters.length - 1] += letter;
+  }
+  return letters.map((text, index) => ({
+    run: { ...piece.run, text },
+    spaceAfter: index === letters.length - 1 ? piece.spaceAfter : /\s$/.test(text),
+    ...(index === 0 && { x: piece.x }),
+  }));
+}
+
 /** What describing the lines of one loaded text page shares. */
 interface DescribeContext extends PageContext {
   readonly fonts: Map<number, FontStyle>;
   /** Read on the first line that needs it. */
   letters?: Map<number, number[]>;
+  /** The widths of letters measured so far, by font, size and letter. */
+  readonly widths: Map<string, number | null>;
 }
 
 interface EditStageContext {
   readonly page: PageContext;
   readonly plan: LineEditPlan;
   readonly fonts: Map<string, number>;
+  readonly spaced: SpacedText;
   readonly layout: EditLayout;
 }
 
@@ -2239,6 +2291,35 @@ function matchRuns(original: readonly TextRun[], requested: readonly TextRun[]):
 }
 
 /**
+ * @param matrix A text object's matrix.
+ * @returns How far it is turned counterclockwise when that is a whole number of quarters, otherwise nothing.
+ */
+function quarterTurn([a = 1, b = 0]: readonly number[]): 90 | 180 | 270 | undefined {
+  const quarters = (Math.atan2(b, a) * 2) / Math.PI;
+  // shortcut: a line at a slant is edited flat; give the editor its exact angle if that matters.
+  if (Math.abs(quarters - Math.round(quarters)) > 0.001) return undefined;
+  return ([undefined, 90, 180, 270] as const)[(Math.round(quarters) + 4) % 4];
+}
+
+/**
+ * @param matrix A matrix.
+ * @param angle A turn about the origin, counterclockwise.
+ * @returns The matrix followed by the turn.
+ */
+function turned(matrix: readonly number[], angle: Rotation): number[] {
+  const [cos, sin] = ({ 0: [1, 0], 90: [0, 1], 180: [-1, 0], 270: [0, -1] } as const)[angle];
+  const [a = 1, b = 0, c = 0, d = 1, e = 0, f = 0] = matrix;
+  return [
+    a * cos - b * sin,
+    a * sin + b * cos,
+    c * cos - d * sin,
+    c * sin + d * cos,
+    e * cos - f * sin,
+    e * sin + f * cos,
+  ];
+}
+
+/**
  * @param line A line as read from the page.
  * @param walls The page's walls.
  * @returns The line with the walls next to it.
@@ -2261,15 +2342,6 @@ function hits(bounds: PdfRect, point: PdfPoint): boolean {
     point.y >= bounds.y - HIT_TOLERANCE &&
     point.y <= bounds.y + bounds.height + HIT_TOLERANCE
   );
-}
-
-/**
- * A text with its white space taken out.
- * @param text Any text.
- * @returns The text without spaces, tabs or line breaks.
- */
-function withoutSpaces(text: string): string {
-  return text.replace(/\s/g, "");
 }
 
 /**
