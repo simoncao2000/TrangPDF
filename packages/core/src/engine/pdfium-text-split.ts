@@ -90,7 +90,7 @@ export class WideTextSplitter {
     for (let index = 0; index < count; index++) {
       const glyphs = wide.get(this.pdfium.FPDFText_GetTextObject(textPage, index));
       if (!glyphs || this.pdfium.FPDFText_IsGenerated(textPage, index) === 1) continue;
-      const unicode = this.pdfium.FPDFText_GetUnicode(textPage, index);
+      const unicode = this.measure.codePoint(textPage, index);
       const origin = this.measure.charOrigin(textPage, index);
       // A glyph PDFium cannot name or place makes the pieces incomplete, which the ink check then refuses.
       if (origin && unicode > 0) glyphs.push({ text: String.fromCodePoint(unicode), origin });

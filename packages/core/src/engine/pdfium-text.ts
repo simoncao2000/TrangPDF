@@ -149,7 +149,8 @@ export class PageText {
       let text = "";
       for (let i = 0; i < Math.max(0, written - 1); i++)
         text += String.fromCharCode(this.pdfium.pdfium.getValue(ptr + i * UTF16_BYTES, "i16") & 0xffff);
-      return text;
+      // PDFium's sign for a hyphen that breaks a word, and the line, in two.
+      return text.replaceAll("\ufffe", "-\n");
     });
   }
 
