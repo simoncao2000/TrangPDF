@@ -1,5 +1,13 @@
 {
   "printWidth": 120,
   "plugins": ["prettier-plugin-tailwindcss"],
-  "tailwindStylesheet": "./apps/web/src/index.css"
+  "tailwindStylesheet": "./apps/web/src/index.css",
+  "overrides": [
+    {
+      "files": "apps/docs/**/*.md",
+      "options": {
+        "embeddedLanguageFormatting": "off"
+      }
+    }
+  ]
 }

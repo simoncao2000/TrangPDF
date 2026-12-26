@@ -74,6 +74,18 @@ describe("production static server", () => {
     expect(await compressed.arrayBuffer()).toEqual(await plain.arrayBuffer());
   });
 
+  test("serves the guide's pages without their extension and gives it a 404 page of its own", async () => {
+    const home = await fetch(`${origin}/docs`);
+    expect(home.url).toBe(`${origin}/docs/`);
+    expect(await home.text()).toContain("TrangPDF docs");
+    const page = await fetch(`${origin}/docs/architecture`);
+    expect(page.status).toBe(200);
+    expect(page.headers.get("Content-Type")).toContain("text/html");
+    const missing = await fetch(`${origin}/docs/no-such-page`);
+    expect(missing.status).toBe(404);
+    expect(await missing.text()).toContain("TrangPDF docs");
+  });
+
   test("serves real files before applying the SPA fallback", async () => {
     const asset = await fetch(`${origin}/favicon.svg`);
     expect(asset.status).toBe(200);

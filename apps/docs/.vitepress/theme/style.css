@@ -1,0 +1,80 @@
+/* TrangPDF's look on VitePress's default theme: neutral greys, one blue, hand lettering for titles. */
+:root {
+  --vp-c-brand-1: #345f80;
+  --vp-c-brand-2: #276494;
+  --vp-c-brand-3: #345f80;
+  --vp-c-brand-soft: #e8f1f7;
+  --vp-c-text-1: #292927;
+  --vp-c-text-2: #646462;
+  --vp-c-bg-alt: #f8f8f7;
+  --vp-c-bg-soft: #f1f1ef;
+  --font-hand: "Playpen Sans Variable", system-ui, sans-serif;
+  --diagram-line: #747471;
+  --diagram-note: #e8f1f7;
+  --diagram-focus: #345f80;
+  --diagram-on-focus: #ffffff;
+}
+.dark {
+  --vp-c-brand-1: #9cc3e2;
+  --vp-c-brand-2: #b7d5ec;
+  --vp-c-brand-3: #345f80;
+  --vp-c-brand-soft: #22384a;
+  --vp-c-text-1: #ededed;
+  --vp-c-text-2: #b4b4b2;
+  --vp-c-bg: #191919;
+  --vp-c-bg-alt: #202020;
+  --vp-c-bg-soft: #262626;
+  --diagram-line: #9a9a97;
+  --diagram-note: #22384a;
+  --diagram-focus: #9cc3e2;
+  --diagram-on-focus: #16222c;
+}
+
+.VPNavBarTitle .title,
+.vp-doc :is(h1, h2, h3) {
+  font-family: var(--font-hand);
+}
+/* The logo's own colours follow the system, not the switch in this site's top bar. */
+.VPNavBarTitle .logo {
+  filter: brightness(0) opacity(0.85);
+}
+.dark .VPNavBarTitle .logo {
+  filter: brightness(0) invert(0.93);
+}
+
+/* References to code: the line number is quiet, the file name above a quote is small. */
+.source-line {
+  color: var(--vp-c-text-2);
+  font-size: 0.85em;
+}
+.vp-doc .source-file {
+  margin: 20px 0 -12px;
+  font-family: var(--vp-font-family-mono);
+  font-size: 12px;
+}
+.vp-doc .source-file a {
+  color: var(--vp-c-text-2);
+  text-decoration: none;
+}
+.vp-doc .source-file a:hover {
+  text-decoration: underline;
+}
+
+.diagram,
+.diagram-source {
+  margin: 24px 0;
+  overflow-x: auto;
+}
+.diagram svg {
+  display: block;
+  margin: 0 auto;
+}
+/* Mermaid measures its labels outside the page's text styles, so they must not reach them. */
+.vp-doc .diagram p {
+  margin: 0;
+  line-height: 1.5;
+}
+.diagram-source {
+  color: var(--vp-c-text-2);
+  font-size: 12px;
+}

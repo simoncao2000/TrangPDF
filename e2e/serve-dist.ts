@@ -47,7 +47,8 @@ Bun.serve({
   hostname: "localhost",
   port: Number(process.env.PORT ?? 5199),
   /**
-   * Serve existing assets, falling back to index.html like Cloudflare Pages' single-page fallback.
+   * Serve existing assets, falling back to index.html like Cloudflare Pages' single-page fallback. The guide under
+   * /docs has a page per file and its own 404 page.
    * @param request Incoming browser request.
    * @returns Static response with all matching `_headers` rules.
    */
@@ -65,8 +66,19 @@ Bun.serve({
     if (["/_headers", "/_redirects"].includes(path.replace(/\/{2,}/g, "/"))) {
       return new Response(null, { status: 404 });
     }
+    if (path === "/docs") return Response.redirect("/docs/", 308);
+    let status = 200;
     let served = path === "/app" ? "/app/index.html" : path.endsWith("/") ? path + "index.html" : path;
     let file = Bun.file(resolve(root, "." + served));
+    if (path.startsWith("/docs/") && !(await file.exists())) {
+      served = `${path}.html`;
+      file = Bun.file(resolve(root, "." + served));
+      if (!(await file.exists())) {
+        status = 404;
+        served = "/docs/404.html";
+        file = Bun.file(resolve(root, "." + served));
+      }
+    }
     if (!(await file.exists())) {
       if (/\.[a-z0-9]+$/i.test(path)) return new Response(null, { status: 404 });
       served = path.startsWith("/app/") ? "/app/index.html" : "/index.html";
@@ -91,6 +103,6 @@ Bun.serve({
         return new Response(request.method === "HEAD" ? null : compressed, { headers });
       }
     }
-    return new Response(request.method === "HEAD" ? null : file, { headers });
+    return new Response(request.method === "HEAD" ? null : file, { headers, status });
   },
 });

@@ -174,6 +174,9 @@ The interface is a "sketchbook": quiet neutral surfaces, a single hand-lettered 
 
 ## Architecture
 
+> [!TIP]
+> New to the code? The [developer guide](https://trangpdf.pages.dev/docs/) explains every part, how to add a feature and how to test it, with exercises. Its source is in [`apps/docs`](apps/docs).
+
 The app runs in the browser, and the PDF engine runs beside it in a worker. This is what happens when you read, edit and save:
 
 ```mermaid
@@ -241,6 +244,7 @@ flowchart LR
 ```text
 .
 ├── apps/
+│   ├── docs/                developer guide, published at /docs
 │   └── web/                 Vite app: wires the engine, adapters and UI together
 ├── packages/
 │   ├── core/src/
@@ -283,7 +287,8 @@ The landing page serves static HTML with canonical and social metadata, FAQ and 
 | Script              | What it does                              |
 | ------------------- | ----------------------------------------- |
 | `bun run dev`       | Start the web app with hot reload         |
-| `bun run build`     | Build the web app for production          |
+| `bun run docs`      | Start the developer guide                 |
+| `bun run build`     | Build the web app and the guide           |
 | `bun run typecheck` | Type check every package                  |
 | `bun run lint`      | Lint, including the layer boundary rules  |
 | `bun run test`      | Run unit and property tests               |

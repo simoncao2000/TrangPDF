@@ -30,6 +30,7 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
 # caches
 .eslintcache
+apps/docs/.vitepress/cache/
 .cache
 *.tsbuildinfo
 
