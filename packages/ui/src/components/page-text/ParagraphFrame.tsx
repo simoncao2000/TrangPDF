@@ -1,7 +1,13 @@
 import type { PdfRect } from "@pdf-editor/shared";
 import type { PageFrame } from "@pdf-editor/core";
 import { memo, useEffect, useRef, type ComponentProps } from "react";
-import { TEXT_FRAME_DASH, TEXT_FRAME_RADIUS, TEXT_FRAME_STROKE, textFrameRect } from "../text-format/frame-edge";
+import {
+  TEXT_FRAME_DASH,
+  TEXT_FRAME_RADIUS,
+  TEXT_FRAME_STROKE,
+  textFrameRect,
+  textOutlineRect,
+} from "../text-format/frame-edge";
 
 import { activateLine } from "./page-hit";
 
@@ -42,7 +48,6 @@ export const ParagraphFrame = memo(function ParagraphFrame({
   ...handlers
 }: ParagraphFrameProps) {
   const range = rangeId !== undefined;
-  const box = textFrameRect(bounds, frame);
   const edge = useRef<SVGRectElement>(null);
   useEffect(() => {
     const target = edge.current;
@@ -67,7 +72,7 @@ export const ParagraphFrame = memo(function ParagraphFrame({
         aria-description={
           range ? "Press Enter to edit the text, or use the arrow keys to move it" : "Click to edit or drag to move"
         }
-        {...box}
+        {...textOutlineRect(bounds, frame)}
         rx={TEXT_FRAME_RADIUS}
         pointerEvents={range ? "none" : "visible"}
         className={[
@@ -92,7 +97,7 @@ export const ParagraphFrame = memo(function ParagraphFrame({
       {range && (
         <rect
           ref={edge}
-          {...box}
+          {...textFrameRect(bounds, frame)}
           {...handlers}
           data-annotation=""
           aria-hidden="true"

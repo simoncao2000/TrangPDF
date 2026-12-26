@@ -74,16 +74,16 @@ export async function onPaper(target: Locator) {
 /**
  * @param page Browser tab.
  * @param box A frame's box.
- * @returns The first and last inked pixel across the box's rows, with no frame drawn.
+ * @returns The first and last inked pixel across the box's rows and the lowest one, with no frame drawn.
  */
 export async function inkEdges(page: Page, box: { x: number; y: number; width: number; height: number }) {
   // Whole pixels, so that a pixel of the picture is a pixel of the screen.
   const [x, y] = [Math.floor(box.x - 3), Math.floor(box.y)];
-  const clip = { x, y, width: Math.ceil(box.width + 7), height: Math.ceil(box.height) };
+  const clip = { x, y, width: Math.ceil(box.width + 7), height: Math.ceil(box.height + 4) };
   const frames = "[data-text-line], [data-text-editor-outline], span:has(> [data-text-box-control])";
   const style = `${frames} { visibility: hidden !important }`;
   const image = (await page.screenshot({ clip, style })).toString("base64");
-  const [left, right] = await page.evaluate(async (data) => {
+  const [left, right, bottom] = await page.evaluate(async (data) => {
     const picture = new Image();
     picture.src = `data:image/png;base64,${data}`;
     await picture.decode();
@@ -92,13 +92,20 @@ export async function inkEdges(page: Page, box: { x: number; y: number; width: n
     context.drawImage(picture, 0, 0);
     const { data: pixels } = context.getImageData(0, 0, canvas.width, canvas.height);
     const inked: number[] = [];
+    let lowest = 0;
     for (let at = 0; at < pixels.length; at += 4) {
-      if (pixels[at]! + pixels[at + 1]! + pixels[at + 2]! < 450) inked.push((at / 4) % canvas.width);
+      if (pixels[at]! + pixels[at + 1]! + pixels[at + 2]! >= 450) continue;
+      inked.push((at / 4) % canvas.width);
+      lowest = Math.floor(at / 4 / canvas.width) + 1;
     }
-    // As shares of the width: the picture has the screen's pixels, several to a CSS pixel on a phone.
-    return [Math.min(...inked) / picture.width, (Math.max(...inked) + 1) / picture.width];
+    // As shares of the size: the picture has the screen's pixels, several to a CSS pixel on a phone.
+    return [Math.min(...inked) / picture.width, (Math.max(...inked) + 1) / picture.width, lowest / picture.height];
   }, image);
-  return { left: clip.x + left! * clip.width, right: clip.x + right! * clip.width };
+  return {
+    left: clip.x + left! * clip.width,
+    right: clip.x + right! * clip.width,
+    bottom: clip.y + bottom! * clip.height,
+  };
 }
 
 /** How many pixels antialiasing and rounding may add to the room around the letters. */
@@ -108,7 +115,7 @@ export const FRAME_SLACK = 2;
  * @param page Browser tab.
  * @param frame A closed frame or an open outline.
  * @param slack How many pixels each side may be off.
- * @returns Once its sides are as far from the first and last inked pixel as they should be.
+ * @returns Once its sides are as far from the first and last inked pixel as they should be, and its bottom at the lowest.
  */
 export async function expectHugs(page: Page, frame: Locator, slack = FRAME_SLACK) {
   await expect(async () => {
@@ -116,6 +123,7 @@ export async function expectHugs(page: Page, frame: Locator, slack = FRAME_SLACK
     const ink = await inkEdges(page, box);
     expect(Math.abs(ink.left - box.x - TEXT_GAP), "left side").toBeLessThanOrEqual(slack);
     expect(Math.abs(box.x + box.width - ink.right - TEXT_GAP), "right side").toBeLessThanOrEqual(slack);
+    expect(Math.abs(box.y + box.height - ink.bottom), "bottom").toBeLessThanOrEqual(slack);
   }).toPass({ timeout: 5000 });
 }
 

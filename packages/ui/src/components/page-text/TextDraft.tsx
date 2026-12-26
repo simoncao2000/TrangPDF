@@ -33,7 +33,7 @@ import { useEditorServices } from "../../editor/hooks";
 import { useMediaQuery } from "../../hooks/use-media-query";
 import { documentChoiceId } from "../text-format/font-model";
 import { TEXT_OUTLINE_GAP, textFrameRect } from "../text-format/frame-edge";
-import { pageSides, scaleSides, textBoxRect, type Edges } from "../text-format/text-box-geometry";
+import { flushBelow, pageSides, scaleSides, textBoxRect, type Edges } from "../text-format/text-box-geometry";
 import { TextBoxFrame } from "../text-format/TextBoxFrame";
 import { copiedHtml, type ClipboardText } from "../text-format/copied-text";
 import { useTextBox, useTextGrowth, type PenOffset } from "../text-format/use-text-box";
@@ -508,7 +508,7 @@ function Draft({
         </div>
         <TextBoxFrame
           ref={outlineRef}
-          box={rect}
+          box={flushBelow(rect, frame.rotation, gap)}
           inflate={inflate}
           resizable
           onStep={step}

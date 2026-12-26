@@ -1,9 +1,17 @@
 import { describe, expect, it } from "bun:test";
-import { NO_GROWTH, pageSides, sameEdges, textBoxRect, textGrowth } from "./text-box-geometry";
+import { flushBelow, NO_GROWTH, pageSides, sameEdges, textBoxRect, textGrowth } from "./text-box-geometry";
 
 const OPENED = { width: 100, height: 20 };
 const PAGE = { left: -40, top: -40, right: 300, bottom: 200 };
 const FIRST = { left: 2, top: 2, right: 90, bottom: 18 };
+
+it("flushBelow drops the padding on the side that is at the bottom on screen", () => {
+  const box = { left: 10, top: 20, width: 100, height: 40 };
+  expect(flushBelow(box, 0, 4)).toEqual({ ...box, height: 36 });
+  expect(flushBelow(box, 90, 4)).toEqual({ ...box, width: 96 });
+  expect(flushBelow(box, 180, 4)).toEqual({ ...box, top: 24, height: 36 });
+  expect(flushBelow(box, 270, 4)).toEqual({ ...box, left: 14, width: 96 });
+});
 
 describe("textBoxRect", () => {
   it("is the opened box while the text is unchanged", () => {

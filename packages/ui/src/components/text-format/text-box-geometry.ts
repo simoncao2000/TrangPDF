@@ -109,6 +109,22 @@ export function textBoxRect(
 }
 
 /**
+ * @param box The text with its padding.
+ * @param turn How far it is turned on screen, clockwise in degrees.
+ * @param gap The padding.
+ * @returns It without the padding on the side that is at the bottom on screen.
+ */
+export function flushBelow({ left, top, width, height }: Rect, turn: number, gap: number): Rect {
+  const side = ["bottom", "right", "top", "left"][turn / 90];
+  return {
+    left: side === "left" ? left + gap : left,
+    top: side === "top" ? top + gap : top,
+    width: turn % 180 ? width - gap : width,
+    height: turn % 180 ? height : height - gap,
+  };
+}
+
+/**
  * @param a One box.
  * @param b Another.
  * @returns Whether their sides are at the same places.

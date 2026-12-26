@@ -371,7 +371,7 @@ test("copying page text keeps its look and joins the lines of a paragraph", asyn
   await palette(page, ">Select");
   await page.mouse.move(paragraph.x + 7, paragraph.y + 12);
   await page.mouse.down();
-  await page.mouse.move(paragraph.x + 60, paragraph.y + paragraph.height - 12, { steps: 8 });
+  await page.mouse.move(paragraph.x + 60, paragraph.y + paragraph.height - 8, { steps: 8 });
   await page.mouse.up();
   await expect(page.getByRole("toolbar", { name: "Selected text" })).toBeVisible();
 

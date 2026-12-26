@@ -63,7 +63,8 @@ export function penOffset(line: SnapBox, corner: ScreenPoint): PenOffset {
  * @returns The box of the text it wraps, in client pixels.
  */
 function textBoxOf(outline: Element) {
-  return insetBox(outline.getBoundingClientRect(), TEXT_OUTLINE_GAP);
+  const drawn = outline.getBoundingClientRect();
+  return { ...insetBox(drawn, TEXT_OUTLINE_GAP), bottom: drawn.bottom };
 }
 
 /**

@@ -187,7 +187,7 @@ function suite(where: string) {
   test(`${where}: the padding moves the box and the whole square on its side resizes it`, async ({ page }, info) => {
     await openForEditing(page, await loneLines(info));
     await open(page, "A short heading");
-    for (const past of [-TEXT_GAP + 1, 0, 3]) {
+    for (const past of [0, 3, 7]) {
       const from = await bounds(outlineOf(page));
       await drag(page, { x: from.x + 20, y: from.y + from.height + past }, { x: 9, y: -7 });
       const to = await bounds(outlineOf(page));
@@ -346,7 +346,9 @@ function suite(where: string) {
     const frame = frameOf(page, "A short heading");
     await frame.scrollIntoViewIfNeeded();
     await expect.poll(async () => (await bounds(frame)).height).toBeGreaterThan((await bounds(frame)).width);
+    await expectHugs(page, frame);
     await open(page, "A short heading");
+    await expectHugs(page, outlineOf(page));
     const before = await bounds(outlineOf(page));
     await control(page, "Resize text box from the right").focus();
     await page.keyboard.press("Shift+ArrowUp");

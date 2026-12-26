@@ -1,6 +1,6 @@
 import { TEXT_OUTLINE_GAP, textFrameRect } from "../text-format/frame-edge";
 import { screenBoxOf } from "../text-format/snap-guides";
-import { pageSides, scaleSides, textBoxRect } from "../text-format/text-box-geometry";
+import { flushBelow, pageSides, scaleSides, textBoxRect } from "../text-format/text-box-geometry";
 import { TextBoxFrame } from "../text-format/TextBoxFrame";
 import { copiedHtml, type ClipboardText } from "../text-format/copied-text";
 import { penOffset, useTextBox, useTextGrowth } from "../text-format/use-text-box";
@@ -348,7 +348,13 @@ function Draft({
             ErrorBoundary={LexicalErrorBoundary}
           />
         </div>
-        <TextBoxFrame ref={outlineRef} box={rect} inflate={inflate} onStep={step} onReturn={() => editor.focus()} />
+        <TextBoxFrame
+          ref={outlineRef}
+          box={flushBelow(rect, turn, TEXT_OUTLINE_GAP * inflate)}
+          inflate={inflate}
+          onStep={step}
+          onReturn={() => editor.focus()}
+        />
         <SelectionAlwaysOnDisplay onReposition={markDraftSelection} />
         <AutoFocusPlugin />
       </DraftBox>

@@ -3,7 +3,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 import { expect, type Locator, type Page, type TestInfo } from "playwright/test";
 
-/** Room between a text and its dashed frame, in CSS pixels. */
+/** Room between a text and its dashed frame, in CSS pixels: left, right and above. There is none below. */
 export const TEXT_GAP = 4;
 
 /** @param name Fixture filename. @returns Absolute corpus path. */

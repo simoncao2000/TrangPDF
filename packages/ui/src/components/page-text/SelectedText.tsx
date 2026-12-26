@@ -2,7 +2,7 @@ import { addAnnotation, newHighlight, pdfRectToScreen, type PageFrame } from "@p
 import { Copy, Highlighter, MessageSquarePlus, Pilcrow, type LucideIcon } from "lucide-react";
 import type { PdfRect } from "@pdf-editor/shared";
 import { writeClipboard } from "../text-format/copied-text";
-import { TEXT_FRAME_DASH, TEXT_FRAME_RADIUS, TEXT_FRAME_STROKE, textFrameRect } from "../text-format/frame-edge";
+import { TEXT_FRAME_DASH, TEXT_FRAME_RADIUS, TEXT_FRAME_STROKE, textOutlineRect } from "../text-format/frame-edge";
 import { useEditorServices } from "../../editor/hooks";
 import { useAnnotationUi } from "../../state/annotation-store";
 import { useTextSelection, type PageTextSelection } from "../../state/text-selection-store";
@@ -67,7 +67,7 @@ export function SelectedText({
         {bounds && (
           <rect
             data-text-range={paragraphId ?? ""}
-            {...textFrameRect(bounds, frame)}
+            {...textOutlineRect(bounds, frame)}
             rx={TEXT_FRAME_RADIUS}
             strokeWidth={TEXT_FRAME_STROKE}
             strokeDasharray={TEXT_FRAME_DASH}
