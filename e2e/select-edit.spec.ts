@@ -110,6 +110,7 @@ test("a click on the white space in a Select box puts the caret after the paragr
   // On the box's border as well as inside it, with one click or two.
   for (const [index, inset, clickCount] of [
     [0, 15, 1],
+    [0, 15, 2],
     [1, 15, 1],
     [1, 1, 1],
   ] as const) {
@@ -133,6 +134,17 @@ test("a click on the white space in a Select box puts the caret after the paragr
   await expect(paragraphs(page)).toHaveCount(0);
   await toEditText(page);
   await expect.poll(() => texts(page)).toEqual(before);
+});
+
+test("typing over a paragraph picked with three clicks leaves the next one alone", async ({ page }) => {
+  const { boxes } = await openLines(page);
+  await pick(page, boxes);
+  await page.keyboard.press("Enter");
+  await expect(paragraphs(page)).toHaveText([...names]);
+  const { x, y } = middle(boxes[1]!);
+  await page.mouse.click(x, y, { clickCount: 3, delay: 40 });
+  await page.keyboard.type("New");
+  await expect(paragraphs(page)).toHaveText([names[0], "New", names[2]]);
 });
 
 test("Escape closes a box opened as one text without a change", async ({ page }) => {

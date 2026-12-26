@@ -56,6 +56,7 @@ import {
   usePlacedCaret,
   useRevealOnTouch,
   useSourceFaces,
+  useWordClicks,
   type CaretPlace,
 } from "./page-editor-hooks";
 import { PageTextControls } from "./PageTextControls";
@@ -334,6 +335,7 @@ function Draft({
   );
   const markInteracted = usePlacedCaret(editor, caretAt, ready, itemAt);
   useRevealOnTouch(editor, touch);
+  useWordClicks(editor);
   /** @returns The items as they are now, or null while they are what the box opened with. */
   const changedItems = useCallback(() => {
     const state = editor.getEditorState();

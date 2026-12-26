@@ -7,6 +7,7 @@ import {
   $getSelection,
   $isRangeSelection,
   $isTextNode,
+  CLICK_COMMAND,
   COMMAND_PRIORITY_HIGH,
   KEY_DOWN_COMMAND,
   type LexicalEditor,
@@ -123,6 +124,44 @@ export function useItemFits(
     };
   }, [session, pageId, block, known]);
   return fits;
+}
+
+/**
+ * Leaves out the paragraph break that a browser takes along when a double or triple click reaches a paragraph's end,
+ * so that typing over the picked words never joins two paragraphs.
+ * @returns Nothing.
+ */
+function $leaveParagraphBreak(): void {
+  const selection = $getSelection();
+  if (!$isRangeSelection(selection) || selection.isCollapsed()) return;
+  const end = selection.isBackward() ? selection.anchor : selection.focus;
+  const next = end.getNode().getTopLevelElement();
+  const previous = next?.getPreviousSibling();
+  const atStart = end.offset === 0 && (end.type === "element" || end.getNode().is(next?.getFirstDescendant()));
+  if (!atStart || !$isElementNode(previous)) return;
+  const last = previous.getLastChild();
+  if ($isTextNode(last)) end.set(last.getKey(), last.getTextContentSize(), "text");
+  else end.set(previous.getKey(), previous.getChildrenSize(), "element");
+}
+
+/**
+ * Keeps a double or triple click inside its paragraph.
+ * @param editor The text editor.
+ * @returns Nothing.
+ */
+export function useWordClicks(editor: LexicalEditor): void {
+  useEffect(
+    () =>
+      editor.registerCommand(
+        CLICK_COMMAND,
+        ({ detail }) => {
+          if (detail > 1) $leaveParagraphBreak();
+          return false;
+        },
+        COMMAND_PRIORITY_HIGH,
+      ),
+    [editor],
+  );
 }
 
 /** Where the caret goes: to a click in client coordinates, or to the end of the paragraph that holds a line. */
