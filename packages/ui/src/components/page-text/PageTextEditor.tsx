@@ -2,7 +2,7 @@ import { TEXT_OUTLINE_GAP, textFrameRect } from "../text-format/frame-edge";
 import { screenBoxOf } from "../text-format/snap-guides";
 import { pageSides, scaleSides, textBoxRect } from "../text-format/text-box-geometry";
 import { TextBoxFrame } from "../text-format/TextBoxFrame";
-import { copiedHtml } from "../text-format/copied-text";
+import { copiedHtml, type ClipboardText } from "../text-format/copied-text";
 import { penOffset, useTextBox, useTextGrowth } from "../text-format/use-text-box";
 import {
   CSS_PIXELS_PER_POINT,
@@ -37,7 +37,13 @@ import {
   type RunStyle,
 } from "../text-format/text-runs";
 import { useTextStyleDraft } from "../text-format/use-text-style";
-import { useLineEdgeKeys, usePlacedCaret, useRevealOnTouch, useSourceFaces } from "./page-editor-hooks";
+import {
+  useLineEdgeKeys,
+  usePlacedCaret,
+  useRevealOnTouch,
+  useSourceFaces,
+  type CaretPlace,
+} from "./page-editor-hooks";
 import { markDraftSelection, useTextPaint } from "../viewer/page-paint";
 import { DraggedText } from "./DraggedText";
 import { PageTextControls } from "./PageTextControls";
@@ -51,7 +57,9 @@ interface PageTextEditorProps {
   readonly frame: PageFrame;
   readonly pageId: string;
   readonly revision: number;
-  readonly clickPoint?: ScreenPoint;
+  readonly caretAt?: CaretPlace | undefined;
+  /** Text to put in place of all of it as it opens. */
+  readonly paste?: ClipboardText | undefined;
   /** @param commit Completion of font registration and draft dispatch. @returns Nothing. */
   onPendingCommit?(commit: Promise<void>): void;
   /**
@@ -108,7 +116,8 @@ function Draft({
   frame,
   pageId,
   revision,
-  clickPoint,
+  caretAt,
+  paste: pasted,
   onPendingCommit,
   onDone,
   line,
@@ -221,7 +230,7 @@ function Draft({
     width,
   ]);
 
-  const markInteracted = usePlacedCaret(editor, clickPoint, facesReady);
+  const markInteracted = usePlacedCaret(editor, caretAt, facesReady);
   useRevealOnTouch(editor, touch);
 
   /** @param keep Whether to commit the draft. @returns Nothing. */
@@ -261,7 +270,7 @@ function Draft({
       paragraph();
     };
   }, [editor, finish]);
-  const paste = usePaste(editor, { session, pageId, oneLine: true });
+  const paste = usePaste(editor, { session, pageId, oneLine: true, paste: pasted });
 
   const rect = textBoxRect(
     { width: width * inflate, height: height * inflate },

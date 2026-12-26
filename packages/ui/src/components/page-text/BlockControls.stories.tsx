@@ -99,7 +99,12 @@ function Selected({ phone = false }: { readonly phone?: boolean }) {
       {phone ? (
         <PhoneBlockControls pageId="" revision={0} paragraphOpenByDefault onDone={noop} />
       ) : (
-        <BlockControls paragraphId={RANGE_ID} pageId="" revision={0} />
+        <BlockControls
+          paragraphId={RANGE_ID}
+          pageId=""
+          revision={0}
+          actions={{ edit: noop, copy: noop, remove: noop }}
+        />
       )}
     </EditorFixture>
   );

@@ -125,25 +125,28 @@ export function useItemFits(
   return fits;
 }
 
+/** Where the caret goes: to a click in client coordinates, or to the end of the paragraph that holds a line. */
+export type CaretPlace = ScreenPoint | { readonly endOf: string };
+
 /**
  * Puts the caret where the text was clicked, once the editor is laid out.
  * @param editor The text editor.
- * @param clickPoint The click in client coordinates, if one opened the editor.
+ * @param place The click or paragraph that opened the editor, if there was one.
  * @param facesReady Whether the page fonts have loaded.
- * @param itemAt Finds the item whose marker opened the editor, if there was one.
+ * @param itemAt Finds the item whose marker was clicked, or that holds the line.
  * @returns Tells the hook that the user has touched the editor.
  */
 export function usePlacedCaret(
   editor: LexicalEditor,
-  clickPoint: ScreenPoint | undefined,
+  place: CaretPlace | undefined,
   facesReady: boolean,
-  itemAt?: (point: ScreenPoint) => number | undefined,
+  itemAt?: (place: CaretPlace) => number | undefined,
 ): () => void {
   const placed = useRef(false);
   const interacted = useRef(false);
   const origin = useRef<{ left: number; top: number }>(null);
   useLayoutEffect(() => {
-    if (!clickPoint) return;
+    if (!place) return;
     // The caret goes to the click once. When the page fonts finish loading it moves again only if the user has not
     // touched the editor yet and nothing is selected, so a word picked by double-click survives.
     if (placed.current && (interacted.current || !hasCaretOnly(editor))) return;
@@ -153,17 +156,19 @@ export function usePlacedCaret(
     // Scrolling to reveal the editor moves the click's place with it.
     const { left, top } = root.getBoundingClientRect();
     origin.current ??= { left, top };
-    const at = { x: clickPoint.x + left - origin.current.left, y: clickPoint.y + top - origin.current.top };
+    const at =
+      "endOf" in place ? place : { x: place.x + left - origin.current.left, y: place.y + top - origin.current.top };
+    const atEnd = "endOf" in at;
     const item = itemAt?.(at);
-    const caret = caretAtPoint(document, root, at);
+    const caret = "endOf" in at ? ({ kind: "end" } as const) : caretAtPoint(document, root, at);
     editor.update(() => {
       if (item !== undefined) {
         const paragraph = $getRoot().getChildAtIndex(item);
-        const first = $isElementNode(paragraph) ? paragraph.getFirstChild() : null;
-        if ($isTextNode(first)) {
-          const selection = first.select(0, 0);
-          selection.setStyle(first.getStyle());
-          selection.setFormat(first.getFormat());
+        const edge = $isElementNode(paragraph) ? paragraph[atEnd ? "getLastChild" : "getFirstChild"]() : null;
+        if ($isTextNode(edge)) {
+          const selection = atEnd ? edge.select() : edge.select(0, 0);
+          selection.setStyle(edge.getStyle());
+          selection.setFormat(edge.getFormat());
           return;
         }
       }
@@ -181,7 +186,7 @@ export function usePlacedCaret(
       selection.setStyle(lexicalNode.getStyle());
       selection.setFormat(lexicalNode.getFormat());
     });
-  }, [clickPoint, editor, facesReady, itemAt]);
+  }, [place, editor, facesReady, itemAt]);
   return useCallback(() => {
     interacted.current = true;
   }, []);

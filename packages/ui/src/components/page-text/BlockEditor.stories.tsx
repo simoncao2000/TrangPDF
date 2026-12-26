@@ -3,7 +3,7 @@ import { expect, fn, within } from "storybook/test";
 import { EditorFixture, PageFixture, TextObjectFixture } from "../../../stories/fixtures";
 import { PageCanvas } from "../viewer/PageCanvas";
 import { BlockEditor } from "./BlockEditor";
-import { textUnits } from "./text-units";
+import { joinUnits, textUnits } from "./text-units";
 
 const meta = { title: "Page Text/BlockEditor" } satisfies Meta;
 
@@ -92,4 +92,38 @@ export const LoneLine: Story = {
       </PageFixture>
     </EditorFixture>
   ),
+};
+
+export const Joined: Story = {
+  parameters: {
+    docs: {
+      description: { story: "The first three paragraphs of a page, open as one text. Each keeps its place and look." },
+    },
+  },
+  /** @returns Three open paragraphs over the page's own ink. */
+  render: () => (
+    <EditorFixture sample="paragraphs">
+      <PageFixture>
+        {/** @param sample The sample page geometry. @returns The page with its first paragraphs open. */}
+        {({ page, frame }) => (
+          <TextObjectFixture pageId={page.id}>
+            {(_, objects) => {
+              const [first, ...rest] = textUnits(objects, DETECTED).slice(0, 3);
+              const unit = first && joinUnits([first, ...rest], objects, frame.cropBox);
+              if (!unit?.block) return <p role="alert">The sample has no paragraphs.</p>;
+              const at = { pageId: page.id, revision: page.revision, frame };
+              return (
+                <BlockEditor {...at} block={unit.block} joined={unit.joined?.text} objects={objects} onDone={fn()} />
+              );
+            }}
+          </TextObjectFixture>
+        )}
+      </PageFixture>
+    </EditorFixture>
+  ),
+  /** @param context The story interactions. @returns Once all three are in one editor. */
+  play: async ({ canvasElement }) => {
+    const editor = await within(canvasElement).findByRole("textbox", { name: "Paragraph text" });
+    await expect(editor.children).toHaveLength(3);
+  },
 };

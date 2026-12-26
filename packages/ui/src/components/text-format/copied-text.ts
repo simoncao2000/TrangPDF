@@ -33,6 +33,26 @@ function runElement(run: TextRun): HTMLElement {
   return element;
 }
 
+/** Text on its way to or from the clipboard. */
+export interface ClipboardText {
+  readonly text: string;
+  /** The same with its look, if it is known. */
+  readonly html?: string | null | undefined;
+}
+
+/**
+ * @param copied The text to copy.
+ * @returns Once it is on the clipboard, without its look where the browser takes only plain text.
+ */
+export async function writeClipboard({ text, html }: ClipboardText): Promise<void> {
+  if (!html || typeof ClipboardItem === "undefined") return navigator.clipboard.writeText(text);
+  const item = new ClipboardItem({
+    "text/plain": new Blob([text], { type: "text/plain" }),
+    "text/html": new Blob([html], { type: "text/html" }),
+  });
+  return navigator.clipboard.write([item]).catch(() => navigator.clipboard.writeText(text));
+}
+
 /** @returns An empty line of copied text. */
 function lineElement(): HTMLElement {
   const element = document.createElement("p");

@@ -29,6 +29,30 @@ export function readingOrder(
     .sort((a, b) => a.bounds.y - b.bounds.y || a.bounds.x - b.bounds.x);
 }
 
+/** How much further off in height, in CSS pixels, a line may be and still count as the same row. */
+const ROW_SLACK = 3;
+
+/**
+ * Finds the line that a press on white space belongs to, as in a word processor.
+ * @param lines The lines to choose from, at least one.
+ * @param at The press, in page-local pixels.
+ * @param frame Page geometry.
+ * @returns The line on the nearest row that ends closest before the press, or else the first one after it.
+ */
+export function lineBeside<T extends Pick<PageTextObject, "id" | "bounds">>(
+  lines: readonly [T, ...T[]],
+  at: ScreenPoint,
+  frame: PageFrame,
+): T {
+  const near = lines.map((line) => {
+    const { left, top, width, height } = pdfRectToScreen(line.bounds, frame);
+    const past = Math.max(0, at.x - left - width);
+    return { line, rise: Math.max(top - at.y, at.y - top - height, 0), past, before: Math.max(0, left - at.x) };
+  });
+  const row = Math.min(...near.map(({ rise }) => rise)) + ROW_SLACK;
+  return near.filter(({ rise }) => rise <= row).sort((a, b) => a.before - b.before || a.past - b.past)[0]!.line;
+}
+
 /** @param lines Ordered screen lines. @param rect The marquee. @returns The ids of every touched line. */
 export function marqueeIds(lines: readonly ScreenLine[], rect: PdfRect): readonly string[] {
   return lines.filter(({ bounds }) => intersects(rect, bounds)).map(({ id }) => id);

@@ -59,8 +59,15 @@ export interface BlockItem {
   readonly pitch: number;
   /** The size of its largest letters as it was read. */
   readonly fontSize: number;
-  /** The distance from the previous item's last baseline to this item's first (unused for the first item). */
+  /**
+   * The distance from the lowest baseline of the item above to this item's first (unused for the first item). For
+   * items of one row, that is the row above.
+   */
   readonly spacing: number;
+  /** Items with the same number stand side by side, such as a job title and its date. */
+  readonly row?: number;
+  /** Where its own column ends, when that is not where the block's does. A box the user sizes has one column. */
+  readonly right?: number;
   /** The list marker. Without an `id` it shares a fragment with the text, so rewriting that line rewrites it too. */
   readonly marker?: {
     readonly run: TextRun;
@@ -186,6 +193,30 @@ export function pitchOf({ runs, pitch, fontSize }: BlockItem): number {
  */
 function spacingOf(item: BlockItem, above: BlockItem): number {
   return item.spacing + (pitchOf(above) - above.pitch + pitchOf(item) - item.pitch) / 2;
+}
+
+/** The first item of a row that is still there, and its first baseline. */
+export interface RowHead {
+  readonly item: BlockItem;
+  readonly first: number;
+}
+
+/**
+ * @param item An item beside another.
+ * @param head The first item of its row, as it is now.
+ * @returns How far its first baseline is below that one's, for the text both have now.
+ */
+export function besideHead(item: BlockItem, head: BlockItem): number {
+  return item.spacing - head.spacing + (pitchOf(item) - item.pitch - pitchOf(head) + head.pitch) / 2;
+}
+
+/**
+ * @param item An item.
+ * @param column The block's column.
+ * @returns The column the item wraps in.
+ */
+function columnFor(item: BlockItem, column: Column): Column {
+  return column.fixed ? column : { ...column, right: item.right ?? column.right };
 }
 
 /**
@@ -463,6 +494,7 @@ export function fitKey(run: TextRun): string {
 export function blockFit(block: EditableBlock, metrics: TextMetrics): ItemFit[] {
   const column: Column = { right: block.right, fixed: !!block.fixedWidth, whole: false };
   return block.items.map((item) => {
+    const own = columnFor(item, column);
     const blankWidth = blanksOf(item, metrics);
     const words = item.source.flatMap(({ runs }) => wordsOf(runs, metrics, blankWidth) ?? []);
     const styles: Record<string, StyleFit> = {};
@@ -472,7 +504,7 @@ export function blockFit(block: EditableBlock, metrics: TextMetrics): ItemFit[] 
       styles[fitKey(run)] = { letters: letters + width / run.fontSize, space };
     }
     const { usual, plain } = setSpaceOf(item);
-    return { styles, ...(!plain && { space: usual }), ...roomOf(item, column, metrics) };
+    return { styles, ...(!plain && { space: usual }), ...roomOf(item, own, metrics) };
   });
 }
 
@@ -575,7 +607,7 @@ export function layoutBlock(
 /**
  * @param block The edited block.
  * @param metrics The faces' widths.
- * @param crowded Whether every wrapped paragraph must be tied, because other text is in reach.
+ * @param crowded Whether every edited paragraph that wraps must be tied, because other text is in reach.
  * @returns What to write and switch off, or null when a face cannot write the text.
  */
 function placeBlock(block: EditableBlock, metrics: TextMetrics, crowded: boolean): BlockRewrite | null {
@@ -586,22 +618,30 @@ function placeBlock(block: EditableBlock, metrics: TextMetrics, crowded: boolean
   const { left } = blockEdges(block);
   const known = block.items.some(({ source }) => source.length);
   let above: { readonly item: BlockItem; readonly baseline: number } | undefined;
+  const heads = new Map<number, RowHead>();
   // An item split off by Enter is set like the one above it.
   let like = block.items[0]!;
   for (const [index, item] of block.items.entries()) {
     if (item.source.length) like = item;
-    const first: number = above ? above.baseline - spacingOf(item, above.item) : firstBaselineOf(block);
-    const lines = hasText(item) ? wrapItem(item, column, metrics, like) : [];
+    const head = item.row === undefined ? undefined : heads.get(item.row);
+    const below: number = above ? above.baseline - spacingOf(item, above.item) : firstBaselineOf(block);
+    const first = head ? head.first - besideHead(item, head.item) : below;
+    if (item.row !== undefined && !head) heads.set(item.row, { item, first });
+    const own = columnFor(item, column);
+    const lines = hasText(item) ? wrapItem(item, own, metrics, like) : [];
     if (!lines) return null;
     // A paragraph without text is an empty line.
     const baselines = baselinesOf(item, first, Math.max(1, lines.length));
-    above = { item, baseline: baselines.at(-1)! };
+    const last = baselines.at(-1)!;
+    // What follows a row stands below the lowest of its items.
+    if (!head || !above || last < above.baseline) above = { item, baseline: last };
     const still = Math.abs((item.source[0]?.baseline ?? first) - first) <= SAME_PLACE;
     // Lines the detector could not put back together by itself are tied, and then all of them carry the tie.
     // One line that became several has no spacing or edge of its own for the detector to go by.
     // A paragraph with no line to keep, such as a moved one, is written whole anyway and may now line up with text.
     const anew = !still || !lines.some(({ same }) => same);
-    const wrapped = lines.length > 1 && (crowded || anew || item.source.length < 2);
+    const untouched = lines.length === item.source.length && lines.every(({ same }) => same);
+    const wrapped = lines.length > 1 && ((crowded && !untouched) || anew || item.source.length < 2);
     // Only upright lines are read back as paragraphs, and new ones that do not wrap are grouped like any others.
     const tied = !item.flow && !block.angle && (column.fixed || (known && !!item.fitWidth) || wrapped);
     const spread = pitchOf(item) !== item.pitch;
@@ -616,7 +656,7 @@ function placeBlock(block: EditableBlock, metrics: TextMetrics, crowded: boolean
       if (!words) return null;
       const place = { first: row === 0, last: row === lines.length - 1 };
       const placed = line.lead ? { ...item, firstLeft: item.firstLeft + line.lead } : item;
-      const { start, stretch } = alignLine(placed, { words, ...place }, column, metrics);
+      const { start, stretch } = alignLine(placed, { words, ...place }, own, metrics);
       const marker = rewritten && row === 0 ? markerPieces(item.marker!, metrics) : [];
       const pieces = [...marker, ...placeWords(words, start, stretch, metrics)];
       // The first line is measured from its marker, whether that is written again or stays.
@@ -711,6 +751,7 @@ function shifted(item: BlockItem, dx: number): BlockItem {
     ...item,
     firstLeft: item.firstLeft + dx,
     restLeft: item.restLeft + dx,
+    ...(item.right !== undefined && { right: item.right + dx }),
     ...(item.marker && { marker: { ...item.marker, x: item.marker.x + dx } }),
   };
 }

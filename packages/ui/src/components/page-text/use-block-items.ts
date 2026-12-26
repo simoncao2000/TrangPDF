@@ -1,7 +1,16 @@
 import { firstBaselineOf, itemsForKeys, pitchOf, type BlockItem, type EditableBlock } from "@pdf-editor/core";
 import type { EditorState, LexicalEditor } from "lexical";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { blockLeft, fitOriginalLines, itemStyle, originalHeight, showInk, type EditorView } from "./block-geometry";
+import {
+  blockLeft,
+  fitOriginalLines,
+  itemStyle,
+  ItemStack,
+  localRect,
+  originalHeight,
+  showInk,
+  type EditorView,
+} from "./block-geometry";
 import { editedItems, paragraphKeys } from "./block-lexical";
 
 /** The items the editor's paragraphs carry: by paragraph key, in paragraph order. */
@@ -87,6 +96,9 @@ export function useBlockItems(editor: LexicalEditor, block: EditableBlock, view:
       const pitches = edited.map(pitchOf);
       const kept = new Map<BlockItem, number>();
       let previous: BlockItem | undefined;
+      const stack = new ItemStack(view.scale);
+      /** Where the last paragraph that is not beside another ends. */
+      let flowed = 0;
       for (const [index, [key, item]] of [...latest.current].entries()) {
         const element = editor.getElementByKey(key);
         if (!element) continue;
@@ -94,7 +106,9 @@ export function useBlockItems(editor: LexicalEditor, block: EditableBlock, view:
         const above = previous && view.fits.get(previous);
         if (above && !view.fits.has(item)) view.fits.set(item, above);
         const pitch = pitches[index]!;
-        element.style.cssText = itemStyle(item, previous, edges, pitch);
+        const start = stack.topOf(item);
+        const beside = stack.isBeside(item);
+        element.style.cssText = itemStyle(item, beside ? { top: start } : { gap: start - flowed }, edges, pitch);
         const emptySize = emptySizeOf(edited[index]!);
         // The caret is as tall as the letter that comes next.
         if (emptySize) element.style.fontSize = `${emptySize * view.scale}px`;
@@ -107,8 +121,11 @@ export function useBlockItems(editor: LexicalEditor, block: EditableBlock, view:
           if (!originalTops.current.has(item)) originalTops.current.set(item, top / view.scale);
         }
         previous = item;
+        const { y, height } = localRect(element, element.parentElement!, view);
+        stack.add({ item, top: y, bottom: y + height });
+        if (!beside) flowed = y + height;
       }
-      const height = editor.getRootElement()?.offsetHeight ?? 0;
+      const height = Math.max(editor.getRootElement()?.offsetHeight ?? 0, stack.bottom);
       const growth = Math.max(0, Math.round(height - originalHeight(block.items) * view.scale));
       const next = {
         tops,

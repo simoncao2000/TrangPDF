@@ -35,7 +35,7 @@ import { documentChoiceId } from "../text-format/font-model";
 import { TEXT_OUTLINE_GAP, textFrameRect } from "../text-format/frame-edge";
 import { pageSides, scaleSides, textBoxRect, type Edges } from "../text-format/text-box-geometry";
 import { TextBoxFrame } from "../text-format/TextBoxFrame";
-import { copiedHtml } from "../text-format/copied-text";
+import { copiedHtml, type ClipboardText } from "../text-format/copied-text";
 import { useTextBox, useTextGrowth, type PenOffset } from "../text-format/use-text-box";
 import { DraftBox } from "../text-format/DraftBox";
 import { registerEditFonts } from "../text-format/register-edit-fonts";
@@ -50,7 +50,14 @@ import { DraggedText } from "./DraggedText";
 import { blockInk } from "./block-ink";
 import { BlockMarkers } from "./BlockMarkers";
 import { focusZoomFactor, TOUCH_POINTER_QUERY } from "./focus-zoom";
-import { useItemFits, useLineEdgeKeys, usePlacedCaret, useRevealOnTouch, useSourceFaces } from "./page-editor-hooks";
+import {
+  useItemFits,
+  useLineEdgeKeys,
+  usePlacedCaret,
+  useRevealOnTouch,
+  useSourceFaces,
+  type CaretPlace,
+} from "./page-editor-hooks";
 import { PageTextControls } from "./PageTextControls";
 import { useBlockItems } from "./use-block-items";
 import { usePaste } from "./use-paste";
@@ -81,7 +88,9 @@ interface TextDraftProps {
   readonly frame: PageFrame;
   readonly pageId: string;
   readonly revision: number;
-  readonly clickPoint?: ScreenPoint | undefined;
+  readonly caretAt?: CaretPlace | undefined;
+  /** Text to put in place of all of it as it opens. */
+  readonly paste?: ClipboardText | undefined;
   /** @param commit Completion of font registration and draft dispatch. @returns Nothing. */
   onPendingCommit?: ((commit: Promise<void>) => void) | undefined;
   /** @param draft The changes, or null on cancel. @returns The write result when a command is needed. */
@@ -187,7 +196,8 @@ function Draft({
   frame: page,
   pageId,
   revision,
-  clickPoint,
+  caretAt,
+  paste: pasted,
   onPendingCommit,
   onDone,
 }: TextDraftProps & {
@@ -296,9 +306,13 @@ function Draft({
       : localRect(probe.current, text.current, view);
     text.current.style.top = `${baseline - mark.y - mark.height}px`;
   }, [baseline, editor, emptySize, fitted, pitch, view]);
-  /** @param point The opening click in client pixels. @returns The index of the list item hit, if any. */
+  /** @param point What opened the editor. @returns The index of the list item clicked or of the line's, if any. */
   const itemAt = useCallback(
-    (point: ScreenPoint) => {
+    (point: CaretPlace) => {
+      if ("endOf" in point) {
+        const index = block.items.findIndex((item) => idsOfItems([item]).includes(point.endOf));
+        return index < 0 ? undefined : index;
+      }
       const page = overlay.current?.closest("[data-page]")?.querySelector("[data-page-canvas]");
       const box = page?.getBoundingClientRect();
       if (!box) return undefined;
@@ -318,7 +332,7 @@ function Draft({
     },
     [block, frame],
   );
-  const markInteracted = usePlacedCaret(editor, clickPoint, ready, itemAt);
+  const markInteracted = usePlacedCaret(editor, caretAt, ready, itemAt);
   useRevealOnTouch(editor, touch);
   /** @returns The items as they are now, or null while they are what the box opened with. */
   const changedItems = useCallback(() => {
@@ -393,7 +407,7 @@ function Draft({
   /** @returns Nothing. */
   const commitLine = useCallback(() => finish(true), [finish]);
   useParagraphKeys(editor, loneLine ? commitLine : undefined);
-  const paste = usePaste(editor, { session, pageId, oneLine: loneLine });
+  const paste = usePaste(editor, { session, pageId, oneLine: loneLine, paste: pasted });
 
   const sized = shaped.fixedWidth ? blockEdges(shaped) : undefined;
   // Text that starts at the column's left never reaches further left; only centred and right aligned text does.

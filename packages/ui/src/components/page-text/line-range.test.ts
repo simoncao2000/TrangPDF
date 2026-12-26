@@ -1,6 +1,15 @@
 import { expect, test } from "bun:test";
 import type { PageFrame, PageTextObject } from "@pdf-editor/core";
-import { marqueeIds, readingOrder, rectBetween, selectionLineIds, spanIds, toggleId, unionBounds } from "./line-range";
+import {
+  lineBeside,
+  marqueeIds,
+  readingOrder,
+  rectBetween,
+  selectionLineIds,
+  spanIds,
+  toggleId,
+  unionBounds,
+} from "./line-range";
 
 const frame: PageFrame = { cropBox: { x: 0, y: 0, width: 150, height: 100 }, zoom: 0.75, rotation: 0 };
 
@@ -23,6 +32,20 @@ const last = line("last", 15, 50);
 test("marquee includes every line it touches, even at the edge", () => {
   const lines = readingOrder([last, right, first], frame);
   expect(marqueeIds(lines, rectBetween({ x: 15, y: 40 }, { x: 5, y: 20 }))).toEqual(["first", "last"]);
+});
+
+test("white space belongs to the line on its row that ends before it, or else to the next one", () => {
+  const lines = [first, right, last] as const;
+  /** @param x The left edge. @param y The top edge. @returns The line a press there belongs to. */
+  const beside = (x: number, y: number) => lineBeside([...lines], { x, y }, frame).id;
+  // Page-local pixels at this zoom are points from the top left: the first row is 10 to 20, the last one 40 to 50.
+  expect(beside(60, 15)).toBe("first");
+  expect(beside(120, 15)).toBe("right");
+  expect(beside(2, 15)).toBe("first");
+  expect(beside(120, 45)).toBe("last");
+  expect(beside(5, 45)).toBe("last");
+  expect(beside(120, 28)).toBe("right");
+  expect(beside(120, 34)).toBe("last");
 });
 
 test("shift toggles line membership without changing the original selection", () => {

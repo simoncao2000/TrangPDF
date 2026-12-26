@@ -21,6 +21,7 @@ export * from "./page-text/page-text-commands";
 export { buildVisualLines } from "./page-text/text-lines-merge";
 export * from "./page-text/text-blocks";
 export * from "./page-text/block-items";
+export { joinBlocks } from "./page-text/joined-blocks";
 export {
   blockEdges,
   firstBaselineOf,

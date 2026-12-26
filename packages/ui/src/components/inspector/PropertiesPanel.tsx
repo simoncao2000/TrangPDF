@@ -17,6 +17,7 @@ import {
   type SelectedAnnotation,
   type ToolStyle,
 } from "../../state/annotation-store";
+import { useTextSelection } from "../../state/text-selection-store";
 import { annotationName } from "../annotations/annotation-display";
 import { usePageAnnotations } from "../annotations/use-page-annotations";
 import { ColorSwatches } from "../primitives/ColorSwatches";
@@ -99,6 +100,8 @@ export function PropertiesPanel({ hideHeading = false }: { readonly hideHeading?
   const tool = useAnnotationUi((state) => state.tool);
   const hasDraft = useHasTextDraft();
   const wide = useMediaQuery(WIDE_LAYOUT_QUERY);
+  // Selected words get their paragraph options in the sheet that Format opens.
+  const hasWords = useTextSelection((state) => state.selection !== null);
   if (tool === "editText") {
     return (
       <div className="grid min-w-0 gap-6">
@@ -108,9 +111,15 @@ export function PropertiesPanel({ hideHeading = false }: { readonly hideHeading?
       </div>
     );
   }
-  if (hasDraft) return <TextProperties hideHeading={hideHeading} />;
+  if (hasDraft || (tool === "textBox" && !selected)) {
+    return (
+      <div className="grid min-w-0 gap-6">
+        <TextProperties hideHeading={hideHeading} />
+        {wide && !hasWords && <ParagraphSection hideHeading={hideHeading} />}
+      </div>
+    );
+  }
   if (selected) return <SelectedProperties selected={selected} hideHeading={hideHeading} />;
-  if (tool === "textBox") return <TextProperties hideHeading={hideHeading} />;
   if (isDrawingTool(tool)) return <ToolProperties tool={tool} hideHeading={hideHeading} />;
   return (
     <div className="grid justify-items-center gap-2 rounded-sm border border-divider p-5 text-center">

@@ -1,4 +1,4 @@
-import { screenToPdf, type PageFrame } from "@pdf-editor/core";
+import { screenToPdf, type PageFrame, type ScreenPoint } from "@pdf-editor/core";
 import type { PdfPoint } from "@pdf-editor/shared";
 import { useCallback, useEffect, useRef, type KeyboardEvent, type PointerEvent } from "react";
 import { useEditorServices } from "../../editor/hooks";
@@ -8,20 +8,46 @@ import { HOLD_TIME, pageHit, SELECT_DISTANCE } from "./page-hit";
 import { readingOrder } from "./line-range";
 import { selectWord } from "./select-word";
 
+/** A drag that started on empty paper, in page-local pixels. */
+export interface PaperDrag {
+  readonly pointer: number;
+  readonly start: ScreenPoint;
+  readonly last: ScreenPoint;
+  readonly target: SVGRectElement;
+  /** Whether the pointer was let go before the start was known to be empty. */
+  readonly released: boolean;
+}
+
+interface TextPress {
+  readonly pointerId: number;
+  readonly from: PdfPoint;
+  readonly start: ScreenPoint;
+  readonly target: SVGRectElement;
+  last: ScreenPoint;
+  moved: boolean;
+  /** Whether the page is still being asked what is under the start. */
+  checking: boolean;
+  released: boolean;
+}
+
 /**
  * Selecting page text by dragging across it with the Select tool. A press that does not move
- * (a click) selects nothing and clears any selection.
+ * (a click) selects nothing and clears any selection. A mouse or pen drag from empty paper is handed on instead.
  * @param pageId The page.
  * @param frame How the page is shown.
  * @param active Whether Select is active.
+ * @param onPaperDrag Takes over a drag that started on empty paper.
  * @returns Pointer handlers for the page-sized surface under the annotations.
  */
-export function useSelectText(pageId: string, frame: PageFrame, active: boolean) {
+export function useSelectText(
+  pageId: string,
+  frame: PageFrame,
+  active: boolean,
+  onPaperDrag: (drag: PaperDrag) => void,
+) {
   const { session } = useEditorServices();
   const select = useTextSelection((state) => state.select);
-  const drag = useRef<{ pointerId: number; from: PdfPoint; start: { x: number; y: number }; moved: boolean } | null>(
-    null,
-  );
+  const drag = useRef<TextPress | null>(null);
   /** Bumped on every read, so an older answer never replaces a newer one. */
   const reads = useRef(0);
 
@@ -50,10 +76,8 @@ export function useSelectText(pageId: string, frame: PageFrame, active: boolean)
     return { x: event.clientX - box.left, y: event.clientY - box.top };
   };
 
-  /** @param to The end point. @param settled Whether the gesture ended. @returns Nothing. */
-  const read = (to: PdfPoint, settled: boolean) => {
-    const from = drag.current?.from;
-    if (!from) return;
+  /** @param from The start. @param to The end point. @param settled Whether the gesture ended. @returns Nothing. */
+  const read = (from: PdfPoint, to: PdfPoint, settled: boolean) => {
     const read = ++reads.current;
     void session.textSelection(pageId, from, to).then(
       ({ rects, text }) => {
@@ -64,6 +88,22 @@ export function useSelectText(pageId: string, frame: PageFrame, active: boolean)
         if (read === reads.current) select(null);
       },
     );
+  };
+
+  /** @param state The drag that just began. @returns Completion of the choice between a box and a text selection. */
+  const checkStart = async (state: TextPress) => {
+    state.checking = true;
+    const ticket = reads.current;
+    const hit = await pageHit(session, pageId, state.from).catch(() => "occupied" as const);
+    if (ticket !== reads.current) return;
+    state.checking = false;
+    if (hit) {
+      read(state.from, screenToPdf(state.last, frame), state.released);
+      return;
+    }
+    drag.current = null;
+    const { pointerId: pointer, start, last, target, released } = state;
+    onPaperDrag({ pointer, start, last, target, released });
   };
 
   /** @param event The key pressed on the Select surface. @returns Nothing. */
@@ -106,7 +146,16 @@ export function useSelectText(pageId: string, frame: PageFrame, active: boolean)
       held.current = false;
       select(null);
       const start = pointOf(event);
-      drag.current = { pointerId: event.pointerId, from: screenToPdf(start, frame), start, moved: false };
+      drag.current = {
+        pointerId: event.pointerId,
+        from: screenToPdf(start, frame),
+        start,
+        target: event.currentTarget,
+        last: start,
+        moved: false,
+        checking: false,
+        released: false,
+      };
       if (event.pointerType === "touch") {
         const scrolling = new AbortController();
         touchScroll.current = scrolling;
@@ -144,8 +193,11 @@ export function useSelectText(pageId: string, frame: PageFrame, active: boolean)
         cancel();
         return;
       }
+      state.last = point;
+      const began = !state.moved;
       state.moved = true;
-      read(screenToPdf(point, frame), false);
+      if (began && event.pointerType !== "touch") void checkStart(state);
+      else if (!state.checking) read(state.from, screenToPdf(point, frame), false);
     },
     /** @param event The released pointer. @returns Whether the gesture selected text. */
     onPointerUp: (event: PointerEvent<Element>) => {
@@ -153,7 +205,10 @@ export function useSelectText(pageId: string, frame: PageFrame, active: boolean)
       if (state?.pointerId !== event.pointerId) return;
       clearTimeout(timer.current);
       touchScroll.current?.abort();
-      if (state.moved) read(screenToPdf(pointOf(event), frame), true);
+      if (state.checking) {
+        state.last = pointOf(event);
+        state.released = true;
+      } else if (state.moved) read(state.from, screenToPdf(pointOf(event), frame), true);
       else if (held.current) {
         const { selection } = useTextSelection.getState();
         if (selection?.pageId === pageId) select({ ...selection, settled: true });

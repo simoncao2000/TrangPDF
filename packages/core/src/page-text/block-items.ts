@@ -281,7 +281,9 @@ export function itemsForKeys(
         runs: [],
         source: [],
         flow: undefined,
-        spacing: spacing ?? previous.pitch,
+        row: undefined,
+        // Items of a joined text are set apart in ways of their own, so none of them tells the usual distance.
+        spacing: (previous.right === undefined ? spacing : undefined) ?? previous.pitch,
         ...(marker && { marker }),
       });
     if (!item) continue;

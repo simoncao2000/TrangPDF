@@ -65,7 +65,7 @@ export const ParagraphFrame = memo(function ParagraphFrame({
         tabIndex={hidden || withinRange ? -1 : 0}
         aria-label={range ? "Selected text range" : `Edit text: ${text.slice(0, LABEL_LENGTH)}`}
         aria-description={
-          range ? "Drag the border or use the arrow keys to move the range" : "Click to edit or drag to move"
+          range ? "Press Enter to edit the text, or use the arrow keys to move it" : "Click to edit or drag to move"
         }
         {...box}
         rx={TEXT_FRAME_RADIUS}

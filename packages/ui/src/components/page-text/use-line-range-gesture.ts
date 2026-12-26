@@ -1,6 +1,7 @@
 import type { ScreenPoint } from "@pdf-editor/core";
-import { useCallback, useEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type PointerEvent, type RefObject } from "react";
 import { marqueeIds, rectBetween, spanIds, type readingOrder } from "./line-range";
+import type { PaperDrag } from "./use-select-text";
 
 type Press = {
   readonly pointer: number;
@@ -47,6 +48,8 @@ export function useLineRangeGesture(
   const animation = useRef<number | null>(null);
   const latestPoint = useRef<ScreenPoint | null>(null);
   const marqueeStarted = useRef(false);
+  /** A marquee let go before the page's text was read; it selects once the lines are known. */
+  const waiting = useRef<ReturnType<typeof rectBetween> | null>(null);
 
   /** @param ids The highlighted lines. @returns Nothing. */
   const showPreview = useCallback((ids: readonly string[] | null) => {
@@ -66,6 +69,7 @@ export function useLineRangeGesture(
     animation.current = null;
     latestPoint.current = null;
     marqueeStarted.current = false;
+    waiting.current = null;
     showPreview(null);
     setMarquee(null);
   }, [showPreview]);
@@ -88,6 +92,7 @@ export function useLineRangeGesture(
   function startMarquee(event: PointerEvent<SVGRectElement>) {
     const overlay = svg.current;
     if (!overlay || !event.isPrimary || event.button !== 0 || press.current) return;
+    waiting.current = null;
     select([]);
     if (event.pointerType === "touch") return;
     const target = event.currentTarget;
@@ -99,6 +104,21 @@ export function useLineRangeGesture(
       svg: overlay,
       target,
     };
+  }
+
+  /** @param drag A drag from empty paper that is already under way. @returns Nothing. */
+  function continueMarquee({ pointer, start, last, target, released }: PaperDrag) {
+    const overlay = svg.current;
+    if (!overlay) return;
+    clear();
+    if (released) {
+      const rect = rectBetween(start, last);
+      if (Math.hypot(rect.width, rect.height) >= POINTER_GESTURE_SLOP) waiting.current = rect;
+      return;
+    }
+    press.current = { kind: "marquee", pointer, start, svg: overlay, target };
+    latestPoint.current = last;
+    updatePreview();
   }
 
   /** @param event The line press. @param anchor The pressed line id. @returns Nothing. */
@@ -138,6 +158,19 @@ export function useLineRangeGesture(
     showPreview(ids);
   }
 
+  /** Brings a marquee up to date with lines that were read after it began. @returns Nothing. */
+  const onLinesRead = useEffectEvent(() => {
+    if (!lines.length) return;
+    // A frame asked for earlier still knows the old lines.
+    if (animation.current !== null) cancelAnimationFrame(animation.current);
+    animation.current = null;
+    const rect = waiting.current;
+    waiting.current = null;
+    if (rect) select(marqueeIds(lines, rect));
+    else if (press.current?.kind === "marquee") updatePreview();
+  });
+  useEffect(() => onLinesRead(), [lines]);
+
   /** @param event The current pointer position. @returns Nothing. */
   function update(event: PointerEvent<SVGRectElement>) {
     const current = press.current;
@@ -166,6 +199,11 @@ export function useLineRangeGesture(
       current.kind === "marquee" &&
       (marqueeStarted.current || Math.hypot(rect.width, rect.height) >= POINTER_GESTURE_SLOP)
     ) {
+      if (!lines.length) {
+        clear();
+        waiting.current = rect;
+        return false;
+      }
       select(marqueeIds(lines, rect));
     }
     if (current.kind === "range") {
@@ -181,5 +219,5 @@ export function useLineRangeGesture(
     return current.kind === "touch" && Math.hypot(rect.width, rect.height) < POINTER_GESTURE_SLOP;
   }
 
-  return { preview, marquee, startTouch, startMarquee, update, release, cancel, clear };
+  return { preview, marquee, startTouch, startMarquee, continueMarquee, update, release, cancel, clear };
 }

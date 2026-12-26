@@ -81,13 +81,55 @@ export function blockLeft(block: EditableBlock): number {
   return Math.min(...block.items.flatMap(({ firstLeft, restLeft }) => [firstLeft, restLeft]));
 }
 
-/**
- * @param item An item.
- * @param previous The item above it, if any.
- * @returns The space between their line boxes, in points.
- */
-function gapAbove(item: BlockItem, previous: BlockItem | undefined): number {
-  return previous ? item.spacing - (previous.pitch + item.pitch) / 2 : 0;
+/** Where the line boxes of an item are, top and bottom, in any one unit. */
+interface PlacedItem {
+  readonly item: BlockItem;
+  readonly top: number;
+  readonly bottom: number;
+}
+
+/** Follows a block's items from the first to the last, to tell where the next one's line boxes start. */
+export class ItemStack {
+  /** The first item of each row that is still there. */
+  private readonly heads = new Map<number, PlacedItem>();
+  private lowest: PlacedItem | undefined;
+
+  private readonly scale: number;
+
+  /** @param scale The unit the items are placed in, per point. */
+  constructor(scale: number) {
+    this.scale = scale;
+  }
+
+  /** @returns Where the lowest line box so far ends. */
+  get bottom(): number {
+    return this.lowest?.bottom ?? 0;
+  }
+
+  /** @param item An item. @returns Whether it stands beside the first item of its row. */
+  isBeside({ row }: BlockItem): boolean {
+    return row !== undefined && this.heads.has(row);
+  }
+
+  /** @param item The next item. @returns Where its line boxes start. */
+  topOf(item: BlockItem): number {
+    const head = item.row === undefined ? undefined : this.heads.get(item.row);
+    if (head) {
+      const below = item.spacing - head.item.spacing + (head.item.pitch - item.pitch) / 2;
+      return head.top + below * this.scale;
+    }
+    const above = this.lowest;
+    return above ? above.bottom + (item.spacing - (above.item.pitch + item.pitch) / 2) * this.scale : 0;
+  }
+
+  /** @param placed The next item, once it is laid out. @returns Nothing. */
+  add(placed: PlacedItem): void {
+    const { row } = placed.item;
+    const beside = this.isBeside(placed.item);
+    if (row !== undefined && !beside) this.heads.set(row, placed);
+    // What follows a row stands below the lowest of its items.
+    if (!beside || placed.bottom > this.bottom) this.lowest = placed;
+  }
 }
 
 /**
@@ -95,10 +137,12 @@ function gapAbove(item: BlockItem, previous: BlockItem | undefined): number {
  * @returns The height of their line boxes, in points.
  */
 export function originalHeight(items: readonly BlockItem[]): number {
-  return items.reduce(
-    (sum, item, index) => sum + gapAbove(item, items[index - 1]) + Math.max(1, item.source.length) * item.pitch,
-    0,
-  );
+  const stack = new ItemStack(1);
+  for (const item of items) {
+    const top = stack.topOf(item);
+    stack.add({ item, top, bottom: top + Math.max(1, item.source.length) * item.pitch });
+  }
+  return stack.bottom;
 }
 
 /** The column an item wraps in. */
@@ -114,8 +158,9 @@ interface ItemColumn {
  */
 function columnOf(item: BlockItem, { right, fixed, fits }: Pick<EditorView, "right" | "fixed" | "fits">): ItemColumn {
   const slack = fixed ? 0 : (fits.get(item)?.slack ?? 0);
-  const width = right - item.restLeft + slack + (item.align === "justify" ? 0 : ROUNDING);
-  if (item.align === "right") return { left: right - width, width };
+  const edge = fixed ? right : (item.right ?? right);
+  const width = edge - item.restLeft + slack + (item.align === "justify" ? 0 : ROUNDING);
+  if (item.align === "right") return { left: edge - width, width };
   const [line] = item.source;
   if (item.align === "center" && line && !item.fitWidth && !fixed)
     return { left: (line.left + line.right - width) / 2, width };
@@ -124,21 +169,22 @@ function columnOf(item: BlockItem, { right, fixed, fits }: Pick<EditorView, "rig
 
 /**
  * @param item The item.
- * @param previous The item above it, if any.
+ * @param place Where it starts, in layout pixels: below the paragraph above it, or beside another.
  * @param at The block's left edge in PDF space and the editor's view.
  * @param pitch The distance between its lines now, in points.
  * @returns The CSS of its paragraph.
  */
 export function itemStyle(
   item: BlockItem,
-  previous: BlockItem | undefined,
+  place: { readonly gap: number } | { readonly top: number },
   at: Pick<EditorView, "right" | "scale" | "fixed" | "fits"> & { readonly left: number },
   pitch: number,
 ): string {
   const column = columnOf(item, at);
   const indent = item.align === "left" || item.align === "justify" ? item.firstLeft - item.restLeft : 0;
   return [
-    `margin: ${gapAbove(item, previous) * at.scale}px 0 0 ${(column.left - at.left) * at.scale}px;`,
+    ...("top" in place ? [`position: absolute; top: ${place.top}px; left: 0;`] : []),
+    `margin: ${"gap" in place ? place.gap : 0}px 0 0 ${(column.left - at.left) * at.scale}px;`,
     `width: ${column.width * at.scale}px;`,
     `text-indent: ${indent * at.scale}px;`,
     `line-height: ${pitch * at.scale}px;`,

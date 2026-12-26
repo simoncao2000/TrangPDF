@@ -13,6 +13,7 @@ import { useState } from "react";
 import { useEditorServices } from "../../editor/hooks";
 import { commitBlockDraft } from "../page-text/draft-commands";
 import { TextDraft, type BlockDraft } from "../page-text/TextDraft";
+import type { ClipboardText } from "../text-format/copied-text";
 import { getNextTextStyle } from "../text-format/use-text-style";
 import { usePageTextObjects } from "./use-page-annotations";
 
@@ -27,6 +28,8 @@ interface NewTextEditorProps {
   readonly frame: PageFrame;
   readonly pageId: string;
   readonly revision: number;
+  /** Text to start with. */
+  readonly paste?: ClipboardText | undefined;
   /** @returns Nothing. */
   onDone(): void;
 }
@@ -51,7 +54,7 @@ function startOf({ x, y }: ScreenPoint, frame: PageFrame, fontSize: number): { c
  * @param props The pressed position, the page and the completion callback.
  * @returns The editor and its formatting controls.
  */
-export function NewTextEditor({ at, frame, pageId, revision, onDone }: NewTextEditorProps) {
+export function NewTextEditor({ at, frame, pageId, revision, paste, onDone }: NewTextEditorProps) {
   const { session } = useEditorServices();
   const objects = usePageTextObjects(pageId, revision, true);
   const [defaults] = useState(() => getNextTextStyle(pageId, session));
@@ -78,6 +81,7 @@ export function NewTextEditor({ at, frame, pageId, revision, onDone }: NewTextEd
       frame={frame}
       pageId={pageId}
       revision={revision}
+      paste={paste}
       onPendingCommit={onDone}
       onDone={finish}
     />

@@ -161,7 +161,7 @@ function checkedBlock(block: EditableBlock): EditableBlock {
   let characters = 0;
   for (const item of block.items) {
     const lefts = [item?.firstLeft, item?.restLeft, item?.marker?.x ?? 0];
-    const numbers = [...lefts, item?.pitch, item?.fontSize, item?.spacing];
+    const numbers = [...lefts, item?.right ?? 0, item?.row ?? 0, item?.pitch, item?.fontSize, item?.spacing];
     const lists = [item?.runs, item?.source].every(Array.isArray);
     if (!numbers.every(Number.isFinite) || item.pitch <= 0 || item.fontSize <= 0 || !lists) throw invalidTextRuns();
   }

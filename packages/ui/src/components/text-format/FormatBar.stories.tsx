@@ -10,6 +10,10 @@ type Story = StoryObj<typeof meta>;
 
 export const Default: Story = { args: { style: textStyle, panel: null, onPanel: fn(), onSize: fn(), onToggle: fn() } };
 
+export const WithTextActions: Story = {
+  args: { ...Default.args, actions: { edit: fn(), copy: fn(), remove: fn() } },
+};
+
 export const PhoneLight: Story = {
   ...Default,
   globals: { theme: "light", viewport: { value: "phone" } },

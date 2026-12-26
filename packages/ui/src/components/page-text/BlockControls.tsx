@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useMediaQuery, WIDE_LAYOUT_QUERY } from "../../hooks/use-media-query";
 import { useParagraphControls } from "../../state/paragraph-store";
-import { FormatBar, type FormatPanel } from "../text-format/FormatBar";
+import { FormatBar, type FormatPanel, type TextActions } from "../text-format/FormatBar";
 import { ParagraphSheet } from "../text-format/ParagraphControls";
 import { TextStyleMenu } from "../text-format/TextStyleMenu";
 import { useMenuPresence } from "../text-format/use-menu-presence";
@@ -22,6 +22,8 @@ interface BlockControlsProps {
   readonly pageId: string;
   readonly revision: number;
   readonly paragraphOpenByDefault?: boolean;
+  /** What the bar can do with the text itself. */
+  readonly actions?: TextActions | undefined;
 }
 
 /**
@@ -30,7 +32,13 @@ interface BlockControlsProps {
  * @param props The paragraph, its page and the page's revision.
  * @returns The bar, its menus and the phone sheet, in a portal.
  */
-export function BlockControls({ paragraphId, pageId, revision, paragraphOpenByDefault = false }: BlockControlsProps) {
+export function BlockControls({
+  paragraphId,
+  pageId,
+  revision,
+  paragraphOpenByDefault = false,
+  actions,
+}: BlockControlsProps) {
   const wide = useMediaQuery(WIDE_LAYOUT_QUERY);
   const { style, selectionText, blockText, setStyle } = useTextStyle();
   const pageColors = useTextPageColors(pageId, revision);
@@ -96,6 +104,7 @@ export function BlockControls({ paragraphId, pageId, revision, paragraphOpenByDe
       <FormatBar
         style={style}
         panel={panel}
+        actions={actions}
         onToggle={toggle}
         onSize={(fontSize) => setStyle({ fontSize })}
         showDesktopParagraph={paragraphOpenByDefault}

@@ -8,6 +8,7 @@ import {
   $isElementNode,
   $isRangeSelection,
   $isTextNode,
+  $selectAll,
   COMMAND_PRIORITY_HIGH,
   getStyleObjectFromCSS,
   IS_BOLD,
@@ -18,7 +19,8 @@ import {
   SKIP_DOM_SELECTION_TAG,
   type LexicalEditor,
 } from "lexical";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { ClipboardText } from "../text-format/copied-text";
 import { standardFamily } from "../text-format/font-names";
 import { likelyFamily, pastedFamily } from "../text-format/pasted-fonts";
 import { readPastedText, type PastedRun } from "../text-format/pasted-text";
@@ -162,14 +164,20 @@ function joined(lines: readonly PastedRun[][]): PastedRun[] {
 /**
  * Pastes into an open text box, with the look the text had where it came from unless another one is chosen.
  * @param editor The text editor.
- * @param target The page, and whether the box holds a single line.
+ * @param target The page, whether the box holds a single line, and text to put in place of all of it at once.
  * @returns The look of the last paste, while it can still be changed.
  */
 export function usePaste(
   editor: LexicalEditor,
-  { session, pageId, oneLine }: { session: DocumentSession; pageId: string; oneLine: boolean },
+  {
+    session,
+    pageId,
+    oneLine,
+    paste,
+  }: { session: DocumentSession; pageId: string; oneLine: boolean; paste?: ClipboardText | undefined },
 ): PasteChoice | null {
   const [last, setLast] = useState<{ paste: Paste; mode: PasteMode } | null>(null);
+  const waiting = useRef(paste);
   useEffect(() => {
     const ended = new AbortController();
     // Read ahead, so that a paste shows in its own font at once.
@@ -198,43 +206,48 @@ export function usePaste(
         { discrete: true },
       );
     };
+    /** @param copied The clipboard's text. @returns Nothing. */
+    const $paste = ({ text, html }: ClipboardText) => {
+      const plain = text.replaceAll("\0", "");
+      const read = readPastedText(html ?? "", plain);
+      const lines = read && oneLine ? [joined(read)] : read;
+      const runs = lines?.flat() ?? [];
+      const most = oneLine ? MAX_RUNS.line : MAX_RUNS.block;
+      const all = runs.length + $getRoot().getAllTextNodes().length;
+      if (!lines || runs.length > most.own || all > most.all) {
+        $insertPlain(plain, oneLine);
+        return;
+      }
+      const paste: Paste = {
+        id: nextPaste++,
+        around: $lookAround(),
+        runs,
+        fonts: runs.map(({ look }) => look.families && likelyFamily(look.families)),
+      };
+      let index = 0;
+      $insertLines(lines, (line) => {
+        const nodes = line.map(({ text }) => {
+          const { css, format } = lookOf(paste, index++, "source");
+          return $createTextNode(text).setStyle(css).setFormat(format);
+        });
+        const selection = $getSelection();
+        if ($isRangeSelection(selection)) selection.insertNodes(nodes);
+        const end = nodes.at(-1)?.selectEnd();
+        end?.setStyle(nodes.at(-1)!.getStyle());
+        end?.setFormat(nodes.at(-1)!.getFormat());
+      });
+      $addUpdateTag(PASTE_TAG);
+      setLast({ paste, mode: "source" });
+      void findFonts(paste);
+    };
     const stop = mergeRegister(
       editor.registerCommand(
         PASTE_COMMAND,
         (event) => {
           if (!$isRangeSelection($getSelection()) || !("clipboardData" in event) || !event.clipboardData) return false;
           event.preventDefault();
-          const plain = event.clipboardData.getData("text/plain").replaceAll("\0", "");
-          const read = readPastedText(event.clipboardData.getData("text/html"), plain);
-          const lines = read && oneLine ? [joined(read)] : read;
-          const runs = lines?.flat() ?? [];
-          const most = oneLine ? MAX_RUNS.line : MAX_RUNS.block;
-          const all = runs.length + $getRoot().getAllTextNodes().length;
-          if (!lines || runs.length > most.own || all > most.all) {
-            $insertPlain(plain, oneLine);
-            return true;
-          }
-          const paste: Paste = {
-            id: nextPaste++,
-            around: $lookAround(),
-            runs,
-            fonts: runs.map(({ look }) => look.families && likelyFamily(look.families)),
-          };
-          let index = 0;
-          $insertLines(lines, (line) => {
-            const nodes = line.map(({ text }) => {
-              const { css, format } = lookOf(paste, index++, "source");
-              return $createTextNode(text).setStyle(css).setFormat(format);
-            });
-            const selection = $getSelection();
-            if ($isRangeSelection(selection)) selection.insertNodes(nodes);
-            const end = nodes.at(-1)?.selectEnd();
-            end?.setStyle(nodes.at(-1)!.getStyle());
-            end?.setFormat(nodes.at(-1)!.getFormat());
-          });
-          $addUpdateTag(PASTE_TAG);
-          setLast({ paste, mode: "source" });
-          void findFonts(paste);
+          const { clipboardData } = event;
+          $paste({ text: clipboardData.getData("text/plain"), html: clipboardData.getData("text/html") });
           return true;
         },
         COMMAND_PRIORITY_HIGH,
@@ -243,6 +256,15 @@ export function usePaste(
         if ((dirtyElements.size || dirtyLeaves.size) && !tags.has(PASTE_TAG)) setLast(null);
       }),
     );
+    queueMicrotask(() => {
+      const copied = waiting.current;
+      if (!copied || ended.signal.aborted) return;
+      waiting.current = undefined;
+      editor.update(() => {
+        $selectAll();
+        $paste(copied);
+      });
+    });
     return () => {
       ended.abort();
       stop();

@@ -143,3 +143,24 @@ export const SelectedRange: Story = {
     await expect(canvas.getByRole("button", { name: "Selected text range" })).toBeVisible();
   },
 };
+
+export const SelectBox: Story = {
+  ...ClickToEditDragToSelect,
+  parameters: {
+    docs: { description: { story: "Drag from empty paper with Select to pick every paragraph the box touches." } },
+  },
+  /** @param context The story canvas. @returns Completion of a box drawn over the whole page. */
+  play: async ({ canvas }) => {
+    const [surface] = await canvas.findAllByRole("group", { name: "Page text layer" });
+    if (!surface) throw new Error("Expected the Select surface");
+    const box = surface.getBoundingClientRect();
+    const from = { clientX: box.left + 8, clientY: box.top + 8 };
+    const to = { clientX: box.right - 8, clientY: box.bottom - 8 };
+    await userEvent.pointer([
+      { keys: "[MouseLeft>]", target: surface, coords: from },
+      { target: surface, coords: to },
+      { keys: "[/MouseLeft]", target: surface, coords: to },
+    ]);
+    await expect(await canvas.findByRole("button", { name: "Selected text range" })).toBeVisible();
+  },
+};

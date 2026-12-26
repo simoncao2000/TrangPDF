@@ -1,6 +1,7 @@
 import { addAnnotation, newHighlight, pdfRectToScreen, type PageFrame } from "@pdf-editor/core";
 import { Copy, Highlighter, MessageSquarePlus, Pilcrow, type LucideIcon } from "lucide-react";
 import type { PdfRect } from "@pdf-editor/shared";
+import { writeClipboard } from "../text-format/copied-text";
 import { TEXT_FRAME_DASH, TEXT_FRAME_RADIUS, TEXT_FRAME_STROKE, textFrameRect } from "../text-format/frame-edge";
 import { useEditorServices } from "../../editor/hooks";
 import { useAnnotationUi } from "../../state/annotation-store";
@@ -90,20 +91,6 @@ interface SelectionMenuProps {
 }
 
 /**
- * @param text The text to copy.
- * @param html The same with its look, if it is known.
- * @returns Once it is on the clipboard, without its look where the browser takes only plain text.
- */
-async function writeClipboard(text: string, html: string | null | undefined): Promise<void> {
-  if (!html || typeof ClipboardItem === "undefined") return navigator.clipboard.writeText(text);
-  const item = new ClipboardItem({
-    "text/plain": new Blob([text], { type: "text/plain" }),
-    "text/html": new Blob([html], { type: "text/html" }),
-  });
-  return navigator.clipboard.write([item]).catch(() => navigator.clipboard.writeText(text));
-}
-
-/**
  * Copy, Highlight, Comment and Format for the selected text.
  * @param props The selection and where the menu's bottom-left corner goes.
  * @returns The menu.
@@ -129,7 +116,7 @@ function SelectionMenu({ selection, left, top, onFormat }: SelectionMenuProps) {
       .split("\n")
       .map((line) => line.trim())
       .join("\n");
-    void writeClipboard(text, useTextSelection.getState().html?.()).then(
+    void writeClipboard({ text, html: useTextSelection.getState().html?.() }).then(
       () => showToast("Copied"),
       () => showToast("Couldn’t copy the text.", { tone: "error" }),
     );

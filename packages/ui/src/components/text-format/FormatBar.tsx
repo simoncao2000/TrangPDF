@@ -1,10 +1,20 @@
-import { AlignLeft, ChevronDown, Minus, Plus } from "lucide-react";
+import { AlignLeft, ChevronDown, Copy, Minus, PencilLine, Plus, Trash2 } from "lucide-react";
 import { useState, type KeyboardEvent } from "react";
 import { FontSizeInput } from "./FontSizeInput";
 import { colorHex, displayFont } from "./text-runs";
 import { displayTextSize, stepTextSize, TEXT_STYLE_TOGGLES, type FormatToggle, type TextStyle } from "./use-text-style";
 
 export type FormatPanel = "font" | "colour";
+
+/** What the bar can do with the text itself. */
+export interface TextActions {
+  /** @returns Nothing. */
+  edit(): void;
+  /** @returns Nothing. */
+  copy(): void;
+  /** @returns Nothing. */
+  remove(): void;
+}
 
 interface FormatBarProps {
   readonly style: TextStyle;
@@ -15,6 +25,8 @@ interface FormatBarProps {
   /** Opens the paragraph options; shows a Paragraph button on the phone strip when given. */
   onParagraph?(): void;
   readonly showDesktopParagraph?: boolean;
+  /** Shows buttons to edit, copy and delete the text when given. */
+  readonly actions?: TextActions | undefined;
 }
 
 const BUTTON =
@@ -34,6 +46,7 @@ export function FormatBar({
   onToggle,
   onParagraph,
   showDesktopParagraph,
+  actions,
 }: FormatBarProps) {
   const [active, setActive] = useState(0);
   const family = displayFont(style);
@@ -42,10 +55,13 @@ export function FormatBar({
   /** @param event The toolbar keyboard event. @returns Nothing. */
   const navigate = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target instanceof HTMLInputElement) return;
-    const buttons = Array.from(event.currentTarget.querySelectorAll("button"));
+    const buttons = Array.from(event.currentTarget.querySelectorAll("button")).filter(
+      (button) => button.checkVisibility?.() ?? true,
+    );
+    const at = buttons.findIndex((button) => button === event.target);
     const directions: Record<string, number> = {
-      ArrowLeft: (active + buttons.length - 1) % buttons.length,
-      ArrowRight: (active + 1) % buttons.length,
+      ArrowLeft: (at + buttons.length - 1) % buttons.length,
+      ArrowRight: (at + 1) % buttons.length,
       Home: 0,
       End: buttons.length - 1,
     };
@@ -147,6 +163,30 @@ export function FormatBar({
         >
           <AlignLeft className="size-4" aria-hidden="true" />
         </button>
+      )}
+      {actions && (
+        <>
+          <Divider />
+          {(
+            [
+              ["Edit selected text", PencilLine, actions.edit],
+              ["Copy selected text", Copy, actions.copy],
+              ["Delete selected text", Trash2, actions.remove],
+            ] as const
+          ).map(([label, Icon, run], index) => (
+            <button
+              key={label}
+              type="button"
+              {...focus(8 + index)}
+              className={`grid ${BUTTON}`}
+              aria-label={label}
+              title={label}
+              onClick={run}
+            >
+              <Icon className="size-4" aria-hidden="true" />
+            </button>
+          ))}
+        </>
       )}
     </div>
   );
