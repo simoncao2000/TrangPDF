@@ -16,6 +16,7 @@ import {
   type ScreenPoint,
   type TextRun,
 } from "@pdf-editor/core";
+import type { Rgb } from "@pdf-editor/shared";
 import {
   lazy,
   Suspense,
@@ -45,6 +46,7 @@ import { PhoneBlockControls } from "./PhoneBlockControls";
 import { paragraphsHtml, writeClipboard, type ClipboardText } from "../text-format/copied-text";
 import { textFrameRect } from "../text-format/frame-edge";
 import { showPhoneParagraphStrip } from "../text-format/phone-format-dock";
+import { pageTextColor } from "../text-format/use-text-page-colors";
 import { ParagraphFrame } from "./ParagraphFrame";
 import { SelectedText } from "./SelectedText";
 import {
@@ -250,7 +252,17 @@ export function PageTextLayer({ page, zoom, width, height, onEmptyDoubleTap }: P
     );
   };
 
-  const [at, setAt] = useState<{ point: ScreenPoint; paste?: ClipboardText } | null>(null);
+  const [at, setAt] = useState<{ point: ScreenPoint; paste?: ClipboardText | undefined; pageColor: Rgb } | null>(null);
+  /**
+   * Starts new text in the colour of the page's own.
+   * @param point Where, in page-local pixels.
+   * @param paste Text to start with.
+   * @returns Once the page's text is read.
+   */
+  const startText = async (point: ScreenPoint, paste?: ClipboardText) => {
+    const text = objects.length ? objects : await session.readTextObjects(page.id).catch(() => []);
+    setAt({ point, paste, pageColor: pageTextColor(text) });
+  };
   const spot = useTextSelection((state) => (state.spot?.pageId === page.id ? state.spot.at : null));
   const pendingCommit = useRef<Promise<void> | undefined>(undefined);
   const request = useRef(0);
@@ -330,7 +342,7 @@ export function PageTextLayer({ page, zoom, width, height, onEmptyDoubleTap }: P
     edit: () => openPicked(),
     paste: (paste) => {
       if (ready) openPicked(undefined, paste);
-      else if (spot) setAt({ point: pdfToScreen(spot, frame), paste });
+      else if (spot) void startText(pdfToScreen(spot, frame), paste);
     },
   });
   /** @returns Nothing. */
@@ -498,7 +510,7 @@ export function PageTextLayer({ page, zoom, width, height, onEmptyDoubleTap }: P
         const line = { id: object.id, members: [object], bounds: object.bounds, text: object.text.trim() } as const;
         openUnit(unit ?? line, clickPoint, text);
       },
-      () => setAt({ point: at }),
+      () => void startText(at),
     );
   };
 
@@ -880,6 +892,7 @@ export function PageTextLayer({ page, zoom, width, height, onEmptyDoubleTap }: P
           <NewTextEditor
             at={at.point}
             paste={at.paste}
+            pageColor={at.pageColor}
             pageId={page.id}
             revision={page.revision}
             frame={frame}

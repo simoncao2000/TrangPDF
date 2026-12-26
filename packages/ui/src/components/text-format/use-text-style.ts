@@ -50,7 +50,13 @@ export interface DraftStyle {
   focus(): void;
 }
 
-const useStyleStore = create<{ next: RunStyle; draft: DraftStyle | null }>(() => ({ next: defaults, draft: null }));
+/** How the next text starts. It takes its colour from the page until the user picks one. */
+type NextStyle = Omit<RunStyle, "color"> & Pick<TextStyle, "color">;
+
+const useStyleStore = create<{ next: NextStyle; draft: DraftStyle | null }>(() => ({
+  next: { ...defaults, color: null },
+  draft: null,
+}));
 
 /**
  * Resolves all selected runs, excluding nodes touched only at a selection boundary.
@@ -246,7 +252,7 @@ export function setTextStyle(patch: Partial<RunStyle>): void {
   (draft?.apply ?? setNextStyle)(patch);
 }
 
-/** @returns The style and page shared by the toolbar and Properties. */
+/** @returns The style and page shared by the toolbar and Properties. Without a page, no colour means the page's own. */
 export function useTextStyle() {
   const draft = useStyleStore((state) => state.draft);
   const next = useStyleStore((state) => state.next);
@@ -280,10 +286,12 @@ export function focusPageTextDraft(): void {
  * Reads the defaults to capture when a new draft opens.
  * @param pageId The draft's destination page when known.
  * @param session The editor tab that owns that page.
+ * @param pageColor The colour to start with when the user has not picked one.
  * @returns The default run style.
  */
-export function getNextTextStyle(pageId?: string, session?: DocumentSession): RunStyle {
-  const next = useStyleStore.getState().next;
+export function getNextTextStyle(pageId?: string, session?: DocumentSession, pageColor = defaults.color): RunStyle {
+  const { next: chosen } = useStyleStore.getState();
+  const next = { ...chosen, color: chosen.color ?? pageColor };
   if (!pageId || !session || !next.fontChoice) return next;
   return { ...next, fontChoice: fontChoiceOnPage(next.fontChoice, pageId, session) };
 }

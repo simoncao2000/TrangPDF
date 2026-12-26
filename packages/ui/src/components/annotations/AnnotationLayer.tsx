@@ -38,8 +38,9 @@ import { PagePicture } from "../viewer/PagePicture";
 import { CommentCard } from "../comments/CommentCard";
 import { HANDLES, handlePosition, type Handle } from "./resize-handles";
 import { HandleMark } from "../text-format/TextBoxFrame";
+import { pageTextColor } from "../text-format/use-text-page-colors";
 import { useAnnotationDrag } from "./use-annotation-drag";
-import { usePageAnnotations } from "./use-page-annotations";
+import { usePageAnnotations, usePageTextObjects } from "./use-page-annotations";
 
 const NewTextEditor = lazy(async () => ({ default: (await import("./NewTextEditor")).NewTextEditor }));
 
@@ -99,6 +100,8 @@ export function AnnotationLayer({ page, zoom, width, height }: AnnotationLayerPr
   const [textDraft, setTextDraft] = useState<TextBoxAnnotation | null>(null);
   /** Where new page text is being typed (the Text box tool). */
   const [newTextAt, setNewTextAt] = useState<ScreenPoint | null>(null);
+  // Read before the press, so that the editor still opens and takes the focus right in it.
+  const texts = usePageTextObjects(page.id, page.revision, tool === "textBox");
   const commit = useCallback(
     (before: EditableAnnotation, after: EditableAnnotation) =>
       session.dispatch((content) => editAnnotation(content, page.id, before, after)),
@@ -257,6 +260,7 @@ export function AnnotationLayer({ page, zoom, width, height }: AnnotationLayerPr
             frame={frame}
             pageId={page.id}
             revision={page.revision}
+            pageColor={pageTextColor(texts)}
             onDone={() => setNewTextAt(null)}
           />
         </Suspense>

@@ -10,7 +10,7 @@ import type { FormatPanel } from "./FormatBar";
 import { TextStyleMenu } from "./TextStyleMenu";
 import { useMenuPresence } from "./use-menu-presence";
 import { colorHex, displayFont, parseHex } from "./text-runs";
-import { useTextPageColors } from "./use-text-page-colors";
+import { usePageTextColor, useTextPageColors } from "./use-text-page-colors";
 import { displayTextSize, focusPageTextDraft, stepTextSize, TEXT_STYLE_TOGGLES, useTextStyle } from "./use-text-style";
 
 const BUTTON = "grid min-h-9 min-w-9 place-items-center rounded-sm hover:bg-hover max-lg:min-h-11";
@@ -24,11 +24,13 @@ const FONT_BUTTON =
  * @returns Controls for the selected words or the next text typed.
  */
 export function TextProperties({ hideHeading = false }: { readonly hideHeading?: boolean } = {}) {
-  const { style, pageId, pageText, selectionText, blockText, setStyle } = useTextStyle();
+  const { style: chosen, pageId, pageText, selectionText, blockText, setStyle } = useTextStyle();
   const current = useViewer((state) => state.currentPage);
   const page = useDocument((state) => (pageId ? state.pages.find(({ id }) => id === pageId) : state.pages[current]));
   const revision = useDocument((state) => annotationRevisionOf(state, page?.id ?? ""));
   const colors = useTextPageColors(page?.id ?? "", revision);
+  const pageColor = usePageTextColor(page?.id ?? "", revision);
+  const style = pageId || chosen.color ? chosen : { ...chosen, color: pageColor };
   const wide = useMediaQuery(WIDE_LAYOUT_QUERY);
   const [panel, setPanel] = useState<FormatPanel | null>(null);
   const mountedPanel = useMenuPresence(panel, wide);

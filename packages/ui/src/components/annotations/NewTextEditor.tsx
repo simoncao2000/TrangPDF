@@ -8,7 +8,7 @@ import {
   type PageFrame,
   type ScreenPoint,
 } from "@pdf-editor/core";
-import type { PdfRect } from "@pdf-editor/shared";
+import type { PdfRect, Rgb } from "@pdf-editor/shared";
 import { useState } from "react";
 import { useEditorServices } from "../../editor/hooks";
 import { commitBlockDraft } from "../page-text/draft-commands";
@@ -28,6 +28,8 @@ interface NewTextEditorProps {
   readonly frame: PageFrame;
   readonly pageId: string;
   readonly revision: number;
+  /** The colour of the page's text, which it starts with unless the user picked another. */
+  readonly pageColor?: Rgb | undefined;
   /** Text to start with. */
   readonly paste?: ClipboardText | undefined;
   /** @returns Nothing. */
@@ -54,10 +56,10 @@ function startOf({ x, y }: ScreenPoint, frame: PageFrame, fontSize: number): { c
  * @param props The pressed position, the page and the completion callback.
  * @returns The editor and its formatting controls.
  */
-export function NewTextEditor({ at, frame, pageId, revision, paste, onDone }: NewTextEditorProps) {
+export function NewTextEditor({ at, frame, pageId, revision, pageColor, paste, onDone }: NewTextEditorProps) {
   const { session } = useEditorServices();
   const objects = usePageTextObjects(pageId, revision, true);
-  const [defaults] = useState(() => getNextTextStyle(pageId, session));
+  const [defaults] = useState(() => getNextTextStyle(pageId, session, pageColor));
   const [{ block, corner }] = useState((): { block: EditableBlock; corner: PdfRect } => {
     const { corner, right } = startOf(at, uprightFrame(frame), defaults.fontSize);
     return { corner, block: newTextBlock(corner, right, defaults.fontSize, frame.rotation) };

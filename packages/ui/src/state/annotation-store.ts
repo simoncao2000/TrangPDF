@@ -71,7 +71,7 @@ export const DEFAULT_STYLES: Readonly<Record<DrawingTool, ToolStyle>> = {
   arrow: { color: INK, opacity: 1, lineWidth: 2, fontSize: 14 },
   sign: { color: BLACK, opacity: 1, lineWidth: 1, fontSize: 14 },
   image: { color: INK, opacity: 1, lineWidth: 1, fontSize: 14 },
-  textBox: { color: INK, opacity: 1, lineWidth: 1, fontSize: 14 },
+  textBox: { color: { r: 59, g: 59, b: 56 }, opacity: 1, lineWidth: 1, fontSize: 14 },
 };
 
 export interface SelectedAnnotation {
