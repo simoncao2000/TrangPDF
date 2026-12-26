@@ -174,25 +174,56 @@ The interface is a "sketchbook": quiet neutral surfaces, a single hand-lettered 
 
 ## Architecture
 
-The code is split into layers. Each one may only depend on the layers below it, and ESLint enforces the rule.
+The app runs in the browser, and the PDF engine runs beside it in a worker. This is what happens when you read, edit and save:
 
 ```mermaid
-flowchart TD
-    web["apps/web<br/><sub>entry point, wiring</sub>"]
-    ui["packages/ui<br/><sub>React screens, components, themes</sub>"]
-    platform["packages/platform<br/><sub>file adapters per platform</sub>"]
-    core["packages/core<br/><sub>document model, commands, rendering, engine</sub>"]
-    shared["packages/shared<br/><sub>types and contracts</sub>"]
-    worker(["PDFium WebAssembly<br/>in a Web Worker"])
+flowchart LR
+    subgraph ui["packages/ui · React"]
+        direction TB
+        views["<b>Pages and tools</b><br/>viewer, text boxes,<br/>comments, forms"]
+        actions["<b>Actions</b><br/>menus, palette,<br/>shortcuts"]
+    end
 
-    web --> ui
-    web --> platform
-    ui --> core
-    ui --> shared
-    platform --> shared
-    core --> shared
-    core -. typed messages .-> worker
+    subgraph core["packages/core · no React"]
+        direction TB
+        renderer["<b>Page renderer</b><br/>visible pages first,<br/>bitmap cache"]
+        session["<b>Document session</b><br/>commands,<br/>undo and redo"]
+    end
+
+    subgraph worker["packages/core · in a Web Worker"]
+        direction TB
+        pdfium["<b>PDFium</b><br/>reads, draws and<br/>writes the PDF"]
+        fonts["<b>HarfBuzz</b><br/>embeds only the<br/>letters used"]
+    end
+
+    subgraph platform["packages/platform"]
+        files["<b>File adapter</b><br/>open, save,<br/>recent files"]
+    end
+
+    device[("<b>Your device</b><br/>nothing is uploaded")]
+
+    views -- "show" --> renderer
+    views -- "edit" --> session
+    actions -- "run" --> session
+    renderer <-- "bitmaps" --> pdfium
+    session <-- "typed messages" --> pdfium
+    pdfium --> fonts
+    actions -- "open, save" --> files
+    files <--> device
+
+    classDef screen fill:#e6f0fa,stroke:#2a6fb0,color:#1f2d3a
+    classDef model fill:#e4f3ec,stroke:#2f7d5b,color:#1f2d3a
+    classDef engine fill:#fdf1d3,stroke:#b07d12,color:#3b3b38
+    classDef file fill:#f0f0ed,stroke:#84847c,color:#3b3b38
+    class views,actions screen
+    class renderer,session model
+    class pdfium,fonts engine
+    class files,device file
+    classDef group fill:none,stroke:#8b949e,stroke-dasharray:4 4
+    class ui,core,worker,platform group
 ```
+
+`apps/web` starts the app and connects the packages. `packages/ui` builds on `core`, while `core` and `platform` know nothing of each other or of the interface. All of them share the types in `packages/shared`. ESLint enforces these rules.
 
 ### How it works
 
