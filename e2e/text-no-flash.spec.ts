@@ -304,7 +304,9 @@ for (const { pointer, file } of [samples.bullets, samples.wordList].flatMap((fil
     const clip = { x: Math.floor(start + 3), y: Math.floor(point.y - 3), width: 5, height: 6 };
     const canvas = await rendered(page, file.pageIndex + 1);
     const originalCanvas = await bounds(canvas);
-    const before = await page.screenshot({ clip, caret: "hide" });
+    // The toolbar's shadow reaches the marker when a late font name widens it.
+    const photo = { clip, caret: "hide", style: "[role=toolbar] { visibility: hidden }" } as const;
+    const before = await page.screenshot(photo);
     const touch = await page.evaluate(() => matchMedia("(pointer: coarse)").matches);
     if (touch) await page.touchscreen.tap(point.x, point.y);
     else await page.mouse.click(point.x, point.y);
@@ -314,7 +316,7 @@ for (const { pointer, file } of [samples.bullets, samples.wordList].flatMap((fil
     await expect(editor).toHaveText(/^XCount the young trees/);
     await expect(page.locator("[data-page-text-editor] [data-block-marker]")).toHaveCount(0);
     expect(await bounds(canvas)).toEqual(originalCanvas);
-    const after = await page.screenshot({ clip, caret: "hide" });
+    const after = await page.screenshot(photo);
     const originalInk = await grayInk(page, before);
     const draftInk = await grayInk(page, after);
     if (originalInk.some((pixel, index) => pixel !== draftInk[index])) {
