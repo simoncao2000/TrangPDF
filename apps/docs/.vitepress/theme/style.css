@@ -80,7 +80,8 @@
 }
 
 /* The quiz: one box for each question, one full-width button for each option. */
-.quiz fieldset {
+.quiz fieldset,
+.lab {
   margin: 16px 0;
   padding: 12px 16px 16px;
   border: 1px solid var(--vp-c-divider);
@@ -94,7 +95,8 @@
   font-weight: 600;
 }
 .quiz button,
-.review-actions button {
+.review-actions button,
+.lab button {
   min-height: 44px;
   padding: 8px 12px;
   border: 1px solid var(--vp-c-divider);
@@ -113,7 +115,8 @@
   margin-top: 8px;
 }
 .quiz button:not([aria-disabled="true"]):hover,
-.review-actions button:hover {
+.review-actions button:hover,
+.lab button:not(:disabled):hover {
   border-color: var(--vp-c-brand-1);
 }
 .quiz button[aria-disabled="true"] {
@@ -133,8 +136,120 @@
 .vp-doc .quiz p:not(:empty) {
   margin-top: 12px;
 }
-.review-actions {
+.review-actions,
+.lab-buttons {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* The labs: a picture, controls, and goals that tick themselves. A page is white paper in both themes, as in the app. */
+.lab {
+  display: grid;
+  gap: 12px;
+}
+.vp-doc .lab :is(p, ul, ol) {
+  margin: 0;
+}
+.lab button:disabled {
+  color: var(--vp-c-text-2);
+  opacity: 0.6;
+}
+.lab button[aria-pressed="true"] {
+  border-color: var(--vp-c-brand-1);
+  background: var(--vp-c-brand-soft);
+}
+.lab-stage {
+  padding: 16px;
+  overflow-x: auto;
+  border-radius: 6px;
+  background: var(--vp-c-bg-soft);
+}
+.lab .paper {
+  display: block;
+  margin: 0 auto;
+  overflow: visible;
+  background: #ffffff;
+  cursor: crosshair;
+}
+.lab .paper.wide {
+  width: 100%;
+  max-width: 560px;
+  cursor: default;
+}
+.paper .grid {
+  fill: #e4e4e2;
+}
+.paper .zero {
+  fill: none;
+  stroke: #345f80;
+  stroke-width: 3;
+}
+.paper .dot {
+  fill: #b3261e;
+}
+.paper .frame {
+  fill: none;
+  stroke: #345f80;
+  stroke-dasharray: 4 3;
+}
+.lab-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px 24px;
+}
+.lab-controls label {
+  display: grid;
+  min-height: 44px;
+  font-size: 15px;
+}
+.lab-controls .tick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lab input {
+  accent-color: var(--vp-c-brand-1);
+}
+.lab-pages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.vp-doc .lab .lab-pages,
+.vp-doc .lab .lab-goals {
+  padding: 0;
+  list-style: none;
+}
+.vp-doc .lab li {
+  margin: 0;
+}
+.lab-pages span {
+  display: grid;
+  width: 48px;
+  height: 64px;
+  place-items: center;
+  border: 1px solid #747471;
+  background: #ffffff;
+  color: #292927;
+  font-weight: 600;
+}
+.lab-pages li {
+  display: grid;
+  width: 64px;
+  height: 64px;
+  place-items: center;
+}
+.lab-stacks {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+  min-height: 96px;
+}
+.lab-goals li {
+  display: flex;
+  gap: 8px;
+}
+.lab-goals .reached {
+  color: var(--vp-c-success-1);
 }

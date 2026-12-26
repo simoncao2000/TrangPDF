@@ -36,14 +36,14 @@ flowchart TB
 
 > **TL;DR:** Imports only go downwards, and only the app picks a platform.
 
-| Package                                            | What it owns                                                                | May import         |
-| -------------------------------------------------- | --------------------------------------------------------------------------- | ------------------ |
-| [`packages/shared`](../../packages/shared/src)     | Types used everywhere, such as the file adapter contract and `Result`       | nothing            |
-| [`packages/core`](../../packages/core/src)         | Document session, commands, history, worker, PDFium, rendering, text layout | `shared`           |
-| [`packages/platform`](../../packages/platform/src) | The browser's version of the file adapter and font storage                  | `shared`           |
-| [`packages/ui`](../../packages/ui/src)             | The React editor                                                            | `core`, `shared`   |
-| [`apps/web`](../../apps/web/src)                   | The landing page, startup, and joining the parts for the browser            | everything         |
-| `apps/docs`                                        | This guide                                                                  | nothing in the app |
+| Package                                            | What it owns                                                                | May import           |
+| -------------------------------------------------- | --------------------------------------------------------------------------- | -------------------- |
+| [`packages/shared`](../../packages/shared/src)     | Types used everywhere, such as the file adapter contract and `Result`       | nothing              |
+| [`packages/core`](../../packages/core/src)         | Document session, commands, history, worker, PDFium, rendering, text layout | `shared`             |
+| [`packages/platform`](../../packages/platform/src) | The browser's version of the file adapter and font storage                  | `shared`             |
+| [`packages/ui`](../../packages/ui/src)             | The React editor                                                            | `core`, `shared`     |
+| [`apps/web`](../../apps/web/src)                   | The landing page, startup, and joining the parts for the browser            | everything           |
+| `apps/docs`                                        | This guide                                                                  | `core`, for its labs |
 
 These rules live in [eslint.config.js](../../eslint.config.js), so `bun run lint` checks them:
 

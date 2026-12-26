@@ -26,7 +26,7 @@
 | Word        | Meaning                                                                | In the code                                                                             |
 | ----------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | Bitmap      | A picture as rows of pixels                                            |                                                                                         |
-| Crop box    | The visible part of a PDF page                                         | [`PageBox`](../../packages/core/src/geometry/page-layout.ts#PageBox)                    |
+| Crop box    | The visible part of a PDF page                                         | [`PageGeometry`](../../packages/core/src/engine/protocol.ts#PageGeometry)               |
 | Engine      | The worker with PDFium                                                 | [`PdfiumEngine`](../../packages/core/src/engine/pdfium-engine.ts#PdfiumEngine)          |
 | Handle      | A number that stands for an object inside PDFium                       |                                                                                         |
 | Held page   | A page kept loaded so that its text edits can be undone                | [`withHeldPage`](../../packages/core/src/engine/pdfium-engine.ts#withHeldPage)          |

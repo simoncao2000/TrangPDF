@@ -55,6 +55,7 @@ If you remember only one thing, remember this circle. Undo, saving, tabs and the
 - **TL;DR** lines give the short version of the page and of each section. Reading only these is a good first pass.
 - **Mental model**: a picture of the idea, before the details.
 - **Walkthrough**: one real action, step by step.
+- **Try it**: a small lab that runs the app's own code in the page. Reach its three goals. They tick themselves.
 - **Check yourself**: a short quiz that answers at once, then questions to answer in your own words. Open the answer after you have tried.
 - **Reference**: tables and details at the end. Skip them on a first read.
 - **Exercises**: [thirteen small tasks](./exercises) in the real code.

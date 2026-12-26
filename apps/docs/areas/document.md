@@ -131,6 +131,16 @@ sequenceDiagram
 - If the engine work fails, the session sets `failedEdit`, and the UI tells the user.
 - A command with `discardOnApplyFailure` is removed from the history when its first attempt fails. Text edits use this, because a failed text edit changes nothing on the page.
 
+### Try it: two stacks and a saved point
+
+> **TL;DR:** Edit, undo and save, and watch what each does to the two stacks.
+
+These are the app's own `execute`, `undo`, `redo` and `markSaved`, and its own page commands. Only the worker is missing, because these commands do not need it. Before each press, say what both stacks will hold.
+
+<UndoLab />
+
+The last goal is why the status has to look at the command that was on top when you saved, and not at the number of commands. After that goal the document can have as many commands as when you saved, and still be another document.
+
 ## Walkthrough: rotate a page, then undo
 
 > **TL;DR:** No worker call is needed at all, because rotation is only a number in the page list.

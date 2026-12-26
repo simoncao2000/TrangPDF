@@ -71,6 +71,16 @@ if (gap < -0.18 * em || gap > MAX_GAP_EM * em) return false;
 
 The rule behind the numbers: **a wrong join can damage the layout, a missed join only leaves two boxes.** So when in doubt, the code keeps lines apart. The user can press **Merge lines**.
 
+### Try it: break a paragraph
+
+> **TL;DR:** One small difference is forgiven, and two together split the line off.
+
+The dashed boxes come from the app's own `detectTextBlocks`. The last line starts with 5 points: the distance of the line above it (+1.5), the same left edge (+1), the same font (+0.5), a full line above it (+1), and a small first letter (+1). You change that line. Work out the score first, then check it with the boxes.
+
+<JoinLab />
+
+A wrong distance or a wrong edge splits the line by itself. The scores are that strict because this is also how a reader sees a new paragraph. A size more than 15% apart is never scored at all: `mayJoin` says no first.
+
 ## Step 4: groups stay as they were first found
 
 > **TL;DR:** The first grouping of a page is remembered, so editing one text never regroups another.
@@ -151,13 +161,28 @@ To practise, do [exercise 8](../exercises#exercise-8).
 
 > **TL;DR:** A line joins the block above it from 2 points on.
 
-| Evidence                                         | Points               |
-| ------------------------------------------------ | -------------------- |
-| Same distance as the block's other lines         | +1.5                 |
-| Left edges line up                               | +1                   |
-| Same font                                        | +0.5, otherwise −1.5 |
-| The line above was full, so the text had to wrap | +1, otherwise −3     |
-| The lower line starts with a small letter        | +1                   |
-| The line above ends in a hyphen                  | +2                   |
-| Another colour                                   | −1.5                 |
-| Two short lines, such as an address              | −2.5                 |
+These are always added:
+
+| Evidence                                          | Points                                      |
+| ------------------------------------------------- | ------------------------------------------- |
+| Same distance as between the block's other lines  | +1.5, otherwise −4 if larger, −2 if smaller |
+| Left edges line up, or both lines have one centre | +1, otherwise −4                            |
+| Same font                                         | +0.5, otherwise −1.5                        |
+| The line above was full, so the text had to wrap  | +1, otherwise −3                            |
+
+These are added only when they are true:
+
+| Evidence                                                                        | Points |
+| ------------------------------------------------------------------------------- | ------ |
+| The lower line starts with a small letter                                       | +1     |
+| The line above ends in a hyphen                                                 | +2     |
+| One line is bold and the other is not                                           | −3     |
+| Another colour                                                                  | −1.5   |
+| Only one line reaches the right edge, and no small letter starts the lower line | −2     |
+| Both lines are under 28 characters, and no small letter starts the lower line   | −2.5   |
+| The line above ends a sentence, and the next word would still have fitted on it | −0.5   |
+
+Two cases have their own numbers:
+
+- **The second line of a block.** There is no distance to compare with yet, so the usual distance on the page is used. The same distance gives +1. A larger one takes 1 away, or 3 when it is over 1.5 em. If the page has no usual distance, 0.9 to 1.5 em gives +0.5, and anything else takes 1 away.
+- **An indent.** When only the first line of a paragraph is indented, the second line gets +0.5 for its edge. Text that is indented under a list marker gets +2, and text at the marker's own edge gets 0.

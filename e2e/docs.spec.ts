@@ -44,3 +44,36 @@ test("a missed quiz question comes back first in the mixed review, and a right o
   await page.getByRole("button", { name: "Show what is still due" }).click();
   await expect(page.getByText("Nothing is due. The next question comes back on")).toBeFocused();
 });
+
+test("the labs run the app's own code and tick a goal when it is reached", async ({ page }) => {
+  const lab = page.locator(".lab");
+  const status = lab.getByRole("status");
+
+  await page.goto("/docs/areas/rendering");
+  await lab.getByLabel("PDF x").fill("0");
+  await expect(status).toHaveText("0 of 3 goals reached.");
+  await lab.getByLabel("PDF y").fill("0");
+  await expect(status).toHaveText("1 of 3 goals reached.");
+  await lab.getByRole("button", { name: "90°" }).click();
+  await expect(lab).toContainText("On the screen: x 0, y 0 pixels.");
+  await expect(status).toHaveText("2 of 3 goals reached.");
+
+  await page.goto("/docs/areas/document");
+  await lab.getByRole("button", { name: "Rotate the first page" }).click();
+  await expect(lab).toContainText("Status: dirty");
+  await lab.getByRole("button", { name: "Save" }).click();
+  await expect(lab).toContainText("Status: clean");
+  await lab.getByRole("button", { name: "Undo" }).click();
+  await expect(lab).toContainText("Status: dirty");
+  await expect(status).toHaveText("1 of 3 goals reached.");
+  await lab.getByRole("button", { name: "Delete the last page" }).click();
+  await expect(status).toHaveText("3 of 3 goals reached.");
+
+  await page.goto("/docs/areas/text-reading");
+  await expect(lab).toContainText("The app finds one box.");
+  await lab.getByLabel("Bold").check();
+  await expect(lab).toContainText("The app finds one box.");
+  await lab.getByLabel("Another colour").check();
+  await expect(lab).toContainText("The app finds 2 boxes.");
+  await expect(status).toHaveText("1 of 3 goals reached.");
+});

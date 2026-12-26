@@ -96,7 +96,8 @@ Data that the browser keeps between visits has versions too. When you change the
 - A link such as `document-session.ts#dispatch` looks for that name in the code. The line number is added when the guide is built.
 - A quoted code block names its file. Each of its lines must still be in that file, in that order.
 - The questions of each quiz are in [questions.ts](./questions.ts). The first option is the right one, and all options need the same number of words.
-- The tests are [source-refs.test.ts](./source-refs.test.ts) and [practice.test.ts](./practice.test.ts), and they run with `bun run test`. They cannot check the **sentences**. When you change how something works, search the guide for its name.
+- The labs behind each **Try it** run the app's own functions, so they follow the code by themselves. Their goals are in [labs.ts](./labs.ts), and a test checks that each goal can still be reached.
+- The tests are [source-refs.test.ts](./source-refs.test.ts), [practice.test.ts](./practice.test.ts) and [labs.test.ts](./labs.test.ts), and they run with `bun run test`. They cannot check the **sentences**. When you change how something works, search the guide for its name.
 
 ## When you are stuck
 

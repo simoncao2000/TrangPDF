@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { useData, withBase } from "vitepress";
-import { h, reactive } from "vue";
+import { reactive } from "vue";
 import { mark, readAnswers, shownOptions, writeAnswers } from "../../practice";
 import { data, type ShownQuestion } from "../../questions.data";
+import { Rich } from "./rich";
 
 // Without `questions`, this is the quiz of the page it stands on. The mixed review passes its own.
 const { questions } = defineProps<{ questions?: ShownQuestion[] }>();
@@ -10,10 +11,6 @@ const { page } = useData();
 const shown = questions ?? data.filter((question) => `${question.page}.md` === page.value.relativePath);
 const turn = questions ? Math.floor(Math.random() * 3) : 0;
 const picked = reactive<Record<string, string>>({});
-
-/** @param props The text. @returns The text, with the parts between backticks as code. */
-const Rich = (props: { text: string }) =>
-  props.text.split("`").map((part, index) => (index % 2 ? h("code", part) : part));
 
 /** @param question The question. @param option The chosen option. @returns Nothing. Only the first choice counts. */
 function choose({ ask, options }: ShownQuestion, option: string): void {

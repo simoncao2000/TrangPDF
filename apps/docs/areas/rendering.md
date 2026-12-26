@@ -86,6 +86,19 @@ Everything goes through [coordinates.ts](../../../packages/core/src/geometry/coo
 
 Never do this math in a component. A version that ignores rotation works on your test file and fails on a scanned one.
 
+### Try it: one dot, two ways to count
+
+> **TL;DR:** Move the dot, turn the page, and see which numbers change.
+
+This page is 200 by 140 points. It is placed with the functions above, the same ones the app uses. Before you touch a control, say what you expect:
+
+- You make the PDF's y larger. Does the dot go up or down, and does the screen's y grow?
+- You turn the page. Which of the four numbers change?
+
+<PlaceLab />
+
+Turning the page never changes the PDF's numbers. That is why annotations are stored in points: they stay on their word however the page is shown.
+
 ## Walkthrough: you scroll down
 
 > **TL;DR:** One state update per frame decides which pages mount, and each new page asks for its picture.
