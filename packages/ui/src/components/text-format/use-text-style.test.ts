@@ -94,6 +94,32 @@ it("routes shared changes to a saved selection or to the next text typed", () =>
   }
 });
 
+it("types in the look of text that was deleted as a whole", () => {
+  const editor = createEditor();
+  const base = getNextTextStyle();
+  editor.update(
+    () => {
+      const text = $createTextNode("Low tide").toggleFormat("bold");
+      text.setStyle("font-family: Courier; font-size: calc(var(--pdf-text-scale) * 20); color: #1f4e79;");
+      $getRoot().append($createParagraphNode().append(text));
+      text.select(0, 8);
+    },
+    { discrete: true },
+  );
+  const disconnect = connectTextStyleDraft(editor, "page", base);
+  try {
+    // What the editor does when the selection covers all of the text.
+    editor.update(() => void $getRoot().clear().append($createParagraphNode()).selectEnd(), { discrete: true });
+    editor.update(() => void $getSelection()?.insertText("Ebb"), { discrete: true });
+    expect(editedPageTextRuns(editor.getEditorState(), [], base)).toEqual([
+      { ...base, text: "Ebb", fontFamily: "Courier", fontSize: 20, bold: true, color: { r: 31, g: 78, b: 121 } },
+    ]);
+  } finally {
+    disconnect();
+    setTextStyle(base);
+  }
+});
+
 it("displays the nearest half point and steps to whole sizes within limits", () => {
   expect([9.962599754333496, 10.3, 10.25, 10.24, 8.5].map(displayTextSize)).toEqual([10, 10.5, 10.5, 10, 8.5]);
   expect([9.962599754333496, 10, 10.5].map((size) => stepTextSize(size, 1))).toEqual([11, 11, 11]);

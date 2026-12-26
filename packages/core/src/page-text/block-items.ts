@@ -257,7 +257,8 @@ function nextMarker({ run, x, copyOf }: NonNullable<BlockItem["marker"]>): NonNu
 
 /**
  * Matches the editor's paragraphs to items. A paragraph the editor has had before keeps its item; one that was split
- * off takes the previous paragraph's geometry and marker; paragraphs that are gone drop out.
+ * off takes the previous paragraph's geometry and marker; paragraphs that are gone drop out. The editor puts a new
+ * paragraph in place of text that is deleted as a whole, which then stands where the first one did.
  * @param known The items by paragraph key from before.
  * @param keys The paragraph keys now, top to bottom.
  * @returns The items by paragraph key now, in order.
@@ -269,10 +270,12 @@ export function itemsForKeys(
   const spacing = [...known.values()].map((item) => item.spacing).find((value) => value > 0);
   const result = new Map<string, BlockItem>();
   let previous = [...known.values()][0];
+  if (previous && keys[0] !== undefined && !keys.some((key) => known.has(key))) result.set(keys[0], previous);
   for (const key of keys) {
     const marker = previous?.marker && nextMarker(previous.marker);
     const item =
       known.get(key) ??
+      result.get(key) ??
       (previous && {
         ...previous,
         runs: [],

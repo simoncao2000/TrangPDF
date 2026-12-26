@@ -1,7 +1,7 @@
 import { samples } from "../testing/corpus-pages";
 import { beforeAll, describe, expect, it } from "bun:test";
 import { editableBlock } from "../page-text/block-items";
-import type { BlockItem, EditableBlock } from "../page-text/block-layout";
+import { idsOfItems, type BlockItem, type EditableBlock } from "../page-text/block-layout";
 import type { PageTextObject } from "../page-text/page-text";
 import { detectTextBlocks } from "../page-text/text-blocks";
 import { textOf } from "../page-text/wrap-text";
@@ -161,6 +161,20 @@ describe.each(PAGES.map((name) => [name, samples[name].pageIndex] as const))("bl
       expect(shown.ok).toBe(true);
       expect(differences(before, pixels(at))).toBe(0);
     }
+  });
+
+  it("takes a paragraph that was deleted from its box off the page, and undoes exactly", async () => {
+    const at = open(pageIndex);
+    const [before, objects] = [pixels(at), objectsOf(at)];
+    const [kept, gone] = paragraphs(at);
+    if (!kept || !gone) return;
+    const ids = idsOfItems(gone.items);
+    const { added, hidden } = await rewrite(at, { ...kept, removed: ids });
+    expect(added).toEqual([]);
+    expect(hidden.toSorted()).toEqual(ids.toSorted());
+    expect(objectsOf(at)).toEqual(objects.filter(({ id }) => !ids.includes(id)));
+    expect(engine.togglePageTextEdit(at, "new", false).ok).toBe(true);
+    expect(differences(before, pixels(at))).toBe(0);
   });
 
   it("looks the same after a move away and back", () => {

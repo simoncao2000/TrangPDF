@@ -1,6 +1,14 @@
 import { expect, it } from "bun:test";
 import { editableBlock, itemsForKeys } from "./block-items";
-import { blockFit, layoutBlock, moveBlock, pitchOf, type BlockRewrite, type EditableBlock } from "./block-layout";
+import {
+  blockFit,
+  layoutBlock,
+  moveBlock,
+  pitchOf,
+  type BlockItem,
+  type BlockRewrite,
+  type EditableBlock,
+} from "./block-layout";
 import { TEXT_RUN_LINE_HEIGHT, type PageTextObject, type TextRun } from "./page-text";
 import type { TextBlock } from "./text-blocks";
 import type { TextMetrics } from "./wrap-text";
@@ -155,6 +163,20 @@ it("gives a split-off paragraph the next number and the same column", () => {
   const items = [...itemsForKeys(new Map([["a", numbered]]), ["a", "b"]).values()];
   expect(items[0]).toBe(numbered);
   expect(items[1]).toMatchObject({ marker: { run: { text: "5." }, x: 0 }, restLeft: numbered.restLeft, source: [] });
+});
+
+it("puts what is typed in place of all the text where the first paragraph was, marker included", () => {
+  const block = blockOf(PARAGRAPH, 13);
+  const numbered = { ...block.items[0]!, marker: { run: run("4.", 0, 100), x: 0, id: "9" } };
+  const known = new Map<string, BlockItem>([
+    ["a", numbered],
+    ["b", { ...block.items[0]!, source: [] }],
+  ]);
+  expect([...itemsForKeys(known, ["new"])]).toEqual([["new", numbered]]);
+  expect([...itemsForKeys(known, ["new", "next"]).values()]).toMatchObject([
+    { marker: { run: { text: "4." } } },
+    { marker: { run: { text: "5." } }, source: [] },
+  ]);
 });
 
 it("sets a line in by the blanks typed before its first letter", () => {

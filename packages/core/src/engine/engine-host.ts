@@ -156,6 +156,7 @@ function withWholeLetters<T extends TextRun>(run: T): T {
 function checkedBlock(block: EditableBlock): EditableBlock {
   if (!Array.isArray(block?.items) || ![block.right, block.baseline].every(Number.isFinite)) throw invalidTextRuns();
   if (![0, 90, 180, 270].includes(block.angle ?? 0)) throw invalidTextRuns();
+  if (!Array.isArray(block.removed ?? [])) throw invalidTextRuns();
   let count = 0;
   let characters = 0;
   for (const item of block.items) {

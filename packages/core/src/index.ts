@@ -26,6 +26,7 @@ export {
   firstBaselineOf,
   fitKey,
   hasText,
+  idsOfItems,
   moveBlock,
   newTextBlock,
   pitchOf,

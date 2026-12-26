@@ -10,7 +10,9 @@ import {
   $isTextNode,
   $setSelection,
   $setTextFormat,
+  ParagraphNode,
   SKIP_DOM_SELECTION_TAG,
+  type EditorState,
   type LexicalEditor,
   type RangeSelection,
 } from "lexical";
@@ -110,6 +112,27 @@ export function $applyTextStyle(selection: RangeSelection, patch: Partial<RunSty
 }
 
 /**
+ * Gives the blank paragraph the editor puts in place of text that is deleted as a whole that text's look, for what is
+ * typed next.
+ * @param paragraph A changed paragraph.
+ * @param before The text before the change.
+ * @returns Nothing.
+ */
+function $keepLookOfDeleted(paragraph: ParagraphNode, before: EditorState): void {
+  if (!paragraph.isEmpty() || paragraph.getTextStyle() || $getRoot().getChildrenSize() !== 1) return;
+  const look = before.read(() => {
+    const first = $getRoot().getFirstDescendant();
+    return $isTextNode(first) && { style: first.getStyle(), format: first.getFormat() };
+  });
+  if (!look) return;
+  paragraph.setTextStyle(look.style).setTextFormat(look.format);
+  const selection = $getSelection();
+  if (!$isRangeSelection(selection)) return;
+  selection.setStyle(look.style);
+  selection.setFormat(look.format);
+}
+
+/**
  * Connects both formatting surfaces to this editor until the draft closes.
  * @param editor The text editor.
  * @param pageId The draft's page.
@@ -168,9 +191,12 @@ export function connectTextStyleDraft(
   };
 
   editor.getEditorState().read(publish);
-  const stop = editor.registerUpdateListener(({ editorState }) => editorState.read(publish));
+  const stops = [
+    editor.registerUpdateListener(({ editorState }) => editorState.read(publish)),
+    editor.registerNodeTransform(ParagraphNode, (node) => $keepLookOfDeleted(node, editor.getEditorState())),
+  ];
   return () => {
-    stop();
+    stops.forEach((stop) => stop());
     if (useStyleStore.getState().draft?.apply === apply) useStyleStore.setState({ draft: null });
   };
 }

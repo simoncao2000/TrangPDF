@@ -91,6 +91,19 @@ export interface EditableBlock {
   readonly fixedWidth?: true;
   /** The box before this editing session resized it; while set, all of its text is wrapped again. */
   readonly resizedFrom?: { readonly left: number; readonly right: number; readonly fixedWidth?: true };
+  /** The fragments of paragraphs that were deleted; see `idsOfItems`. */
+  readonly removed?: readonly string[];
+}
+
+/**
+ * @param items Items of a block.
+ * @returns The ids of the fragments they were read from, list markers included.
+ */
+export function idsOfItems(items: readonly BlockItem[]): string[] {
+  return items.flatMap(({ marker, source }) => [
+    ...(marker?.id === undefined || !source.length ? [] : [marker.id]),
+    ...source.flatMap(({ ids }) => ids),
+  ]);
 }
 
 /** One object to write: a run and where its baseline starts. */
@@ -531,8 +544,7 @@ function grewOntoText(block: EditableBlock, changes: BlockRewrite, objects: () =
   const bottom = Math.min(block.baseline, ...source.map(({ baseline }) => baseline));
   const lowest = Math.min(...changes.write.map(({ baseline }) => baseline));
   if (lowest >= bottom - SAME_PLACE) return false;
-  const own = new Set(source.flatMap(({ ids }) => ids));
-  for (const { marker } of block.items) if (marker?.id !== undefined) own.add(marker.id);
+  const own = new Set([...idsOfItems(block.items), ...(block.removed ?? [])]);
   const { left } = blockEdges(block);
   return objects().some((object) => {
     const { x, width } = object.bounds;
@@ -568,7 +580,7 @@ export function layoutBlock(
  */
 function placeBlock(block: EditableBlock, metrics: TextMetrics, crowded: boolean): BlockRewrite | null {
   const write: PlacedLine[] = [];
-  const hide: string[] = [];
+  const hide: string[] = [...(block.removed ?? [])];
   const whole = !!block.resizedFrom;
   const column: Column = { right: block.right, fixed: !!block.fixedWidth, whole };
   const { left } = blockEdges(block);

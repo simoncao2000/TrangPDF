@@ -1,6 +1,7 @@
 import {
   blockEdges,
   CSS_PIXELS_PER_POINT,
+  idsOfItems,
   pdfRectToScreen,
   resizeBlock,
   runsSignature,
@@ -351,7 +352,9 @@ function Draft({
       }
       const changed = changedItems();
       const draft = { offset: offsetRef.current, growth: growth / scale };
-      const written = !changed && (fresh || !column) ? null : { ...block, items: changed ?? block.items };
+      const items = changed ?? block.items;
+      const removed = idsOfItems(block.items.filter(({ source }) => items.every((item) => item.source !== source)));
+      const written = !changed && (fresh || !column) ? null : { ...block, items, removed };
       if (!written && !draft.offset.x && !draft.offset.y) {
         onDone(null);
         return;
