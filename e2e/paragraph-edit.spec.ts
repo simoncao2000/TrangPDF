@@ -1,7 +1,7 @@
 import { samples } from "../packages/core/src/testing/corpus-pages";
 import { expect, test, type Locator, type Page } from "playwright/test";
 import { TEXT_GAP, bounds, corpus, download, openPdf, palette, rendered, singlePage } from "./helpers";
-import { onPaper } from "./text-frames";
+import { drawnDraft, onPaper } from "./text-frames";
 
 const VOLUNTEERS = /^Edit text: Volunteers kept/;
 const CAPTION = /^Edit text: Figure 1\. The lower shelf/;
@@ -34,6 +34,8 @@ async function openFrame(page: Page, frame: Locator) {
   if (await page.evaluate(() => matchMedia("(pointer: coarse)").matches)) await page.touchscreen.tap(at.x, at.y);
   else await page.mouse.click(at.x, at.y);
   await expect(editorOf(page)).toBeFocused();
+  // The caret goes to the click once more when the fonts are there.
+  await drawnDraft(page);
   return editorOf(page);
 }
 
