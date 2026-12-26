@@ -1,7 +1,7 @@
 import { samples } from "../packages/core/src/testing/corpus-pages";
 import { expect, test, type Page } from "playwright/test";
 import { bounds, corpus, download, palette, rendered, singlePage } from "./helpers";
-import { frameOf, openForEditing } from "./text-frames";
+import { frameOf, openForEditing, painted } from "./text-frames";
 
 /** How a piece of open text looks. */
 interface Look {
@@ -437,6 +437,9 @@ for (const [where, sample] of [
     );
     const outline = page.locator("[data-text-editor-outline]");
     await expect.poll(async () => (await looks(page))[0]!.at(-1)!.family).toContain("lora");
+    // The box has its final width in the frame after its font arrives.
+    await page.waitForFunction(() => [...document.fonts].some(({ family }) => family === "pdf-face-lora"));
+    await painted(page);
     const open = await bounds(outline);
     if (sample) await page.keyboard.press("Enter");
     else await finish(page);
