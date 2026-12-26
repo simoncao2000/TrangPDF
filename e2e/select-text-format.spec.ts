@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { expect, test, type Locator, type Page, type TestInfo } from "playwright/test";
-import { corpus, openPdf, palette } from "./helpers";
+import { corpus, lateFrames, openPdf, palette } from "./helpers";
+import { painted } from "./text-frames";
 
 const names = ["Tide tables for the headland", "Check before you walk", "Low tide at noon", "Inland route"];
 const actions = ["Copy", "Highlight", "Comment", "Format"];
@@ -301,10 +302,14 @@ test(
   /** @param fixtures The browser page. @returns Completion of the check. */ async ({ page }) => {
     await page.goto("/app");
     await openPdf(page, corpus("text.pdf"));
+    // Format moves the focus on the next frame, which must not take it from the palette.
+    await lateFrames(page, 250);
     const { toolbar } = await openKeyboardFormat(page);
     const search = page.getByRole("combobox").filter({ visible: true }).last();
     await page.keyboard.press("ControlOrMeta+k");
     await search.fill(">Edit text");
+    await painted(page);
+    await expect(search).toBeFocused();
     await search.press("Enter");
     await expect(page.getByRole("button", { name: /^Edit text: Tide tables/ })).toBeVisible();
     await expect(toolbar).toBeHidden();

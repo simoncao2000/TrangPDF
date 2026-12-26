@@ -203,10 +203,16 @@ export function useRevealOnTouch(editor: LexicalEditor, touch: boolean): void {
       if (root) revealEditedLine(root);
     };
     const timer = window.setTimeout(reveal, REVEAL_SETTLE_MS);
+    /** Lets a reader who scrolls away go. @returns Nothing. */
+    const cancel = () => window.clearTimeout(timer);
     viewport?.addEventListener("resize", reveal);
+    window.addEventListener("wheel", cancel, { passive: true });
+    window.addEventListener("touchmove", cancel, { passive: true });
     return () => {
-      window.clearTimeout(timer);
+      cancel();
       viewport?.removeEventListener("resize", reveal);
+      window.removeEventListener("wheel", cancel);
+      window.removeEventListener("touchmove", cancel);
     };
   }, [editor, touch]);
 }

@@ -1,5 +1,5 @@
 import { expect, test, type Page, type TestInfo } from "playwright/test";
-import { bounds, corpus, download, inspectPdf, palette, rendered } from "./helpers";
+import { bounds, corpus, download, inspectPdf, lateFrames, palette, rendered } from "./helpers";
 import { drawnDraft, openForEditing, painted, press } from "./text-frames";
 
 type SlowEngine = Window & { slowEngine?: boolean; fileBuilt?: () => void };
@@ -141,7 +141,8 @@ test("text typed in a box is kept when its page is scrolled out of reach", async
   await typeInLine(page, "pages-mixed.pdf");
   await painted(page);
   const pages = page.getByLabel("Document pages");
-  await pages.evaluate((node) => node.scrollTo(0, node.scrollHeight));
+  await lateFrames(page, 400);
+  await page.mouse.wheel(0, 20_000);
   await expect(editorOf(page)).toHaveCount(0);
   await pages.evaluate((node) => node.scrollTo(0, 0));
   await expect(editedLine(page)).toBeVisible();

@@ -329,7 +329,10 @@ export function PageTextLayer({ page, zoom, width, height, onEmptyDoubleTap }: P
   }, [formatting, selection]);
   useEffect(() => {
     if (!selectedBlock || !formatting) return;
+    const before = document.activeElement;
     const pending = requestAnimationFrame(() => {
+      // Leave the focus alone if it went elsewhere meanwhile, such as to the command palette.
+      if (document.activeElement !== before && document.activeElement !== document.body) return;
       const toolbar = document.querySelector('[data-text-style-controls] [role="toolbar"]');
       const button =
         toolbar?.querySelector<HTMLElement>('button[tabindex="0"]') ?? toolbar?.querySelector<HTMLElement>("button");

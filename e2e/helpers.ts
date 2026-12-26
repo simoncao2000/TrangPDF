@@ -351,3 +351,16 @@ export async function expectTouchControls(surface: Locator) {
     )
     .toEqual([]);
 }
+
+/**
+ * Holds back animation frames, as a slow computer does.
+ * @param page Browser tab.
+ * @param delay How long, in milliseconds.
+ * @returns When frames are late.
+ */
+export async function lateFrames(page: Page, delay: number) {
+  await page.evaluate((wait) => {
+    const next = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (run) => next(() => setTimeout(() => run(performance.now()), wait));
+  }, delay);
+}
