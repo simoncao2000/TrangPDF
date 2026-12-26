@@ -79,7 +79,7 @@ Most PDF tools ask you to upload a file before you can rotate a page. TrangPDF d
 ### Pages
 
 - An organise view with a grid of every page: select, reorder by drag or keyboard, rotate, delete, extract and insert pages from another PDF.
-- The same tools in the page rail: drag thumbnails to reorder, right-click for **Move to** and **Delete**, and an **Add pages** tile at the end.
+- The same tools in the page rail: drag thumbnails to reorder, right-click a thumbnail or the page itself for **Move to** and **Delete**, and an **Add pages** tile at the end.
 - Undo and redo for every change, with an Undo button on each confirmation.
 
 ### Saving

@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { fireEvent, within } from "storybook/test";
 import { EditorFixture } from "../../../stories/fixtures";
 import { useViewer } from "../../state/viewer-store";
 import { PhoneTools } from "../shell/PhoneTools";
@@ -20,6 +21,18 @@ export const Default: Story = {
       <PageViewport {...args} />
     </EditorFixture>
   ),
+};
+
+export const OpenPageMenu: Story = {
+  ...Default,
+  parameters: { docs: { description: { story: "A right click on a page opens its menu, to move or delete it." } } },
+  play: async ({ canvas }) => {
+    const page = await canvas.findByRole("group", { name: "Page 1" });
+    const rect = page.getBoundingClientRect();
+    fireEvent.contextMenu(page, { clientX: rect.left + 60, clientY: rect.top + 60 });
+    const menu = within(await within(page.ownerDocument.body).findByRole("menu", { name: "Actions for page 1" }));
+    await menu.findByRole("menuitem", { name: "Delete page" });
+  },
 };
 
 export const Phone: Story = {
