@@ -23,6 +23,10 @@ describe("matchScore", () => {
     expect(matchScore("Zoom in", "zi")).toBeGreaterThan(matchScore("Organize pages", "zi"));
   });
 
+  test("prefers the command that was typed to undoing it", () => {
+    expect(matchScore("Add text", "add text")).toBeGreaterThan(matchScore("Undo add text", "add text"));
+  });
+
   test("matches everything when nothing is typed", () => {
     expect(matchScore("Anything", "")).toBe(1);
   });

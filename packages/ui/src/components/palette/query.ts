@@ -24,7 +24,8 @@ export function parseQuery(raw: string): PaletteQuery {
 
 /**
  * How well a name matches typed text: every typed character must appear in the name, in order.
- * Matches at the start of words and runs of matching characters score higher.
+ * Matches at the start of words and runs of matching characters score higher, and a name that starts with
+ * the typed text comes before one that only contains it.
  * @param name The name to test, e.g. "Rotate page clockwise".
  * @param typed What is typed, e.g. "rot cl".
  * @returns A score above 0 for a match (higher is better), or 0 for none. Empty text matches all with 1.
@@ -44,7 +45,7 @@ export function matchScore(name: string, typed: string): number {
     previous = at;
     from = at + 1;
   }
-  return score;
+  return haystack.startsWith(typed.trim().toLowerCase()) ? score + 1 : score;
 }
 
 /** The words around a search match. */
