@@ -59,10 +59,15 @@ Most PDF tools ask you to upload a file before you can rotate a page. TrangPDF d
 
 ### Edit text
 
-- Click a line of the PDF's own text to change it, with the caret where you clicked. The edit is written back as real PDF text, not a box on top.
+- Click a paragraph, line or list item of the PDF's own text to change it, with the caret where you clicked. The edit is written back as real PDF text, not a box on top.
+- The text sits in a box that grows as you type. Drag its sides to change where lines wrap, or drag its edge to move it, with guides that line it up with the text around it.
+- With the Select tool, draw a box around any text to pick it. Then move it, format it, delete it, or click it to edit it as one.
 - Bold, italic, underline, size, colour and font on selected words. Fonts come from the PDF, a bundled set, your device or a font file you add.
-- When the PDF's font lacks a letter, the closest matching font takes over at its natural width, so text never looks squashed.
-- Add new text anywhere: double-click empty paper. Move a line or text box by dragging its dashed frame while you edit it.
+- Alignment, line spacing and the space before and after a paragraph, and lines merged into one paragraph or split apart.
+- Copied and pasted text keeps its format, or takes the document's, or becomes plain text.
+- Add new text anywhere: double-click empty paper. It starts in the colour the page's text already uses.
+- When the PDF's font lacks a letter, the closest matching font takes over for that letter at its natural width, so text never looks squashed.
+- The page stays still when you open a text, also when you are zoomed in on a phone.
 
 ### Mark up and comment
 
@@ -80,7 +85,8 @@ Most PDF tools ask you to upload a file before you can rotate a page. TrangPDF d
 
 - An organise view with a grid of every page: select, reorder by drag or keyboard, rotate, delete, extract and insert pages from another PDF.
 - The same tools in the page rail: drag thumbnails to reorder, right-click a thumbnail or the page itself for **Move to** and **Delete**, and an **Add pages** tile at the end.
-- Undo and redo for every change, with an Undo button on each confirmation.
+- Undo and redo for every change, with no messages popping up over your work.
+- Pages you delete or leave out are gone from the saved file, along with their form fields, drawings, tags and bookmarks.
 
 ### Saving
 
@@ -92,7 +98,7 @@ Most PDF tools ask you to upload a file before you can rotate a page. TrangPDF d
 ### Everywhere
 
 - Light and dark themes that follow the system, or can be set by hand.
-- A wide layout for desktop and a phone layout with a floating tool bar, tool cards that fold out of the way, and bottom tabs.
+- A wide layout for desktop, and a phone layout with a floating tool bar, tool menus that open in one tap, and one document menu for pages, search, comments and fields.
 - Keyboard access and visible focus throughout.
 
 ## Screenshots
@@ -101,7 +107,7 @@ The interface is a "sketchbook": quiet neutral surfaces, a single hand-lettered 
 
 <table>
   <tr>
-    <td width="50%"><img src=".github/assets/app-edit-text-wide-dark.png" alt="Editing a line of the PDF's text with the format bar" /></td>
+    <td width="50%"><img src=".github/assets/app-edit-text-wide-dark.png" alt="Editing a paragraph of the PDF's text with the format bar" /></td>
     <td width="50%"><img src=".github/assets/app-form-signed-wide-light.png" alt="A form filled in and signed, with the Fields panel" /></td>
   </tr>
   <tr>
@@ -127,12 +133,12 @@ The interface is a "sketchbook": quiet neutral surfaces, a single hand-lettered 
 </table>
 
 <p align="center">
-  <img src=".github/assets/app-viewer-narrow-light.png" alt="Reading on a phone" width="24%" />
+  <img src=".github/assets/app-edit-text-narrow-light.png" alt="Editing a paragraph on a phone" width="24%" />
   <img src=".github/assets/app-tools-narrow-light.png" alt="The phone tool bar's + menu" width="24%" />
-  <img src=".github/assets/app-tool-card-narrow-dark.png" alt="The Draw tool card on a phone" width="24%" />
+  <img src=".github/assets/app-tool-card-narrow-dark.png" alt="The Draw tool's options on a phone" width="24%" />
   <img src=".github/assets/app-organize-narrow-light.png" alt="Organising pages on a phone" width="24%" />
 </p>
-<p align="center"><sub>On a phone: reading, the tool menu, a tool card, and organising pages</sub></p>
+<p align="center"><sub>On a phone: editing text, the tool menu, a tool's options, and organising pages</sub></p>
 
 |              |                                                                                                                                                       |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -195,6 +201,7 @@ flowchart TD
 - **Rendering pipeline.** Visible pages are rendered first by a cancellable queue, results are kept in a 256 MB LRU bitmap cache, and identical requests share one render.
 - **Saving.** PDFium assembles the new file from the original bytes and any inserted documents, then the result is reopened to verify it before it is written.
 - **One list of actions.** Every named action (Save, Undo, Rotate, a tool…) is defined once with its title, icon and shortcut. The menu bar, command palette, phone sheets and keyboard all read that one list, so a shortcut label can never disagree with its key.
+- **Paragraphs from loose letters.** A PDF stores letters at positions, not paragraphs. The engine groups them into lines, lists and paragraphs, so text can be edited the way it reads.
 - **Lazy scans.** Opening a file reads only page sizes. Annotations, form fields and search are scanned in cancellable batches when their panel first needs them.
 - **Ports and adapters.** The editor talks to a `FileAdapter` interface. The web adapter uses the File System Access API with fallbacks. Desktop and mobile adapters will plug in the same way.
 
@@ -224,7 +231,7 @@ flowchart TD
 │       ├── state/           viewer, layout, tool, signature, toast and theme stores
 │       └── themes/          design tokens and Tailwind theme
 ├── e2e/                     Playwright flows on desktop, Pixel and iPhone
-└── test-corpus/             a PDF for every feature and awkward case, plus a generator
+└── test-corpus/             ten PDFs that cover every feature and awkward case, plus a generator
 ```
 
 ## Getting started
@@ -262,28 +269,31 @@ The site is a static build hosted on **Cloudflare Pages**, built by Cloudflare f
 - Pages project settings: build command `bun run build`, build output directory `apps/web/dist`, root directory `/`, production branch `main`. Every other branch and pull request gets its own preview URL.
 - `apps/web/public/_headers` sets the security policy (strict CSP, HSTS, no referrer, permissions lockdown) and caching.
 - There is no `404.html`, so Pages serves `index.html` for app routes (single-page fallback) and reloads land in the app.
-- GitHub Actions (`.github/workflows/ci.yml`) checks every pull request and push to `main`: type check, lint, format, tests, build, then the end-to-end suite in Chromium and WebKit against the production build with its real headers.
+- GitHub Actions (`.github/workflows/ci.yml`) checks every pull request and push to `main`: type check, lint, format, build and tests, then the Storybook check and the end-to-end suite in Chromium and WebKit against the production build with its real headers.
 
 Run `bun run preview:prod` to build and serve the app at `http://localhost:5199` with the production headers.
 
 ## Keyboard shortcuts
 
-| Action                             | macOS                                                                                                                                                                              | Windows and Linux          |
-| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
-| Open a file                        | `⌘ O`                                                                                                                                                                              | `Ctrl O`                   |
-| Save                               | `⌘ S`                                                                                                                                                                              | `Ctrl S`                   |
-| Save as                            | `⇧ ⌘ S`                                                                                                                                                                            | `Ctrl Shift S`             |
-| Undo                               | `⌘ Z`                                                                                                                                                                              | `Ctrl Z`                   |
-| Redo                               | `⇧ ⌘ Z`                                                                                                                                                                            | `Ctrl Y` or `Ctrl Shift Z` |
-| Select all pages                   | `⌘ A`                                                                                                                                                                              | `Ctrl A`                   |
-| Delete selected pages              | `Delete` or `⌫`                                                                                                                                                                    | `Delete` or `Backspace`    |
-| Pick up and drop a page            | `M`, then arrows, then `M` or `Enter`                                                                                                                                              | same                       |
-| Clear selection, or leave organise | `Esc`                                                                                                                                                                              | `Esc`                      |
-| Zoom the page                      | `⌘` + scroll, or pinch                                                                                                                                                             | `Ctrl` + scroll, or pinch  |
-| Command palette                    | `⌘ K` or `⌘ P`                                                                                                                                                                     | `Ctrl K` or `Ctrl P`       |
-| Show or hide the page rail         | `⌘ B`                                                                                                                                                                              | `Ctrl B`                   |
-| Tools                              | `V` select, `E` edit text, `N` note, `H` highlight, `U` underline, `K` strikethrough, `D` draw, `R` rectangle, `O` ellipse, `L` line, `A` arrow, `T` add text, `I` image, `G` sign | same                       |
-| Back to the Select tool            | `Esc`                                                                                                                                                                              | `Esc`                      |
+| Action                             | macOS                                                                                                                                                                              | Windows and Linux                         |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| Open a file                        | `⌘ O`                                                                                                                                                                              | `Ctrl O`                                  |
+| Save                               | `⌘ S`                                                                                                                                                                              | `Ctrl S`                                  |
+| Save as                            | `⇧ ⌘ S`                                                                                                                                                                            | `Ctrl Shift S`                            |
+| Undo                               | `⌘ Z`                                                                                                                                                                              | `Ctrl Z`                                  |
+| Redo                               | `⇧ ⌘ Z`                                                                                                                                                                            | `Ctrl Y` or `Ctrl Shift Z`                |
+| Select all pages                   | `⌘ A`                                                                                                                                                                              | `Ctrl A`                                  |
+| Delete selected pages              | `Delete` or `⌫`                                                                                                                                                                    | `Delete` or `Backspace`                   |
+| Pick up and drop a page            | `M`, then arrows, then `M` or `Enter`                                                                                                                                              | same                                      |
+| Clear selection, or leave organise | `Esc`                                                                                                                                                                              | `Esc`                                     |
+| Zoom the page                      | `⌘` + scroll, or pinch                                                                                                                                                             | `Ctrl` + scroll, or pinch                 |
+| Command palette                    | `⌘ K` or `⌘ P`                                                                                                                                                                     | `Ctrl K` or `Ctrl P`                      |
+| Run a command                      | `⇧ ⌘ P`                                                                                                                                                                            | `Ctrl Shift P`                            |
+| Show or hide the page rail         | `⌘ B`                                                                                                                                                                              | `Ctrl B`                                  |
+| Tools                              | `V` select, `E` edit text, `N` note, `H` highlight, `U` underline, `K` strikethrough, `D` draw, `R` rectangle, `O` ellipse, `L` line, `A` arrow, `T` add text, `I` image, `G` sign | same                                      |
+| Move picked text                   | Arrow keys, with `⇧` for bigger steps                                                                                                                                              | Arrow keys, with `Shift` for bigger steps |
+| Delete picked text                 | `Delete` or `⌫`                                                                                                                                                                    | `Delete` or `Backspace`                   |
+| Back to the Select tool            | `Esc`                                                                                                                                                                              | `Esc`                                     |
 
 ## Testing
 
@@ -301,21 +311,20 @@ bun run test     # unit and property tests
 bun run e2e      # end-to-end flows (install browsers once: bunx playwright install chromium webkit)
 ```
 
-- **End-to-end tests** run real flows in Chromium (desktop and Pixel 7) and WebKit (iPhone 14): editing text in four kinds of font and checking the saved file, exporting a flattened form and checking it in macOS Quick Look, opening and scrolling the 1,000-page file against time limits, phone gestures and tap-to-sign, and a long undo, redo and save session.
-
+- **Core function tests** (`bun run e2e core`) create, change, delete, undo, save and reopen every kind of content: text, images, annotations, signatures and form fields. Run them after every change.
+- **End-to-end tests** run real flows in Chromium (desktop and Pixel 7) and WebKit (iPhone 14): editing text in four kinds of font and checking the saved file, exporting a flattened form and checking it in macOS Quick Look, opening and scrolling the 1,000-page file against time limits, phone gestures and tap-to-sign, a page that stays still while its text is edited, and a long undo, redo and save session.
 - **Unit tests** cover commands, history, selection, zoom maths, the render queue, the bitmap cache and file validation.
 - **Property tests** with fast-check run random sequences of edits and check that undoing all of them returns the exact starting document.
-- **Test corpus** in `test-corpus/` holds a PDF for every feature and awkward case. That includes:
-  - fonts (standard, subset, CID Unicode and Type3), plus rotated and kerned text
+- **Test corpus** in `test-corpus/` packs every feature and awkward case into ten PDFs:
+  - text layouts: columns, tables, lists, tagged and letter-by-letter text, rotated and kerned text, Arabic
+  - fonts: standard, TrueType, CID Unicode, subset and Type3
   - mixed page sizes, rotations and crop boxes
-  - every annotation kind and comment threads
-  - every form field type
+  - every form field type, every annotation kind and comment threads
   - scans and images
-  - AES-256 and owner-only encryption
-  - incremental, broken and compressed file structure
+  - AES-256 encryption and a damaged file
   - a 1,000-page file for performance
 
-  `test-corpus/README.md` lists each file, what it guards and any password. Regenerate the files with `python3 test-corpus/generate.py`, which needs `pypdf` and `reportlab`. `--huge` writes an over-500 MB file to the temp folder for the size-limit check. A corpus test fails when a file is missing, over its size budget or not listed.
+  `test-corpus/README.md` lists each page, what it guards, any password, and how to regenerate the files. A corpus test fails when a file is missing, over its size budget or not listed.
 
 ## Roadmap
 
@@ -329,22 +338,24 @@ bun run e2e      # end-to-end flows (install browsers once: bunx playwright inst
   - [x] Every markup is a comment, Acrobat style: threads with replies, a Comments panel grouped by page
   - [x] Highlight, underline, strikethrough, squiggly, sticky notes, freehand drawing, rectangles, ellipses, lines and arrows, with colour and size properties and undo
   - [x] Redesigned shell: menu bar (File, Edit, View, Tools, Pages), files in their own tab row, a tool palette you drag anywhere and turn flat or upright, tools visible at every width
-  - [x] Phone layout: file switcher and bottom bar
-  - [x] Phone tool bar with + menu
+  - [x] Phone layout: file switcher and floating tool bar with + menu
   - [x] Insert images, draw and save signatures on the device, and flatten on export
   - [x] Fill forms in place, track progress in the Fields tab, undo changes and check required fields before export
-  - [x] Phone top bar and bottom tabs with Comments and Fields sheets
+  - [x] Phone top bar with one document menu for Pages, Search, Comments and Fields
   - [x] Organize on the phone with a touch-and-hold page menu and Move to…
   - [x] Typed signatures
   - [x] Rich text: fonts, size, colour, bold, italic and underline on selected words, with fonts from the PDF, bundled fonts, the device and font files
   - [x] Rich comments: bold, italic, underline and colour
   - [x] Click a line to edit it with the caret where you clicked; double-click empty paper for a new text box
-  - [x] Move a line or text box by dragging its dashed frame while editing
+  - [x] Edit whole paragraphs and list items, with alignment, spacing, merge and split
+  - [x] A text box that grows as you type, wraps to the width you drag, and moves with alignment guides
+  - [x] Pick text with a box in Select, then move, format, delete or edit it as one
+  - [x] Copy and paste text with its format
   - [x] Drag a signature from the Sign panel onto the page
-  - [x] Phone tool cards that rise like the tool menus, shrink to a chip while you work and never hide the end of the page
+  - [x] Phone tool menus that open in one tap
   - [x] Pinch, double-tap and trackpad zoom on the page only
   - [x] Component catalogue in Storybook
-  - [x] Page rail tools: drag to reorder, Move to and Delete, Add pages
+  - [x] Page rail tools: drag to reorder, Move to and Delete, Add pages. Right-click a page for the same menu
   - [x] Large files open fast: whole-document scans run only when needed
   - [x] One action list for menus, palette, phone and shortcuts
   - [x] End-to-end tests on desktop, Pixel and iPhone
