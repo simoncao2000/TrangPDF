@@ -23,7 +23,7 @@ export interface SourceRef {
  * @returns The 1-based line, or undefined when nothing declares it.
  */
 function declarationLine(text: string, name: string): number | undefined {
-  const escaped = RegExp.escape(name);
+  const escaped = name.replaceAll("$", "\\$");
   const kinds = "function\\*?|const|let|class|interface|type|enum|def";
   const declaration = `(?:export )?(?:default )?(?:abstract )?(?:async )?(?:${kinds}) ${escaped}\\b`;
   const member = `(?:(?:private|public|static|override|readonly|async|get|set) )*${escaped}\\??(?: = |[(<:,])`;
