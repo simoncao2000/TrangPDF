@@ -1,6 +1,8 @@
-# Page text: editing it
+# Editing text
 
 > **TL;DR:** Lexical holds what you type, the worker writes only the lines that changed, and the old text objects are kept so undo is exact.
+
+**After this page** you can follow one typed letter from the text box into the PDF, and back with undo. New words are in the [Glossary](../glossary#text).
 
 ## Why this matters to you
 
@@ -74,6 +76,8 @@ export interface BlockRewrite {
 
 Why not write everything again? The original objects may use kerning, special glyphs or a font we can read but not write. Every line we leave alone is a line we cannot damage.
 
+The font is chosen for each **letter**, not for each word: the document's own font first, then a standard PDF font, then a bundled one. Most PDFs hold only the letters they use, so a new letter often needs another font. See [the reference](#fonts-which-face-writes-a-letter).
+
 Rules that users rely on:
 
 - A longer paragraph grows downwards. Nothing below it is pushed away.
@@ -92,20 +96,6 @@ Rules that users rely on:
 
 Undo and redo call [`togglePageTextEdit`](../../../packages/core/src/engine/pdfium-engine.ts#togglePageTextEdit), which swaps the two sets again. No text is ever rebuilt from a copy.
 
-## Fonts: which face writes a letter
-
-> **TL;DR:** The document's own font first, then a standard PDF font, then a bundled look-alike, decided per letter.
-
-Most PDFs embed only the letters they use. If the page has no "Q", its font may not have one either. [`chooseFace`](../../../packages/core/src/engine/pdfium-engine.ts#chooseFace) tries in this order:
-
-1. The document's font, if it has the glyph **and** can encode it.
-2. One of the 14 standard fonts that every PDF viewer has.
-3. A bundled font: Lora for serif text, Inter for sans serif, JetBrains Mono for fixed width.
-
-Only the missing letter changes its face, not the whole word. New embedded fonts are cut down to the letters in use by [`subsetFont`](../../../packages/core/src/engine/font-subset.ts#subsetFont) with HarfBuzz, a text shaping library.
-
-To make the draft look right, the browser needs the same fonts. When a browser refuses a document's font program, [`outlineFont`](../../../packages/core/src/page-text/outline-font.ts#outlineFont) builds a new one from the glyph outlines.
-
 ## The draft must match the page
 
 > **TL;DR:** The worker tells the draft its exact widths, so lines break in the same place on screen and on the page.
@@ -113,14 +103,6 @@ To make the draft look right, the browser needs the same fonts. When a browser r
 - `measurePageBlock` returns an [`ItemFit`](../../../packages/core/src/page-text/block-layout.ts#ItemFit) per paragraph: letter and space widths, and how much slack a line may use.
 - Until you type, the page's own ink stays visible under a transparent draft. Opening a text changes nothing on screen.
 - After you close it, a copy of the draft stays up until the new picture is drawn. See [No flash after an edit](./rendering#no-flash-after-an-edit).
-
-## Paste
-
-> **TL;DR:** Clipboard HTML is read into styled runs, and a small menu lets the user change how the last paste looks.
-
-- [`readPastedText`](../../../packages/ui/src/components/text-format/pasted-text.ts#readPastedText) turns HTML into runs with font names, size, colour, bold, italic and underline.
-- [`usePaste`](../../../packages/ui/src/components/page-text/use-paste.ts#usePaste) offers three looks: **Keep formatting**, **Match document** and **Plain text**.
-- Copying writes HTML too, so text can go to another app and back.
 
 ## Walkthrough: fix one word in a paragraph
 
@@ -138,28 +120,65 @@ To make the draft look right, the browser needs the same fonts. When a browser r
 
 ## Check yourself
 
-1. When does a line open in `PageTextEditor` instead of `TextDraft`?
-2. Why is `source` kept on every item?
-3. Why are switched-off objects moved off the page as well?
-4. You type "Q" in a font that has no Q. What happens to the rest of the word?
-5. What tells the draft where a line should break?
-6. The user opens a text and closes it without typing. How many commands run?
+<Quiz />
 
-Answers: [Editing text](../answers#text-editing). To practise, do [exercise 9](../exercises#exercise-9).
+Now say these in your own words, and then open the answer.
+
+1. When does a line open in `PageTextEditor` instead of `TextDraft`?
+
+   ::: details Answer
+
+   When it cannot be wrapped again: turned, skewed, mirrored, squeezed or right-to-left text. The worker marks such lines `lineWriterOnly`, and [`unitBlock`](../../../packages/ui/src/components/page-text/text-units.ts#unitBlock) then gives no block.
+
+   :::
+
+2. Why is `source` kept on every item?
+
+   ::: details Answer
+
+   To write only what changed. Lines that are the same keep their original objects ([`layoutBlock`](../../../packages/core/src/page-text/block-layout.ts#layoutBlock)).
+
+   :::
+
+3. Why are switched-off objects moved off the page as well?
+
+   ::: details Answer
+
+   PDFium's text reader still sees inactive objects. New text in the same place would be dropped as a copy.
+
+   :::
+
+To practise, do [exercise 9](../exercises#exercise-9).
 
 ## Where to look next
 
+- **Primary source:** [Editor State](https://lexical.dev/docs/concepts/editor-state) in the Lexical docs. For fonts, [PDF specification, 9.6.4 Font Subsets](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf#page=266), and [hb-subset](https://harfbuzz.github.io/harfbuzz-hb-subset.html) in the HarfBuzz manual.
 - [core.spec.ts](../../../e2e/core.spec.ts) for the actions that must never break.
 - [text-no-flash.spec.ts](../../../e2e/text-no-flash.spec.ts) and [edit-stays-put.spec.ts](../../../e2e/edit-stays-put.spec.ts) for what the user sees between steps.
 - [page-block-edit.test.ts](../../../packages/core/src/engine/page-block-edit.test.ts) for the writer with the real PDFium.
 
-## Words used here
+## Reference
 
-| Word    | Meaning                                 |
-| ------- | --------------------------------------- |
-| Draft   | The text as it is while the box is open |
-| Face    | One font in one weight and slant        |
-| Glyph   | The drawing of one letter in a font     |
-| Item    | One paragraph or list entry of a block  |
-| Lexical | The text editor library used for typing |
-| Subset  | A font cut down to the letters in use   |
+> **TL;DR:** Skip this on a first read. Come back when you need it.
+
+### Fonts: which face writes a letter
+
+> **TL;DR:** The document's own font first, then a standard PDF font, then a bundled look-alike, decided per letter.
+
+Most PDFs embed only the letters they use. If the page has no "Q", its font may not have one either. [`chooseFace`](../../../packages/core/src/engine/pdfium-engine.ts#chooseFace) tries in this order:
+
+1. The document's font, if it has the glyph **and** can encode it.
+2. One of the 14 standard fonts that every PDF viewer has.
+3. A bundled font: Lora for serif text, Inter for sans serif, JetBrains Mono for fixed width.
+
+Only the missing letter changes its face, not the whole word. New embedded fonts are cut down to the letters in use by [`subsetFont`](../../../packages/core/src/engine/font-subset.ts#subsetFont) with HarfBuzz, a text shaping library.
+
+To make the draft look right, the browser needs the same fonts. When a browser refuses a document's font program, [`outlineFont`](../../../packages/core/src/page-text/outline-font.ts#outlineFont) builds a new one from the glyph outlines.
+
+### Paste
+
+> **TL;DR:** Clipboard HTML is read into styled runs, and a small menu lets the user change how the last paste looks.
+
+- [`readPastedText`](../../../packages/ui/src/components/text-format/pasted-text.ts#readPastedText) turns HTML into runs with font names, size, colour, bold, italic and underline.
+- [`usePaste`](../../../packages/ui/src/components/page-text/use-paste.ts#usePaste) offers three looks: **Keep formatting**, **Match document** and **Plain text**.
+- Copying writes HTML too, so text can go to another app and back.

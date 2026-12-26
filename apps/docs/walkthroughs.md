@@ -1,4 +1,4 @@
-# One document, from open to save
+# From open to save
 
 > **TL;DR:** Open a file, mark a line, fix a word, save. This page follows each step through the code, so you can see how the areas work together.
 
@@ -58,7 +58,7 @@ Read more: [Annotations and comments](./areas/annotations).
 5. The worker switches the old lines off and adds new ones. The page gets revision 2.
 6. A copy of the draft stays on screen until the picture for revision 2 is drawn, so there is no flash.
 
-Read more: [Page text: finding it](./areas/text-reading), [Page text: editing it](./areas/text-editing).
+Read more: [Finding text](./areas/text-reading), [Editing text](./areas/text-editing).
 
 ## Step 4: undo once
 
@@ -78,7 +78,7 @@ Read more: [Page text: finding it](./areas/text-reading), [Page text: editing it
 3. The worker writes changed pages back, copies the document, removes hidden annotations and counts the pages of the result.
 4. The bytes come back and are written. [`markSaved`](../../packages/core/src/document/history.ts#markSaved) remembers the newest command. The dot in the tab goes away.
 
-Read more: [Saving, exporting and files](./areas/saving).
+Read more: [Saving and files](./areas/saving).
 
 ## Step 6: open it again
 
@@ -99,14 +99,27 @@ Start `bun run dev`, open the DevTools and set breakpoints here:
 
 ## Check yourself
 
-1. Which steps make a new revision for the page?
-2. Which steps make a new picture of the page?
-3. After step 4, what is on the undo stack and what is on the redo stack?
-4. At which step would you see a bug that is only in the file and not on the screen?
+<Quiz />
 
-Answers: [One document](./answers#walkthroughs).
+Now say these in your own words, and then open the answer.
+
+1. Which steps make a new revision for the page?
+
+   ::: details Answer
+
+   Steps 2, 3 and 4. Each changes something inside the PDF.
+
+   :::
+
+2. Which steps make a new picture of the page?
+
+   ::: details Answer
+
+   Steps 1, 3 and 4 give a picture that looks different. Step 2 also asks for a new one, because the revision is part of the key. It looks the same, because the highlight is on the layer above.
+
+   :::
 
 ## Where to look next
 
-- [Set up and daily work](./workflow) to start changing things.
+- [Daily work](./workflow) to start changing things.
 - [Exercises](./exercises) to practise with the real code.

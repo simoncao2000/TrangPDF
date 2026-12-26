@@ -1,6 +1,8 @@
-# Page text: finding it
+# Finding text
 
 > **TL;DR:** A PDF has no words or paragraphs, only pieces of ink with positions, so the app rebuilds lines and paragraphs from geometry.
+
+**After this page** you can find out why two lines are, or are not, one paragraph. New words are in the [Glossary](../glossary#text).
 
 ## Why this matters to you
 
@@ -25,25 +27,17 @@ flowchart TB
   class blocks focus
 ```
 
-| Step                     | Runs in         | File                                                                           |
-| ------------------------ | --------------- | ------------------------------------------------------------------------------ |
-| Split wide objects       | the worker      | [pdfium-text-split.ts](../../../packages/core/src/engine/pdfium-text-split.ts) |
-| Find lines               | the worker      | [text-regions.ts](../../../packages/core/src/engine/text-regions.ts)           |
-| Find paragraphs          | the main thread | [text-blocks.ts](../../../packages/core/src/page-text/text-blocks.ts)          |
-| Apply the user's choices | the main thread | [text-units.ts](../../../packages/ui/src/components/page-text/text-units.ts)   |
+The first two steps run in the worker and the last two on the main thread. The files are in the [reference](#files).
 
 ## Words you must know
 
 > **TL;DR:** Text object, line, block and unit are four different sizes of text. Mixing them up is the most common mistake.
 
 - **Text object**: one drawing command in the PDF.
-- **Line**: a [`PageTextObject`](../../../packages/core/src/page-text/page-text.ts#PageTextObject). Its name is misleading: it is usually several text objects that share a baseline. It has an id, a box, and styled runs.
-- **Run**: a stretch of text in one style ([`TextRun`](../../../packages/shared/src/text-runs.ts#TextRun)).
+- **Line**: a [`PageTextObject`](../../../packages/core/src/page-text/page-text.ts#PageTextObject). Its name is misleading: it is usually several text objects that share a **baseline**, the line that letters stand on.
 - **Block**: lines that form a paragraph or a list item ([`TextBlock`](../../../packages/core/src/page-text/text-blocks.ts#TextBlock)).
 - **Unit**: what gets one dashed frame on the page: a block, or a line on its own.
 - **Em**: the font size used as a unit of length. In 10 point text, 0.5 em is 5 points.
-- **Baseline**: the line letters stand on.
-- **Pitch**: the distance between two baselines.
 
 Almost every limit in this code is in ems, not points. That way the same rule works for a footnote and for a title.
 
@@ -73,18 +67,7 @@ if (gap < -0.18 * em || gap > MAX_GAP_EM * em) return false;
 
 > **TL;DR:** Each line is scored against the line above it, and it joins only from 2 points on.
 
-[`detectTextBlocks`](../../../packages/core/src/page-text/text-blocks.ts#detectTextBlocks) first asks if anything **rules out** a join, in [`mayJoin`](../../../packages/core/src/page-text/text-blocks.ts#mayJoin): turned text, a bullet on the lower line, sizes more than 15% apart, a drawn rule in between. Then [`continuation`](../../../packages/core/src/page-text/text-blocks.ts#continuation) adds up evidence:
-
-| Evidence                                         | Points               |
-| ------------------------------------------------ | -------------------- |
-| Same distance as the block's other lines         | +1.5                 |
-| Left edges line up                               | +1                   |
-| Same font                                        | +0.5, otherwise −1.5 |
-| The line above was full, so the text had to wrap | +1, otherwise −3     |
-| The lower line starts with a small letter        | +1                   |
-| The line above ends in a hyphen                  | +2                   |
-| Another colour                                   | −1.5                 |
-| Two short lines, such as an address              | −2.5                 |
+[`detectTextBlocks`](../../../packages/core/src/page-text/text-blocks.ts#detectTextBlocks) first asks if anything **rules out** a join, in [`mayJoin`](../../../packages/core/src/page-text/text-blocks.ts#mayJoin): turned text, a bullet on the lower line, sizes more than 15% apart, a drawn rule in between. Then [`continuation`](../../../packages/core/src/page-text/text-blocks.ts#continuation) adds up evidence. The same distance as the other lines gives +1.5. Left edges that line up give +1. Another font takes 1.5 away. All points are in the [reference](#paragraph-scores).
 
 The rule behind the numbers: **a wrong join can damage the layout, a missed join only leaves two boxes.** So when in doubt, the code keeps lines apart. The user can press **Merge lines**.
 
@@ -114,33 +97,67 @@ Suppose you delete a line. The lines around it now have other neighbours, and a 
 
 1. Get the lines: print the result of `readTextObjects` for the page.
 2. Put them into a test like those in [text-blocks.test.ts](../../../packages/core/src/page-text/text-blocks.test.ts). It needs no browser and no PDF.
-3. Work out the score by hand with the table above. One entry is usually the reason.
+3. Work out the score by hand with the [table](#paragraph-scores). One entry is usually the reason.
 4. Change as little as possible, then run all tests. [text-blocks.json](../../../test-corpus/text-blocks.json) holds the expected groups of the test files.
 
 A known example: the first line of a paragraph may stand alone when it ends with a full stop and is a little short. Both facts lower the score.
 
 ## Check yourself
 
-1. Why are the limits written in ems and not in points?
-2. What are the four sizes of text, from small to large?
-3. Two columns of a table have the same baseline. What keeps their cells apart?
-4. Why does the detector prefer to leave lines apart when it is not sure?
-5. You delete one line of a page. Why do the other frames not change?
+<Quiz />
 
-Answers: [Finding text](../answers#text-reading). To practise, do [exercise 8](../exercises#exercise-8).
+Now say these in your own words, and then open the answer.
+
+1. Why are the limits written in ems and not in points?
+
+   ::: details Answer
+
+   So that one rule works for small and large text. An em is the font size.
+
+   :::
+
+2. What are the four sizes of text, from small to large?
+
+   ::: details Answer
+
+   Text object, line, block, unit. A unit is what gets a frame.
+
+   :::
+
+To practise, do [exercise 8](../exercises#exercise-8).
 
 ## Where to look next
 
-- [Page text: editing it](./text-editing) for what happens after you click a frame.
+- **Primary source:** [PDF specification, 9.4.3 Text-Showing Operators](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf#page=258), and [PDF specification, 9.10 Extraction of Text Content](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf#page=300).
+- [Editing text](./text-editing) for what happens after you click a frame.
 - [page-text-regions.test.ts](../../../packages/core/src/engine/page-text-regions.test.ts) for lines, with the real PDFium.
 
-## Words used here
+## Reference
 
-| Word     | Meaning                                                     |
-| -------- | ----------------------------------------------------------- |
-| Baseline | The line that letters stand on                              |
-| Em       | The font size, used as a unit of length                     |
-| Pitch    | The distance from one baseline to the next                  |
-| Run      | Text in one style                                           |
-| Unit     | Whatever has one frame on the page                          |
-| Wall     | A drawn rule or picture edge that text is not joined across |
+> **TL;DR:** Skip this on a first read. Come back when you need it.
+
+### Files
+
+> **TL;DR:** One file for each step.
+
+| Step                     | Runs in         | File                                                                           |
+| ------------------------ | --------------- | ------------------------------------------------------------------------------ |
+| Split wide objects       | the worker      | [pdfium-text-split.ts](../../../packages/core/src/engine/pdfium-text-split.ts) |
+| Find lines               | the worker      | [text-regions.ts](../../../packages/core/src/engine/text-regions.ts)           |
+| Find paragraphs          | the main thread | [text-blocks.ts](../../../packages/core/src/page-text/text-blocks.ts)          |
+| Apply the user's choices | the main thread | [text-units.ts](../../../packages/ui/src/components/page-text/text-units.ts)   |
+
+### Paragraph scores
+
+> **TL;DR:** A line joins the block above it from 2 points on.
+
+| Evidence                                         | Points               |
+| ------------------------------------------------ | -------------------- |
+| Same distance as the block's other lines         | +1.5                 |
+| Left edges line up                               | +1                   |
+| Same font                                        | +0.5, otherwise −1.5 |
+| The line above was full, so the text had to wrap | +1, otherwise −3     |
+| The lower line starts with a small letter        | +1                   |
+| The line above ends in a hyphen                  | +2                   |
+| Another colour                                   | −1.5                 |
+| Two short lines, such as an address              | −2.5                 |

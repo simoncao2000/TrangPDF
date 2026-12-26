@@ -1,6 +1,8 @@
-# Pages: organize and merge
+# Pages
 
 > **TL;DR:** The page list is plain data. Moving, turning, deleting and inserting pages only change that list, and the PDF is built from it when you save.
+
+**After this page** you can write a command that changes the page list. New words are in the [Glossary](../glossary#document-and-files).
 
 ## Why this matters to you
 
@@ -69,16 +71,6 @@ export interface PageRef {
 
 A **blank page** is not special. [`blankPagePdf`](../../../packages/core/src/document/blank-page.ts#blankPagePdf) builds a tiny PDF with one empty page, and that is imported in the same way.
 
-## The Organize screen
-
-> **TL;DR:** A grid of thumbnails with selection and drag and drop. It uses the same actions as the menus.
-
-- [`OrganizeView`](../../../packages/ui/src/components/organize/OrganizeView.tsx#OrganizeView) holds the grid, the drag and the page menu. Dragging uses the `@dnd-kit` library.
-- [`PageTile`](../../../packages/ui/src/components/organize/PageTile.tsx#PageTile) is one page. It is wrapped in `memo`, so give it functions that do not change, or all tiles draw again.
-- On a phone, a long press opens the page's menu. If the finger then moves, the menu closes and a drag starts.
-- The page list on the left of the reading screen can also move pages. See [use-rail-drag.ts](../../../packages/ui/src/components/viewer/use-rail-drag.ts).
-- You cannot delete every page. The action is off when all pages are selected.
-
 ## Walkthrough: move two pages to the end
 
 > **TL;DR:** The list changes at once, and the file is only built at the save.
@@ -92,24 +84,45 @@ A **blank page** is not special. [`blankPagePdf`](../../../packages/core/src/doc
 
 ## Check yourself
 
-1. Which engine call does `movePages` make?
-2. What does `toIndex` count?
-3. Why can a moved page keep its thumbnail?
-4. How does the app make a blank page?
-5. Why does code use `page.id` and not the page number?
+<Quiz />
 
-Answers: [Pages](../answers#pages). To practise, do [exercise 3](../exercises#exercise-3).
+Now say these in your own words, and then open the answer.
+
+1. Why can a moved page keep its thumbnail?
+
+   ::: details Answer
+
+   The picture is stored by the page's source, revision and size. None of these change when the page moves.
+
+   :::
+
+2. Why does code use `page.id` and not the page number?
+
+   ::: details Answer
+
+   The number changes when a page before it moves or goes away. The id stays.
+
+   :::
+
+To practise, do [exercise 3](../exercises#exercise-3).
 
 ## Where to look next
 
-- [The document, commands and undo](./document) for how commands are stored.
-- [Saving, exporting and files](./saving) for how the list becomes a PDF.
+- **Primary source:** [PDF specification, 7.7.3 Page Tree](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf#page=83), for how a PDF itself keeps its pages.
+- [Document and undo](./document) for how commands are stored.
+- [Saving and files](./saving) for how the list becomes a PDF.
 - Tests: [commands.test.ts](../../../packages/core/src/document/commands.test.ts) and [page-menu.spec.ts](../../../e2e/page-menu.spec.ts).
 
-## Words used here
+## Reference
 
-| Word      | Meaning                                                          |
-| --------- | ---------------------------------------------------------------- |
-| Page list | The ordered list of pages in the document state                  |
-| Source    | A PDF that is open in the worker and gives pages to the document |
-| Thumbnail | A small picture of a page                                        |
+> **TL;DR:** Skip this on a first read. Come back when you need it.
+
+### The Organize screen
+
+> **TL;DR:** A grid of thumbnails with selection and drag and drop. It uses the same actions as the menus.
+
+- [`OrganizeView`](../../../packages/ui/src/components/organize/OrganizeView.tsx#OrganizeView) holds the grid, the drag and the page menu. Dragging uses the `@dnd-kit` library.
+- [`PageTile`](../../../packages/ui/src/components/organize/PageTile.tsx#PageTile) is one page. It is wrapped in `memo`, so give it functions that do not change, or all tiles draw again.
+- On a phone, a long press opens the page's menu. If the finger then moves, the menu closes and a drag starts.
+- The page list on the left of the reading screen can also move pages. See [use-rail-drag.ts](../../../packages/ui/src/components/viewer/use-rail-drag.ts).
+- You cannot delete every page. The action is off when all pages are selected.

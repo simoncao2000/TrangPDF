@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { quotedPath, resolveLink, resolveQuote } from "./source-refs";
+import { dirname, relative, resolve } from "node:path";
+import { pageTitle, quotedPath, resolveLink, resolveQuote } from "./source-refs";
 
 const pages = [...new Bun.Glob("**/*.md").scanSync({ cwd: import.meta.dirname, absolute: true })]
   .filter((page) => !page.includes("node_modules"))
@@ -47,11 +47,23 @@ test("every link inside the guide leads to a page and a heading", () => {
   const headings = new Map(pages.map(({ page, text }) => [page, anchors(text)]));
   for (const { page, text } of pages) {
     for (const [, href = ""] of prose(text).matchAll(/\]\((\.\.?\/[^)\s]+)\)/g)) {
-      if (resolveLink(page, href) || /\.ts$/.test(href)) continue;
+      if (resolveLink(page, href)) continue;
       const [target = "", name] = href.split("#");
       const found = headings.get(resolve(dirname(page), `${target}.md`));
       if (!found || (name && !found.includes(name)))
         problems.push(`${page.slice(import.meta.dirname.length + 1)}: ${href}`);
+    }
+  }
+  expect(problems).toEqual([]);
+});
+
+test("a link that names a page uses the page's own title", () => {
+  const problems: string[] = [];
+  for (const { page, text } of pages) {
+    for (const [, label = "", href = ""] of prose(text).matchAll(/\[([A-Z][^\]]*)\]\((\.\.?\/[^)\s#]+)\)/g)) {
+      if (resolveLink(page, href)) continue;
+      const title = pageTitle(relative(import.meta.dirname, resolve(dirname(page), href)));
+      if (label !== title) problems.push(`${relative(import.meta.dirname, page)}: "${label}" is called "${title}"`);
     }
   }
   expect(problems).toEqual([]);

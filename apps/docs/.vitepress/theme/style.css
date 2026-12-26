@@ -78,3 +78,63 @@
   color: var(--vp-c-text-2);
   font-size: 12px;
 }
+
+/* The quiz: one box for each question, one full-width button for each option. */
+.quiz fieldset {
+  margin: 16px 0;
+  padding: 12px 16px 16px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 8px;
+}
+.quiz legend {
+  float: left;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 0;
+  font-weight: 600;
+}
+.quiz button,
+.review-actions button {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 6px;
+  background: var(--vp-c-bg);
+  font-size: 15px;
+  line-height: 1.5;
+  text-align: left;
+}
+.quiz button {
+  display: flex;
+  clear: both;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  margin-top: 8px;
+}
+.quiz button:not([aria-disabled="true"]):hover,
+.review-actions button:hover {
+  border-color: var(--vp-c-brand-1);
+}
+.quiz button[aria-disabled="true"] {
+  cursor: default;
+}
+.quiz button.right {
+  border-color: var(--vp-c-success-1);
+  background: var(--vp-c-success-soft);
+}
+.quiz button.wrong {
+  border-color: var(--vp-c-danger-1);
+  background: var(--vp-c-danger-soft);
+}
+.vp-doc .quiz p {
+  margin: 0;
+}
+.vp-doc .quiz p:not(:empty) {
+  margin-top: 12px;
+}
+.review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

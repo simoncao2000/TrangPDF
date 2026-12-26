@@ -141,14 +141,29 @@ Does the call take text or numbers that come from outside? Check them here, befo
 
 ## Check yourself
 
-1. You want a button that hides all annotations on screen. Which path is it?
-2. Why do you not call the engine from a component to change something?
-3. Which place does TypeScript remind you of when you add an engine method?
-4. A new menu row makes a unit test fail. Is that a bug?
+<Quiz />
 
-Answers: [Add a feature](./answers#add-a-feature). To practise, do [exercise 3](./exercises#exercise-3), [exercise 6](./exercises#exercise-6) and [exercise 12](./exercises#exercise-12).
+Now say these in your own words, and then open the answer.
+
+1. Why do you not call the engine from a component to change something?
+
+   ::: details Answer
+
+   Then there would be no undo, no unsaved mark and no new revision, so the screen would show old data.
+
+   :::
+
+2. You want a button that turns every page upside down. Say what undo does, in one sentence.
+
+   ::: details Answer
+
+   It turns the same pages back by the same amount. The command already exists: [`rotatePages`](../../packages/core/src/document/commands.ts#rotatePages) with 180 degrees.
+
+   :::
+
+To practise, do [exercise 3](./exercises#exercise-3), [exercise 6](./exercises#exercise-6) and [exercise 12](./exercises#exercise-12).
 
 ## Where to look next
 
-- [The document, commands and undo](./areas/document) for the details of commands.
+- [Document and undo](./areas/document) for the details of commands.
 - [Testing](./testing) for the kinds of tests.

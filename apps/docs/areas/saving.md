@@ -1,6 +1,8 @@
-# Saving, exporting and files
+# Saving and files
 
 > **TL;DR:** A save builds a new PDF in the worker, opens it again to check it, and only then writes it to disk.
+
+**After this page** you can follow a save from the click to the disk, and say where it can stop. New words are in the [Glossary](../glossary#document-and-files).
 
 ## Why this matters to you
 
@@ -46,7 +48,7 @@ The UI never checks the browser's name. It reads `canSaveInPlace` from the [`Fil
 
 1. Writes edited pages back into their documents ([`writeHeldPages`](../../../packages/core/src/engine/pdfium-engine.ts#writeHeldPages)).
 2. Copies the document the first page comes from. This keeps its bookmarks, metadata and form.
-3. Trims the copy: takes out what belongs only to pages that are left out.
+3. Trims the copy: takes out what belongs only to pages that are left out. See [trimming](#trimming-why-extracting-one-page-gives-a-small-file).
 4. Imports pages from other open documents.
 5. Moves the pages into order and deletes the rest.
 6. Turns pages, drops removed annotations, and flattens if asked.
@@ -58,25 +60,6 @@ const bytes = this.saveCopy(dest.handle);
 if (!bytes || this.countPages(bytes, base.password, options.flatten) !== parts.length) return failed;
 return ok(bytes);
 ```
-
-## Trimming: why extracting one page gives a small file
-
-> **TL;DR:** PDFium keeps data of deleted pages, so the app edits the saved bytes itself to remove it.
-
-If you extract 1 page of 100, you expect a small file without the other 99 pages' pictures and form fields. PDFium does not clean those up. [`trimCopy`](../../../packages/core/src/engine/trim-copy.ts#trimCopy) does it, with one helper file per subject:
-
-| File                                                                     | What it removes                                                 |
-| ------------------------------------------------------------------------ | --------------------------------------------------------------- |
-| [trim-tree.ts](../../../packages/core/src/engine/trim-tree.ts)           | Nothing. It first gives each page the settings it inherits      |
-| [trim-form.ts](../../../packages/core/src/engine/trim-form.ts)           | Fields that only left-out pages show                            |
-| [trim-bookmarks.ts](../../../packages/core/src/engine/trim-bookmarks.ts) | Bookmarks to left-out pages                                     |
-| [trim-structure.ts](../../../packages/core/src/engine/trim-structure.ts) | Text of left-out pages from the tree that screen readers follow |
-| [trim-resources.ts](../../../packages/core/src/engine/trim-resources.ts) | Drawings that only left-out pages use                           |
-
-[`SavedFile`](../../../packages/core/src/engine/saved-file.ts#SavedFile) reads and changes the bytes without PDFium. It only appends changed objects. Every other byte stays the same, which also keeps encrypted files valid.
-
-> [!CAUTION]
-> This is the only place that edits PDF bytes by hand. Read [trim-copy.test.ts](../../../packages/core/src/engine/trim-copy.test.ts) before you touch it.
 
 ## What the session does
 
@@ -94,14 +77,6 @@ return { saved: true, file };
 - The result says why a save did not happen: `cancelled`, `build-failed` or `write-failed`. The UI has a different message for each.
 - After any failure the document is still open and still marked as changed.
 - `savedTop` remembers the command that was newest at the save. Undo past it and the document is dirty again.
-
-## Export and extract
-
-> **TL;DR:** They use `buildPdf` with a list of pages, and never move the saved point.
-
-- **Extract** and **Export** both end in [`extract`](../../../packages/ui/src/editor/use-document-actions.ts#extract), which calls `session.buildPdf(pageIds, { flatten })`.
-- **Flatten** draws annotations and form values into the page, so they can no longer be changed. If a form is still there afterwards, the export fails instead of pretending.
-- Before an export, [`useExport`](../../../packages/ui/src/editor/use-export.ts#useExport) looks for required fields that are still empty and warns the user.
 
 ## Open text is finished first
 
@@ -123,26 +98,62 @@ return { saved: true, file };
 
 ## Check yourself
 
-1. Why does the app ask for the save place before it builds the file?
-2. How does the app know that a new file is good before it writes it?
-3. What does `canSaveInPlace` tell the UI?
-4. The user cancels the save dialog. What is the document's status?
-5. Why is trimming done on bytes and not with PDFium?
+<Quiz />
 
-Answers: [Saving](../answers#saving). To practise, do [exercise 7](../exercises#exercise-7).
+Now say these in your own words, and then open the answer.
+
+1. Why does the app ask for the save place before it builds the file?
+
+   ::: details Answer
+
+   Browsers show a file picker or a permission question only right after a click. Building the file may take too long for that.
+
+   :::
+
+2. What does `canSaveInPlace` tell the UI?
+
+   ::: details Answer
+
+   Whether this browser can write back to the same file ([`FileAdapter`](../../../packages/shared/src/file-adapter.ts#FileAdapter)). If not, the UI says "Download".
+
+   :::
+
+To practise, do [exercise 7](../exercises#exercise-7).
 
 ## Where to look next
 
-- [Pages: organize and merge](./pages) for where the page list comes from.
+- **Primary source:** [showSaveFilePicker](https://developer.mozilla.org/en-US/docs/Web/API/Window/showSaveFilePicker) and [User activation](https://developer.mozilla.org/en-US/docs/Web/Security/User_activation) on MDN. For the bytes, [PDF specification, 7.5.6 Incremental Updates](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf#page=52).
+- [Pages](./pages) for where the page list comes from.
 - Browser tests: [save-in-place.spec.ts](../../../e2e/save-in-place.spec.ts).
 - [Debugging and maintenance](../maintenance) for what to check when a saved file looks wrong.
 
-## Words used here
+## Reference
 
-| Word        | Meaning                                                             |
-| ----------- | ------------------------------------------------------------------- |
-| Assemble    | Build a new PDF from a list of pages                                |
-| File handle | The browser's permission to read or write one file                  |
-| Flatten     | Draw annotations and fields into the page so they become part of it |
-| Save target | A place to write to, chosen before the bytes exist                  |
-| Trim        | Remove data that only left-out pages used                           |
+> **TL;DR:** Skip this on a first read. Come back when you need it.
+
+### Trimming: why extracting one page gives a small file
+
+> **TL;DR:** PDFium keeps data of deleted pages, so the app edits the saved bytes itself to remove it.
+
+If you extract 1 page of 100, you expect a small file without the other 99 pages' pictures and form fields. PDFium does not clean those up. [`trimCopy`](../../../packages/core/src/engine/trim-copy.ts#trimCopy) does it, with one helper file per subject:
+
+| File                                                                     | What it removes                                                 |
+| ------------------------------------------------------------------------ | --------------------------------------------------------------- |
+| [trim-tree.ts](../../../packages/core/src/engine/trim-tree.ts)           | Nothing. It first gives each page the settings it inherits      |
+| [trim-form.ts](../../../packages/core/src/engine/trim-form.ts)           | Fields that only left-out pages show                            |
+| [trim-bookmarks.ts](../../../packages/core/src/engine/trim-bookmarks.ts) | Bookmarks to left-out pages                                     |
+| [trim-structure.ts](../../../packages/core/src/engine/trim-structure.ts) | Text of left-out pages from the tree that screen readers follow |
+| [trim-resources.ts](../../../packages/core/src/engine/trim-resources.ts) | Drawings that only left-out pages use                           |
+
+[`SavedFile`](../../../packages/core/src/engine/saved-file.ts#SavedFile) reads and changes the bytes without PDFium. It only appends changed objects. Every other byte stays the same, which also keeps encrypted files valid.
+
+> [!CAUTION]
+> This is the only place that edits PDF bytes by hand. Read [trim-copy.test.ts](../../../packages/core/src/engine/trim-copy.test.ts) before you touch it.
+
+### Export and extract
+
+> **TL;DR:** They use `buildPdf` with a list of pages, and never move the saved point.
+
+- **Extract** and **Export** both end in [`extract`](../../../packages/ui/src/editor/use-document-actions.ts#extract), which calls `session.buildPdf(pageIds, { flatten })`.
+- **Flatten** draws annotations and form values into the page, so they can no longer be changed. If a form is still there afterwards, the export fails instead of pretending.
+- Before an export, [`useExport`](../../../packages/ui/src/editor/use-export.ts#useExport) looks for required fields that are still empty and warns the user.

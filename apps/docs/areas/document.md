@@ -2,6 +2,8 @@
 
 > **TL;DR:** A document session holds one open PDF and changes it only through commands, which is what makes undo, redo and "unsaved changes" work.
 
+**After this page** you can write a command that undoes exactly. New words are in the [Glossary](../glossary#document-and-files).
+
 ## Why this matters to you
 
 - Almost every feature you add will be a new command, or will use an existing one.
@@ -129,16 +131,6 @@ sequenceDiagram
 - If the engine work fails, the session sets `failedEdit`, and the UI tells the user.
 - A command with `discardOnApplyFailure` is removed from the history when its first attempt fails. Text edits use this, because a failed text edit changes nothing on the page.
 
-## Edits that need something first
-
-> **TL;DR:** `prepareEdit` marks the document as changed while the edit waits for a font, so saving cannot overtake it.
-
-Some edits cannot be sent at once. Typing in a new font needs the font loaded first. During that time a user could press Save. [`prepareEdit`](../../../packages/core/src/document/document-session.ts#prepareEdit) solves this:
-
-- The document counts as `dirty` from the moment the edit is on its way.
-- `save`, `buildPdf` and undo wait for it. The buttons call `prepared()` first.
-- If the document was closed in the meantime, the edit is dropped.
-
 ## Walkthrough: rotate a page, then undo
 
 > **TL;DR:** No worker call is needed at all, because rotation is only a number in the page list.
@@ -152,26 +144,44 @@ Some edits cannot be sent at once. Typing in a new font needs the font loaded fi
 
 ## Check yourself
 
-1. Why is moving 500 pages instant?
-2. What does a component have to do to redraw a page after an annotation edit?
-3. A document was saved with two edits made. The user undoes one. Is it clean or dirty?
-4. What is the difference between `apply` and `applyInEngine`?
-5. Why does `deletePages` take the current content as a parameter?
-6. What does `prepareEdit` protect the user from?
+<Quiz />
 
-Answers: [Document and undo](../answers#document). To practise, do [exercise 3](../exercises#exercise-3) and [exercise 4](../exercises#exercise-4).
+Now say these in your own words, and then open the answer.
+
+1. What is the difference between `apply` and `applyInEngine`?
+
+   ::: details Answer
+
+   `apply` changes the page list and revisions on the main thread, at once. `applyInEngine` changes the PDF in the worker, a little later.
+
+   :::
+
+2. Why does `deletePages` take the current content as a parameter?
+
+   ::: details Answer
+
+   It must remember which pages it removes and where they were, so that undo can put them back ([`deletePages`](../../../packages/core/src/document/commands.ts#deletePages)).
+
+   :::
+
+To practise, do [exercise 3](../exercises#exercise-3) and [exercise 4](../exercises#exercise-4).
 
 ## Where to look next
 
+- **Primary source:** [createStore](https://zustand.docs.pmnd.rs/reference/apis/create-store), the store without React that a session is built on.
 - [Add a command](../add-a-feature#add-a-command) for the steps.
 - Tests that show every rule: [document-session.test.ts](../../../packages/core/src/document/document-session.test.ts) and [commands.test.ts](../../../packages/core/src/document/commands.test.ts).
 
-## Words used here
+## Reference
 
-| Word           | Meaning                                                               |
-| -------------- | --------------------------------------------------------------------- |
-| Dirty          | Has changes that are not saved                                        |
-| Engine work    | The part of a command that PDFium has to do                           |
-| Page reference | An entry in the page list: which page of which source, turned how far |
-| Revision       | A number per page that changes when the page's content changes        |
-| Source         | A PDF file that the document takes pages from                         |
+> **TL;DR:** Skip this on a first read. Come back when you need it.
+
+### Edits that need something first
+
+> **TL;DR:** `prepareEdit` marks the document as changed while the edit waits for a font, so saving cannot overtake it.
+
+Some edits cannot be sent at once. Typing in a new font needs the font loaded first. During that time a user could press Save. [`prepareEdit`](../../../packages/core/src/document/document-session.ts#prepareEdit) solves this:
+
+- The document counts as `dirty` from the moment the edit is on its way.
+- `save`, `buildPdf` and undo wait for it. The buttons call `prepared()` first.
+- If the document was closed in the meantime, the edit is dropped.

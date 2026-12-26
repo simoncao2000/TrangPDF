@@ -52,6 +52,12 @@ It prints one line for each job, with the failing tests.
 
 The build of the guide goes into `apps/web/dist/docs`, so both are one site. A Cloudflare build knows its commit, so links in the published guide point to exactly the code that is live.
 
+### When only Cloudflare fails
+
+> **TL;DR:** The code is the same, so compare the tools.
+
+Cloudflare builds with Node 22. An API that only a newer Node has works on your machine and fails there. That is why GitHub's `checks` job uses Node 22 too. The log is in the Cloudflare dashboard. The failed check on the commit in GitHub links to it.
+
 ## Security headers
 
 > **TL;DR:** No inline scripts, no foreign scripts, and the page may talk only to its own site.
@@ -81,13 +87,20 @@ bun run preview:prod
 
 ## Check yourself
 
-1. The unit tests fail on `main`. Is the site still updated?
-2. Your new feature works with `bun run dev`, but not on the live site. Where do you look first?
-3. Why can the app not use a font directly from Google Fonts?
+<Quiz />
 
-Answers: [Build, checks and release](./answers#delivery).
+Now say these in your own words, and then open the answer.
+
+1. Why can the app not use a font directly from Google Fonts?
+
+   ::: details Answer
+
+   The security policy allows fonts only from the site itself. A request to another site would also break the privacy promise.
+
+   :::
 
 ## Where to look next
 
+- **Primary source:** [Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP) on MDN, and [Headers](https://developers.cloudflare.com/pages/configuration/headers/) in the Cloudflare Pages docs.
 - [Debugging and maintenance](./maintenance) for a test that fails only on GitHub.
 - [Testing](./testing) for what each kind of test proves.

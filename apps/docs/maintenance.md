@@ -27,7 +27,7 @@ flowchart TB
 | Something is mirrored or at the wrong height  | A mix of PDF and screen coordinates. [coordinates.ts](../../packages/core/src/geometry/coordinates.ts)                                  |
 | Right on a normal page, wrong on a turned one | The page's rotation is not used. Test with `three-pages.pdf`                                                                            |
 | A paragraph is split or joined                | [Page text: finding it](./areas/text-reading#when-a-paragraph-is-not-grouped)                                                           |
-| Letters change their look after typing        | The font has no such letter. [Page text: editing it](./areas/text-editing)                                                              |
+| Letters change their look after typing        | The font has no such letter. [Editing text](./areas/text-editing)                                                                       |
 | Undo does nothing                             | A text box is open. It has its own undo. Close it first                                                                                 |
 | Works alone, fails with two tabs              | Something is stored without the tab or page id                                                                                          |
 | Works in Chrome, not in Safari                | File access, focus, or touch. Run the `webkit-iphone` project                                                                           |
@@ -95,16 +95,48 @@ Data that the browser keeps between visits has versions too. When you change the
 
 - A link such as `document-session.ts#dispatch` looks for that name in the code. The line number is added when the guide is built.
 - A quoted code block names its file. Each of its lines must still be in that file, in that order.
-- The test is [source-refs.test.ts](./source-refs.test.ts), and it runs with `bun run test`. It cannot check the **sentences**. When you change how something works, search the guide for its name.
+- The questions of each quiz are in [questions.ts](./questions.ts). The first option is the right one, and all options need the same number of words.
+- The tests are [source-refs.test.ts](./source-refs.test.ts) and [practice.test.ts](./practice.test.ts), and they run with `bun run test`. They cannot check the **sentences**. When you change how something works, search the guide for its name.
+
+## When you are stuck
+
+> **TL;DR:** Ask here about the app, and ask the makers about their library.
+
+| Question about                    | Ask                                                                                                                                                               |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| This app or this guide            | [Issues of this project](https://github.com/simoncao2000/pdf-editor/issues)                                                                                       |
+| What a PDFium function does       | The comments in its [header files](https://pdfium.googlesource.com/pdfium/+/refs/heads/main/public/), then the [PDFium group](https://groups.google.com/g/pdfium) |
+| The WebAssembly package of PDFium | [Issues of EmbedPDF](https://github.com/embedpdf/embed-pdf-viewer/issues)                                                                                         |
+| Caret, selection or paste         | The [Lexical community](https://lexical.dev/community)                                                                                                            |
+
+A good question has the commit, the browser, the steps and a page from `test-corpus/` that shows the problem.
+
+> [!CAUTION]
+> Issues are public. Never attach a private PDF. Build a small page that has the same problem.
 
 ## Check yourself
 
-1. A highlight is in the right place in the app and too high in another reader. Which half do you read?
-2. A test is green on your machine and red on GitHub. Why is "run it again" a bad answer?
-3. Why do stored values have a version?
-4. You renamed a function and a guide test fails. What do you do?
+<Quiz />
 
-Answers: [Debugging and maintenance](./answers#maintenance). To practise, do [exercise 13](./exercises#exercise-13).
+Now say these in your own words, and then open the answer.
+
+1. A test is green on your machine and red on GitHub. Why is "run it again" a bad answer?
+
+   ::: details Answer
+
+   The slow machine may show a real bug that people with slow phones have too. First find out what was late.
+
+   :::
+
+2. Why do stored values have a version?
+
+   ::: details Answer
+
+   An old value from an earlier visit may have another shape. The version tells the app that it must be changed first.
+
+   :::
+
+To practise, do [exercise 13](./exercises#exercise-13).
 
 ## Where to look next
 

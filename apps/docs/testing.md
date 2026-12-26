@@ -126,14 +126,30 @@ First see the test **fail** without your change. A test that never failed proves
 
 ## Check yourself
 
-1. Why do the unit tests use the real PDFium and not a fake one?
-2. Your new phone test does not run on the iPhone project. What did you forget?
-3. Why does `inspectPdf` use another library to read the file?
-4. What is wrong with `waitForTimeout(500)`?
+<Quiz />
 
-Answers: [Testing](./answers#testing). To practise, do [exercise 9](./exercises#exercise-9) and [exercise 13](./exercises#exercise-13).
+Now say these in your own words, and then open the answer.
+
+1. Why do the unit tests use the real PDFium and not a fake one?
+
+   ::: details Answer
+
+   Most bugs are in how PDFium behaves. A fake one would only behave the way we think it does.
+
+   :::
+
+2. Why does `inspectPdf` use another library to read the file?
+
+   ::: details Answer
+
+   A mistake that this app makes when it writes could be hidden when the same code reads it.
+
+   :::
+
+To practise, do [exercise 9](./exercises#exercise-9) and [exercise 13](./exercises#exercise-13).
 
 ## Where to look next
 
+- **Primary source:** [Best Practices](https://playwright.dev/docs/best-practices) of Playwright. For property tests, [fast-check](https://fast-check.dev/docs/introduction/).
 - [e2e/README.md](../../e2e/README.md) for the time limits and what each browser test checks.
 - [Debugging and maintenance](./maintenance) for when a test fails only on GitHub.

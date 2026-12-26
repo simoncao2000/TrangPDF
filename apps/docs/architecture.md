@@ -117,27 +117,30 @@ The second row surprises most newcomers. The session does **not** hold a list of
 
 ## Check yourself
 
-1. Which package may import `@pdf-editor/platform`, and why is that list so short?
-2. Where is the colour of an existing highlight stored?
-3. Why can the editor code download at the same time as PDFium?
-4. Two documents are open in two tabs. How many workers are running?
-5. What would break if `packages/core` imported React?
+<Quiz />
 
-Answers: [Architecture](./answers#architecture). To practise, do [exercise 1](./exercises#exercise-1) and [exercise 2](./exercises#exercise-2).
+Now say these in your own words, and then open the answer.
+
+1. Which package may import `@pdf-editor/platform`, and why is that list so short?
+
+   ::: details Answer
+
+   Only the apps, such as `apps/web`. The UI gets its platform through React context, so another app can pass a different one. The rule is in [eslint.config.js](../../eslint.config.js).
+
+   :::
+
+2. Why can the editor code download at the same time as PDFium?
+
+   ::: details Answer
+
+   The worker is started first and works by itself. [`startEditor`](../../apps/web/src/bootstrap.ts#startEditor) then loads the editor. Calls made too early wait in the queue.
+
+   :::
+
+To practise, do [exercise 1](./exercises#exercise-1) and [exercise 2](./exercises#exercise-2).
 
 ## Where to look next
 
 - [Document and undo](./areas/document) for sessions and commands.
 - [The engine](./areas/engine) for the worker and PDFium.
-- [Code walkthroughs](./walkthroughs) to follow one action from the first press to the saved file.
-
-## Words used here
-
-| Word             | Meaning                                                     |
-| ---------------- | ----------------------------------------------------------- |
-| Command          | An object that knows how to make an edit and how to undo it |
-| Document session | The object that holds one open document                     |
-| PDFium           | The PDF library inside Chrome                               |
-| Web Worker       | A second thread in the browser that cannot touch the page   |
-| WebAssembly      | Compiled code, here from C++, that a browser can run        |
-| Zustand          | A small library for state shared between React components   |
+- [From open to save](./walkthroughs) to follow one action from the first press to the saved file.

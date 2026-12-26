@@ -2,6 +2,8 @@
 
 > **TL;DR:** Form fields are real HTML inputs laid over the page. PDFium keeps the values. A signature is an annotation, not a certificate.
 
+**After this page** you can find out why a field shows or stores the wrong value. New words are in the [Glossary](../glossary#marks-and-forms).
+
 ## Why this matters to you
 
 - Filling in a form and signing it is what many people open this app for.
@@ -22,24 +24,11 @@ flowchart TB
   class layer focus
 ```
 
-Two words matter here:
+Three words matter here:
 
 - A **field** has a name and a value, such as `email`.
 - A **widget** is a box on a page that shows a field. A group of radio buttons is one field with many widgets.
-
-## What a field record holds
-
-> **TL;DR:** One [`FormField`](../../../packages/core/src/forms/form-field.ts#FormField) per widget, with the field's rules and enough about its font to match it on screen.
-
-| Kind                | Input on screen                                                                     | Value                               |
-| ------------------- | ----------------------------------------------------------------------------------- | ----------------------------------- |
-| `text`              | A text input, or a text area if it has many lines                                   | The text                            |
-| `checkbox`, `radio` | [`FormToggle`](../../../packages/ui/src/components/forms/FormToggle.tsx#FormToggle) | The widget's export value, or `Off` |
-| `choice`            | [`FormChoice`](../../../packages/ui/src/components/forms/FormChoice.tsx#FormChoice) | The label of the option             |
-| `signature`         | Listed, but not filled in by typing                                                 | None                                |
-| `button`            | Left out of the Fields panel                                                        | None                                |
-
-An **export value** is the word a checkbox stores when it is on. In many forms it is `Yes`, but it can be anything. Never write `true`: read `exportValue` from the record.
+- An **export value** is the word a checkbox stores when it is on. In many forms it is `Yes`, but it can be anything. Never write `true`: read `exportValue` from the record.
 
 ## Filling in a field
 
@@ -62,24 +51,6 @@ In the engine, [`setValue`](../../../packages/core/src/engine/pdfium-forms.ts#se
 - **Checkboxes and radio buttons** are set directly. PDFium turns the others in the group off.
 
 [`FormLayer`](../../../packages/ui/src/components/forms/FormLayer.tsx#FormLayer) also keeps the newest values for a moment. Without that, two fast changes would compare against an old value while the page is still being read again.
-
-## Matching the PDF's font
-
-> **TL;DR:** PDFium draws the value until you click the field. Then the input shows it, in the same place and size, so nothing jumps.
-
-A text input is transparent while nobody uses it. What you see is the page picture, exactly as in the saved file. On focus, the input gets a background and shows its own text. So the two must match:
-
-- [`formFontFace`](../../../packages/ui/src/components/forms/form-text-layout.ts#formFontFace) picks a browser font that looks like the PDF's.
-- [`formFontSize`](../../../packages/ui/src/components/forms/form-text-layout.ts#formFontSize) works out the size. In a PDF, size 0 means "fit the box".
-- [`formBaselineOffset`](../../../packages/ui/src/components/forms/form-text-layout.ts#formBaselineOffset) moves the text so that it stands on the same line as PDFium's.
-
-## The Fields panel
-
-> **TL;DR:** It lists every field in the document, shows how far you are, and jumps to the next required one.
-
-[`useDocumentFields`](../../../packages/ui/src/components/forms/use-document-fields.ts#useDocumentFields) reads all pages with the same scanner as the Comments panel. [`summarizeFields`](../../../packages/core/src/forms/form-field.ts#summarizeFields) groups widgets by name. [`nextRequiredField`](../../../packages/ui/src/components/forms/field-progress.ts#nextRequiredField) finds where to go next.
-
-Before an export, the app warns about required fields that are still empty.
 
 ## Signatures
 
@@ -112,26 +83,65 @@ Both get `signature: true`, stored in the file under a private key. This is how 
 
 ## Check yourself
 
-1. What is the difference between a field and a widget?
-2. Why must you not write `true` into a checkbox?
-3. Why does the engine read a text value back after writing it?
-4. What does a typed signature become on the page, and why not text?
-5. Someone asks whether a signature from this app proves who signed. What do you say?
+<Quiz />
 
-Answers: [Forms and signatures](../answers#forms-signatures). To practise, do [exercise 11](../exercises#exercise-11).
+Now say these in your own words, and then open the answer.
+
+1. Why does the engine read a text value back after writing it?
+
+   ::: details Answer
+
+   The field may refuse the text, for example because it is too long. Then the call fails, instead of showing something that is not in the file ([`writeText`](../../../packages/core/src/engine/pdfium-forms.ts#writeText)).
+
+   :::
+
+2. Someone asks whether a signature from this app proves who signed. What do you say?
+
+   ::: details Answer
+
+   No. It is a visible mark without a certificate. It does not prove who made it.
+
+   :::
+
+To practise, do [exercise 11](../exercises#exercise-11).
 
 ## Where to look next
 
+- **Primary source:** [PDF specification, 12.7 Interactive Forms](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf#page=438). For what this app does **not** do, [PDF specification, 12.8 Digital Signatures](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf#page=474).
 - [Annotations and comments](./annotations) for how a placed signature is moved and deleted.
-- [Saving, exporting and files](./saving) for what "flatten" does to fields.
+- [Saving and files](./saving) for what "flatten" does to fields.
 - Tests: [forms.test.ts](../../../packages/core/src/engine/forms.test.ts), [core.spec.ts](../../../e2e/core.spec.ts) and [signature-placement.spec.ts](../../../e2e/signature-placement.spec.ts).
 
-## Words used here
+## Reference
 
-| Word         | Meaning                                                  |
-| ------------ | -------------------------------------------------------- |
-| Certificate  | A digital proof of who signed. This app does not use one |
-| Export value | The word a checkbox or radio button stores when it is on |
-| Field        | A named value in a form                                  |
-| Required     | The form's author says the field must be filled in       |
-| Widget       | One box on a page that shows a field                     |
+> **TL;DR:** Skip this on a first read. Come back when you need it.
+
+### What a field record holds
+
+> **TL;DR:** One [`FormField`](../../../packages/core/src/forms/form-field.ts#FormField) per widget, with the field's rules and enough about its font to match it on screen.
+
+| Kind                | Input on screen                                                                     | Value                               |
+| ------------------- | ----------------------------------------------------------------------------------- | ----------------------------------- |
+| `text`              | A text input, or a text area if it has many lines                                   | The text                            |
+| `checkbox`, `radio` | [`FormToggle`](../../../packages/ui/src/components/forms/FormToggle.tsx#FormToggle) | The widget's export value, or `Off` |
+| `choice`            | [`FormChoice`](../../../packages/ui/src/components/forms/FormChoice.tsx#FormChoice) | The label of the option             |
+| `signature`         | Listed, but not filled in by typing                                                 | None                                |
+| `button`            | Left out of the Fields panel                                                        | None                                |
+
+### Matching the PDF's font
+
+> **TL;DR:** PDFium draws the value until you click the field. Then the input shows it, in the same place and size, so nothing jumps.
+
+A text input is transparent while nobody uses it. What you see is the page picture, exactly as in the saved file. On focus, the input gets a background and shows its own text. So the two must match:
+
+- [`formFontFace`](../../../packages/ui/src/components/forms/form-text-layout.ts#formFontFace) picks a browser font that looks like the PDF's.
+- [`formFontSize`](../../../packages/ui/src/components/forms/form-text-layout.ts#formFontSize) works out the size. In a PDF, size 0 means "fit the box".
+- [`formBaselineOffset`](../../../packages/ui/src/components/forms/form-text-layout.ts#formBaselineOffset) moves the text so that it stands on the same line as PDFium's.
+
+### The Fields panel
+
+> **TL;DR:** It lists every field in the document, shows how far you are, and jumps to the next required one.
+
+[`useDocumentFields`](../../../packages/ui/src/components/forms/use-document-fields.ts#useDocumentFields) reads all pages with the same scanner as the Comments panel. [`summarizeFields`](../../../packages/core/src/forms/form-field.ts#summarizeFields) groups widgets by name. [`nextRequiredField`](../../../packages/ui/src/components/forms/field-progress.ts#nextRequiredField) finds where to go next.
+
+Before an export, the app warns about required fields that are still empty.

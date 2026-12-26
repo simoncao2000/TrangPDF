@@ -69,4 +69,4 @@
 
 ## The areas
 
-[Architecture](./architecture) · [Engine](./areas/engine) · [Document](./areas/document) · [Rendering](./areas/rendering) · [Finding text](./areas/text-reading) · [Editing text](./areas/text-editing) · [Annotations](./areas/annotations) · [Forms](./areas/forms-signatures) · [Pages](./areas/pages) · [Saving](./areas/saving) · [Interface](./areas/ui)
+[Architecture](./architecture) · [The engine](./areas/engine) · [Document and undo](./areas/document) · [Drawing pages](./areas/rendering) · [Finding text](./areas/text-reading) · [Editing text](./areas/text-editing) · [Annotations and comments](./areas/annotations) · [Forms and signatures](./areas/forms-signatures) · [Pages](./areas/pages) · [Saving and files](./areas/saving) · [The interface](./areas/ui)

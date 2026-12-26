@@ -2,6 +2,8 @@
 
 > **TL;DR:** Only the pages you can see are drawn, nearest first, through one renderer that caches pictures and shares duplicate requests.
 
+**After this page** you can put a layer on a page that fits at any zoom and any turn. New words are in the [Glossary](../glossary#engine-and-drawing).
+
 ## Why this matters to you
 
 - A 1,000-page file must feel as fast as a 5-page one. One wrong loop over all pages breaks that.
@@ -56,23 +58,6 @@ flowchart TB
 > [!NOTE]
 > [`MOBILE_CACHE_BYTES`](../../../packages/core/src/render/bitmap-cache.ts#MOBILE_CACHE_BYTES) (96 MB) exists, but nothing passes it to the renderer yet. Phones use the desktop budget.
 
-## Zooming without white flashes
-
-> **TL;DR:** The old picture is stretched until the sharp one is ready.
-
-```tsx packages/ui/src/components/viewer/PageCanvas.tsx
-if (paintedImage.current !== identity) {
-  const placeholder = renderer.bestCached(image);
-  if (placeholder && draw(placeholder)) paintedImage.current = identity;
-}
-```
-
-1. You zoom. The page slot changes size at once, and CSS stretches the canvas with it.
-2. The new pixel size has to stay the same for 120 ms before it is requested ([`scheduleBitmapResize`](../../../packages/ui/src/components/viewer/use-page-bitmap-size.ts#scheduleBitmapResize)).
-3. The sharp picture arrives and replaces the stretched one.
-
-One picture is never larger than 16 megapixels ([`MAX_BITMAP_PIXELS`](../../../packages/core/src/geometry/zoom.ts#MAX_BITMAP_PIXELS)). At a very high zoom a page therefore gets slightly soft instead of running out of memory.
-
 ## No flash after an edit
 
 > **TL;DR:** What you typed stays on the page as a still picture until PDFium's new picture is drawn.
@@ -113,26 +98,52 @@ Never do this math in a component. A version that ignores rotation works on your
 
 ## Check yourself
 
-1. Why does the main picture leave out some annotations while thumbnails do not?
-2. Which part of the cache key makes a page redraw after an edit?
-3. What happens to a waiting render when you scroll past its page?
-4. A shape appears mirrored from top to bottom. What did its author forget?
-5. Why does `PageCanvas` wait 120 ms after a zoom?
+<Quiz />
 
-Answers: [Drawing pages](../answers#rendering). To practise, do [exercise 5](../exercises#exercise-5).
+Now say these in your own words, and then open the answer.
+
+1. Why does the main picture leave out some annotations while thumbnails do not?
+
+   ::: details Answer
+
+   On the main page, a layer on top draws the marks that can be edited, so they can move without a new picture. A thumbnail has no such layer.
+
+   :::
+
+2. Why does `PageCanvas` wait 120 ms after a zoom?
+
+   ::: details Answer
+
+   While you zoom, the size changes many times each second. Only the last size is worth drawing ([`scheduleBitmapResize`](../../../packages/ui/src/components/viewer/use-page-bitmap-size.ts#scheduleBitmapResize)).
+
+   :::
+
+To practise, do [exercise 5](../exercises#exercise-5).
 
 ## Where to look next
 
-- [Page text: editing](./text-editing) for the busiest layer.
+- **Primary source:** [PDF specification, 8.3.2 Coordinate Spaces](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf#page=122). For the pictures, [ImageBitmap](https://developer.mozilla.org/en-US/docs/Web/API/ImageBitmap) on MDN.
+- [Editing text](./text-editing) for the busiest layer.
 - Speed limits are tested in [verify.spec.ts](../../../e2e/verify.spec.ts) with the 1,000-page file.
 - [page-renderer.test.ts](../../../packages/core/src/render/page-renderer.test.ts) shows sharing and cancelling in small steps.
 
-## Words used here
+## Reference
 
-| Word        | Meaning                                                                |
-| ----------- | ---------------------------------------------------------------------- |
-| Crop box    | The visible part of a PDF page                                         |
-| Point       | 1/72 of an inch, the unit inside a PDF                                 |
-| Priority    | The render order: a lower number is drawn sooner                       |
-| Ticket      | What you get for a render request, so you can wait for it or cancel it |
-| Virtualised | Only what is in view exists in the page                                |
+> **TL;DR:** Skip this on a first read. Come back when you need it.
+
+### Zooming without white flashes
+
+> **TL;DR:** The old picture is stretched until the sharp one is ready.
+
+```tsx packages/ui/src/components/viewer/PageCanvas.tsx
+if (paintedImage.current !== identity) {
+  const placeholder = renderer.bestCached(image);
+  if (placeholder && draw(placeholder)) paintedImage.current = identity;
+}
+```
+
+1. You zoom. The page slot changes size at once, and CSS stretches the canvas with it.
+2. The new pixel size has to stay the same for 120 ms before it is requested ([`scheduleBitmapResize`](../../../packages/ui/src/components/viewer/use-page-bitmap-size.ts#scheduleBitmapResize)).
+3. The sharp picture arrives and replaces the stretched one.
+
+One picture is never larger than 16 megapixels ([`MAX_BITMAP_PIXELS`](../../../packages/core/src/geometry/zoom.ts#MAX_BITMAP_PIXELS)). At a very high zoom a page therefore gets slightly soft instead of running out of memory.

@@ -45,8 +45,8 @@ draw the letters "northern transect twice"
 
 Three facts explain most of this project's code:
 
-1. **There are no paragraphs.** The page has pieces of text at places. This app has to work out which pieces belong together. See [Page text: finding it](./areas/text-reading).
-2. **There is no word wrap.** If you type a word, nothing moves by itself. The app lays out the lines again and writes them. See [Page text: editing it](./areas/text-editing).
+1. **There are no paragraphs.** The page has pieces of text at places. This app has to work out which pieces belong together. See [Finding text](./areas/text-reading).
+2. **There is no word wrap.** If you type a word, nothing moves by itself. The app lays out the lines again and writes them. See [Editing text](./areas/text-editing).
 3. **y goes up.** The point (0, 0) is at the bottom left of the page. On a screen it is at the top left. Units are **points**: 72 points are one inch.
 
 Fonts are often **subsets**: the file holds only the letters that the text uses. Type a letter that is not there and the app must find another font for it.
@@ -77,14 +77,28 @@ When you click a paragraph, a Lexical editor opens in the same place with the sa
 
 ## Check yourself
 
-1. Why can this app not ask the PDF "what is in the second paragraph"?
-2. A point is at y = 700 on a page 792 points high. Is it near the top or the bottom?
-3. Why does PDFium run in a worker?
-4. Why might a letter you type need another font?
+<Quiz />
 
-Answers: [The technologies](./answers#technologies).
+Now say these in your own words, and then open the answer.
+
+1. Why can this app not ask the PDF "what is in the second paragraph"?
+
+   ::: details Answer
+
+   A PDF has no paragraphs. It has pieces of text at places on the page. The app must work out which belong together ([`detectTextBlocks`](../../packages/core/src/page-text/text-blocks.ts#detectTextBlocks)).
+
+   :::
+
+2. Why might a letter you type need another font?
+
+   ::: details Answer
+
+   Most PDFs embed only the letters they use. A new letter may be missing ([`chooseFace`](../../packages/core/src/engine/pdfium-engine.ts#chooseFace)).
+
+   :::
 
 ## Where to look next
 
+- **Primary source:** [WebAssembly concepts](https://developer.mozilla.org/en-US/docs/WebAssembly/Guides/Concepts) and [Using Web Workers](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Using_web_workers) on MDN.
 - [Architecture](./architecture) for how these parts are joined.
 - The [PDF reference](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf) if you ever need the exact rule. You rarely will.

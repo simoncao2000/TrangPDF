@@ -2,6 +2,8 @@
 
 > **TL;DR:** An annotation is a mark that sits on top of the page. PDFium stores it, the UI draws it, and a delete only hides it until the file is saved.
 
+**After this page** you can change how a mark looks or behaves, on the screen and in the file. New words are in the [Glossary](../glossary#marks-and-forms).
+
 ## Why this matters to you
 
 - Highlights, drawings, shapes, notes, pictures and drawn signatures all go through this one path.
@@ -25,23 +27,7 @@ flowchart TB
 
 A **record** is a small read-only object. It has an id, a kind, a place and a colour. No PDFium handle ever reaches the UI.
 
-## The kinds
-
-> **TL;DR:** The app can edit twelve kinds. Everything else is `other`: you can select it and delete it, and PDFium draws it.
-
-| Group       | Kinds                                             | What the record holds                                                                    |
-| ----------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Text markup | `highlight`, `underline`, `strikeout`, `squiggly` | One rectangle per line of text, and the text it covers                                   |
-| Drawing     | `ink`                                             | Strokes. `signature: true` marks a drawn signature                                       |
-| Shapes      | `square`, `circle`, `line`, `arrow`               | A rectangle, or two points                                                               |
-| Picture     | `image`                                           | A rectangle. The picture itself is only sent the first time                              |
-| Note        | `note`                                            | A place on the page                                                                      |
-| Text box    | `textBox`                                         | Text from another app's text box. **Add text** in this app writes real page text instead |
-| Other       | `other`                                           | A rectangle only                                                                         |
-
-All records are in [annotation.ts](../../../packages/core/src/annotations/annotation.ts). Use [`isEditable`](../../../packages/core/src/annotations/annotation.ts#isEditable) before you change one: it is false for `other`.
-
-Positions are in **PDF space**: points, with y going up. The UI converts them with a [`PageFrame`](../../../packages/core/src/geometry/coordinates.ts#PageFrame). See [Rendering](./rendering).
+A mark that the app does not know gets the kind `other`. PDFium draws it, and the user can select it and delete it, but not change it. The other kinds are in the [reference](#the-kinds).
 
 ## Who draws what
 
@@ -105,14 +91,6 @@ This is how Acrobat stores comments too, so both apps can read each other's thre
 - The author's name is asked once and kept on the device in [`profile-store.ts`](../../../packages/ui/src/state/profile-store.ts). It leaves the device only inside a saved PDF.
 - The Comments panel reads all pages in small groups with [`usePanelScan`](../../../packages/ui/src/editor/use-panel-scan.ts#usePanelScan), and reads a page again only when its revision changed.
 
-## Pictures
-
-> **TL;DR:** A picture is a stamp annotation with one image in it, and its bytes cross to the worker once.
-
-- The record has `image` bytes only when it is first written. Later moves and resizes send the rectangle alone.
-- The app marks its own stamps with a private key (`TrangPDFImage`). A stamp without the key stays `other`, because the app cannot rebuild it.
-- [`pdfium-images.ts`](../../../packages/core/src/engine/pdfium-images.ts) writes the picture, and copies it when the mark moves to another page.
-
 ## Walkthrough: draw a rectangle, then delete it and undo
 
 > **TL;DR:** One gesture, one command, one engine call each way.
@@ -126,27 +104,69 @@ This is how Acrobat stores comments too, so both apps can read each other's thre
 
 ## Check yourself
 
-1. Why does a deleted mark stay in the open document?
-2. Why does `putAnnotation` work for both add and edit?
-3. Which two places must agree about how a mark looks?
-4. A PDF has a stamp from another app. What can the user do with it here?
-5. Where is a reply stored, and how does the app know which mark it belongs to?
+<Quiz />
 
-Answers: [Annotations](../answers#annotations). To practise, do [exercise 10](../exercises#exercise-10).
+Now say these in your own words, and then open the answer.
+
+1. Why does a deleted mark stay in the open document?
+
+   ::: details Answer
+
+   So that undo can bring back the very same mark, even one that another app made with features this app does not know ([`remove`](../../../packages/core/src/engine/pdfium-annotations.ts#remove)).
+
+   :::
+
+2. Why does `putAnnotation` work for both add and edit?
+
+   ::: details Answer
+
+   It says what the page should have, not what to do. A new id creates the mark, a known id updates it ([`put`](../../../packages/core/src/engine/pdfium-annotations.ts#put)).
+
+   :::
+
+3. Where is a reply stored, and how does the app know which mark it belongs to?
+
+   ::: details Answer
+
+   In its own note annotation, which is not drawn. Its `/IRT` entry points to the mark ([`createReply`](../../../packages/core/src/engine/pdfium-comments.ts#createReply)).
+
+   :::
+
+To practise, do [exercise 10](../exercises#exercise-10).
 
 ## Where to look next
 
-- [The document, commands and undo](./document) explains `pageEditCommand`.
+- **Primary source:** [PDF specification, 12.5 Annotations](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf#page=389). The functions are in [fpdf_annot.h](https://pdfium.googlesource.com/pdfium/+/refs/heads/main/public/fpdf_annot.h).
+- [Document and undo](./document) explains `pageEditCommand`.
 - [Forms and signatures](./forms-signatures) uses the same path for signatures.
 - Tests: [annotations.test.ts](../../../packages/core/src/engine/annotations.test.ts) and [annotation-commands.test.ts](../../../packages/core/src/annotations/annotation-commands.test.ts).
 
-## Words used here
+## Reference
 
-| Word       | Meaning                                                                   |
-| ---------- | ------------------------------------------------------------------------- |
-| Annotation | A mark on top of the page, stored apart from the page's own content       |
-| Appearance | The small drawing inside the PDF that tells every reader how a mark looks |
-| Ink        | A drawing made of strokes                                                 |
-| Markup     | Highlight, underline, strikethrough and squiggly underline                |
-| Record     | A plain object that describes a mark                                      |
-| Stamp      | The PDF kind of annotation that holds a picture                           |
+> **TL;DR:** Skip this on a first read. Come back when you need it.
+
+### The kinds
+
+> **TL;DR:** The app can edit twelve kinds. Everything else is `other`: you can select it and delete it, and PDFium draws it.
+
+| Group       | Kinds                                             | What the record holds                                                                    |
+| ----------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Text markup | `highlight`, `underline`, `strikeout`, `squiggly` | One rectangle per line of text, and the text it covers                                   |
+| Drawing     | `ink`                                             | Strokes. `signature: true` marks a drawn signature                                       |
+| Shapes      | `square`, `circle`, `line`, `arrow`               | A rectangle, or two points                                                               |
+| Picture     | `image`                                           | A rectangle. The picture itself is only sent the first time                              |
+| Note        | `note`                                            | A place on the page                                                                      |
+| Text box    | `textBox`                                         | Text from another app's text box. **Add text** in this app writes real page text instead |
+| Other       | `other`                                           | A rectangle only                                                                         |
+
+All records are in [annotation.ts](../../../packages/core/src/annotations/annotation.ts). Use [`isEditable`](../../../packages/core/src/annotations/annotation.ts#isEditable) before you change one: it is false for `other`.
+
+Positions are in **PDF space**: points, with y going up. The UI converts them with a [`PageFrame`](../../../packages/core/src/geometry/coordinates.ts#PageFrame). See [Drawing pages](./rendering).
+
+### Pictures
+
+> **TL;DR:** A picture is a stamp annotation with one image in it, and its bytes cross to the worker once.
+
+- The record has `image` bytes only when it is first written. Later moves and resizes send the rectangle alone.
+- The app marks its own stamps with a private key (`TrangPDFImage`). A stamp without the key stays `other`, because the app cannot rebuild it.
+- [`pdfium-images.ts`](../../../packages/core/src/engine/pdfium-images.ts) writes the picture, and copies it when the mark moves to another page.

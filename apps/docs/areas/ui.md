@@ -2,6 +2,8 @@
 
 > **TL;DR:** The UI is React plus small stores. Every command a user can run is one row in a list, and menus, shortcuts, the command palette and the phone all read that list.
 
+**After this page** you can put a new command, component or colour in its right place. New words are in the [Glossary](../glossary#interface).
+
 ## Why this matters to you
 
 - You will add buttons and shortcuts here more than anywhere else, and there is one right place for each.
@@ -37,23 +39,6 @@ flowchart TB
 
 [`EditorProvider`](../../../packages/ui/src/editor/EditorProvider.tsx#EditorProvider) gives these services to the tree. When the user switches tabs, it swaps the session, and every component shows the other document.
 
-## Which component is where
-
-> **TL;DR:** `EditorApp` picks the screen, `Workbench` is the desktop layout, and `PhoneShell` is the phone layout.
-
-| Folder in `packages/ui/src/components`                     | What is in it                                                                                                                                                                                               |
-| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `shell`                                                    | Title bar, menus, tabs, tool palette, [`Workbench`](../../../packages/ui/src/components/shell/Workbench.tsx#Workbench), [`PhoneShell`](../../../packages/ui/src/components/shell/PhoneShell.tsx#PhoneShell) |
-| `viewer`                                                   | The scrolling pages, the page list, zoom                                                                                                                                                                    |
-| `page-text`, `text-format`                                 | Text frames, the text editors, fonts and paragraph controls                                                                                                                                                 |
-| `annotations`, `comments`, `images`, `signatures`, `forms` | One folder per kind of content                                                                                                                                                                              |
-| `inspector`                                                | The panel on the right: Properties, Comments, Fields                                                                                                                                                        |
-| `organize`                                                 | The page grid                                                                                                                                                                                               |
-| `dialogs`, `palette`, `start`                              | Dialogs, the command palette, the first screen                                                                                                                                                              |
-| `primitives`                                               | Buttons, menus, sheets and other parts that everything uses                                                                                                                                                 |
-
-The wide layout starts at 1024 pixels ([`WIDE_LAYOUT_QUERY`](../../../packages/ui/src/hooks/use-media-query.ts#WIDE_LAYOUT_QUERY)). Below that, the phone layout is shown.
-
 ## Actions: one list for every command
 
 > **TL;DR:** To add a command, add one row. Its place in the row list is its place in the menu.
@@ -70,7 +55,7 @@ The wide layout starts at 1024 pixels ([`WIDE_LAYOUT_QUERY`](../../../packages/u
     },
 ```
 
-- Leave out `menu` if the command should only be in the command palette.
+- Leave out `menu` if the command should only be in the command palette. That is the box that opens with Ctrl+Shift+P or ⌘⇧P. It lists only commands that can run now.
 - `when: "editable"` turns it off while a document cannot be changed.
 - `keys: parse("Mod+Shift+Z")` binds a shortcut. `Mod` is ⌘ on a Mac and Ctrl elsewhere. The menu shows the right label by itself.
 - Shortcuts do not fire while the user is typing in a field, apart from a few with Ctrl or ⌘. See [`allowsEditableShortcut`](../../../packages/ui/src/hooks/use-shortcut.ts#allowsEditableShortcut).
@@ -124,26 +109,52 @@ A **toast** is the short message at the bottom. It is for saved files, copied te
 
 ## Check yourself
 
-1. Where do you add a command so that it is in the menu, the command palette and the shortcuts?
-2. Why should a component select only a small part of the state?
-3. Why does a mark on the page use `paper` colours and not theme colours?
-4. What makes the Back button close a panel on a phone?
-5. A page was rotated. Why is there no visible message?
+<Quiz />
 
-Answers: [The interface](../answers#ui). To practise, do [exercise 12](../exercises#exercise-12).
+Now say these in your own words, and then open the answer.
+
+1. Why does a mark on the page use `paper` colours and not theme colours?
+
+   ::: details Answer
+
+   The page is white paper in every theme. A theme colour could be unreadable on it.
+
+   :::
+
+2. What makes the Back button close a panel on a phone?
+
+   ::: details Answer
+
+   Opening a panel adds a step to the browser's history ([`openViewPanel`](../../../packages/ui/src/routing/view-history.ts#openViewPanel)).
+
+   :::
+
+To practise, do [exercise 12](../exercises#exercise-12).
 
 ## Where to look next
 
+- **Primary source:** [Theme variables](https://tailwindcss.com/docs/theme) in the Tailwind docs, and [memo](https://react.dev/reference/react/memo) in the React docs.
 - [Add a feature](../add-a-feature) for all steps from command to menu.
 - `bun story` opens Storybook with every component.
 - [Drawing pages](./rendering) for what happens inside the viewer.
 
-## Words used here
+## Reference
 
-| Word            | Meaning                                                            |
-| --------------- | ------------------------------------------------------------------ |
-| Action          | A named command with a title, an icon, keys and a function         |
-| Command palette | The search box that opens with Ctrl+K or ⌘K                        |
-| Role            | A name for what a colour is for, such as "surface" or "muted text" |
-| Selector        | A function that picks one part of a store                          |
-| Toast           | A short message that goes away by itself                           |
+> **TL;DR:** Skip this on a first read. Come back when you need it.
+
+### Which component is where
+
+> **TL;DR:** `EditorApp` picks the screen, `Workbench` is the desktop layout, and `PhoneShell` is the phone layout.
+
+| Folder in `packages/ui/src/components`                     | What is in it                                                                                                                                                                                               |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `shell`                                                    | Title bar, menus, tabs, tool palette, [`Workbench`](../../../packages/ui/src/components/shell/Workbench.tsx#Workbench), [`PhoneShell`](../../../packages/ui/src/components/shell/PhoneShell.tsx#PhoneShell) |
+| `viewer`                                                   | The scrolling pages, the page list, zoom                                                                                                                                                                    |
+| `page-text`, `text-format`                                 | Text frames, the text editors, fonts and paragraph controls                                                                                                                                                 |
+| `annotations`, `comments`, `images`, `signatures`, `forms` | One folder per kind of content                                                                                                                                                                              |
+| `inspector`                                                | The panel on the right: Properties, Comments, Fields                                                                                                                                                        |
+| `organize`                                                 | The page grid                                                                                                                                                                                               |
+| `dialogs`, `palette`, `start`                              | Dialogs, the command palette, the first screen                                                                                                                                                              |
+| `primitives`                                               | Buttons, menus, sheets and other parts that everything uses                                                                                                                                                 |
+
+The wide layout starts at 1024 pixels ([`WIDE_LAYOUT_QUERY`](../../../packages/ui/src/hooks/use-media-query.ts#WIDE_LAYOUT_QUERY)). Below that, the phone layout is shown.

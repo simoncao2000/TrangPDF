@@ -1,17 +1,9 @@
 import { writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { defineConfig, type MarkdownRenderer } from "vitepress";
-import { quotedPath, resolveLink, resolveQuote, type SourceRef } from "../source-refs";
+import { commit, githubUrl, pageTitle, quotedPath, repository, resolveLink, resolveQuote } from "../source-refs";
 
 const base = "/docs/";
-const repository = "https://github.com/simoncao2000/pdf-editor";
-/** Cloudflare Pages names the commit it builds, so published line numbers always match the linked file. */
-const commit = process.env.CF_PAGES_COMMIT_SHA;
-
-/** @param ref A place in the code. @returns Its address on GitHub. */
-function githubUrl(ref: SourceRef): string {
-  return `${repository}/blob/${commit ?? "main"}/${ref.path}${ref.line ? `#L${ref.line}` : ""}`;
-}
 
 /**
  * Point links and quotes at the code on GitHub, with the current line number, and draw Mermaid blocks.
@@ -49,6 +41,9 @@ function linkToSource(md: MarkdownRenderer): void {
   };
 }
 
+/** @param pages Pages of the guide. @returns Sidebar entries that carry the pages' own titles. */
+const links = (...pages: string[]) => pages.map((page) => ({ text: pageTitle(page), link: `/${page}` }));
+
 export default defineConfig({
   title: "TrangPDF docs",
   description: "How TrangPDF works, and how to change it.",
@@ -78,6 +73,7 @@ export default defineConfig({
     outline: [2, 3],
     nav: [
       { text: "Guide", link: "/" },
+      { text: "Mixed review", link: "/review" },
       { text: "Cheat sheet", link: "/cheat-sheet" },
       { text: "Open the app", link: "https://trangpdf.pages.dev/" },
     ],
@@ -89,45 +85,19 @@ export default defineConfig({
         text: "Start here",
         items: [
           { text: "About this guide", link: "/" },
-          { text: "The product", link: "/product" },
-          { text: "The technologies", link: "/technologies" },
-          { text: "Architecture", link: "/architecture" },
-          { text: "From open to save", link: "/walkthroughs" },
-          { text: "Set up and daily work", link: "/workflow" },
+          ...links("first-change", "product", "technologies", "architecture", "walkthroughs", "workflow"),
         ],
       },
       {
         text: "The areas",
         items: [
-          { text: "The engine", link: "/areas/engine" },
-          { text: "Document and undo", link: "/areas/document" },
-          { text: "Drawing pages", link: "/areas/rendering" },
-          { text: "Page text: finding it", link: "/areas/text-reading" },
-          { text: "Page text: editing it", link: "/areas/text-editing" },
-          { text: "Annotations and comments", link: "/areas/annotations" },
-          { text: "Forms and signatures", link: "/areas/forms-signatures" },
-          { text: "Pages", link: "/areas/pages" },
-          { text: "Saving and files", link: "/areas/saving" },
-          { text: "The interface", link: "/areas/ui" },
+          ...links("areas/engine", "areas/document", "areas/rendering", "areas/text-reading", "areas/text-editing"),
+          ...links("areas/annotations", "areas/forms-signatures", "areas/pages", "areas/saving", "areas/ui"),
         ],
       },
-      {
-        text: "Working on it",
-        items: [
-          { text: "Add a feature", link: "/add-a-feature" },
-          { text: "Testing", link: "/testing" },
-          { text: "Build, checks and release", link: "/delivery" },
-          { text: "Debugging and maintenance", link: "/maintenance" },
-        ],
-      },
-      {
-        text: "Practice",
-        items: [
-          { text: "Exercises", link: "/exercises" },
-          { text: "Answers", link: "/answers" },
-          { text: "Cheat sheet", link: "/cheat-sheet" },
-        ],
-      },
+      { text: "Working on it", items: links("add-a-feature", "testing", "delivery", "maintenance") },
+      { text: "Practice", items: links("review", "exercises") },
+      { text: "Look it up", items: links("cheat-sheet", "glossary") },
     ],
   },
 });

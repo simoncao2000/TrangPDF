@@ -50,20 +50,19 @@ The [README](../../README.md) has the roadmap. In short, these are not in the ap
 - **OCR**, which means reading text from scanned pictures.
 - Desktop and phone apps. The packages are ready for them, but only the web app exists.
 
-## Words you will hear
+## Check yourself
 
-> **TL;DR:** Learn these eight words and you can read the code and the menus.
+<Quiz />
 
-| Word             | In the app                              | In the code                                                                                      |
-| ---------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Annotation, mark | Anything drawn on top of the page       | [`Annotation`](../../packages/core/src/annotations/annotation.ts)                                |
-| Page text        | The text of the PDF itself              | [`PageTextObject`](../../packages/core/src/page-text/page-text.ts#PageTextObject)                |
-| Text box, frame  | The dashed outline around one paragraph | [`ParagraphFrame`](../../packages/ui/src/components/page-text/ParagraphFrame.tsx#ParagraphFrame) |
-| Organize         | The screen with all pages as tiles      | [`OrganizeView`](../../packages/ui/src/components/organize/OrganizeView.tsx#OrganizeView)        |
-| Session          | One open document                       | [`DocumentSession`](../../packages/core/src/document/document-session.ts#DocumentSession)        |
-| Source           | A PDF that gives pages to a document    | [`SourceDoc`](../../packages/core/src/document/document-state.ts#SourceDoc)                      |
-| Engine           | The worker with PDFium                  | [`PdfiumEngine`](../../packages/core/src/engine/pdfium-engine.ts#PdfiumEngine)                   |
-| Flatten          | Make marks and fields part of the page  | `AssembleOptions`                                                                                |
+Now say these in your own words, and then open the answer.
+
+1. A friend says: "Just add a server, it would be easier." What do you answer?
+
+   ::: details Answer
+
+   It would break the promise that files never leave the device. People open contracts and forms here because of it. The security header would block the requests too.
+
+   :::
 
 ## Where to look next
 

@@ -1,6 +1,8 @@
-# The engine: PDFium in a worker
+# The engine
 
 > **TL;DR:** All PDF work happens in one Web Worker that answers a typed list of calls, one at a time and in order.
+
+**After this page** you can add a call to the worker that keeps the order and gives its memory back. New words are in the [Glossary](../glossary#engine-and-drawing).
 
 ## Why this matters to you
 
@@ -23,14 +25,7 @@ flowchart TB
   class host focus
 ```
 
-| File                                                                   | Role                                                               |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| [protocol.ts](../../../packages/core/src/engine/protocol.ts)           | The list of calls: parameters, results and error codes             |
-| [engine-client.ts](../../../packages/core/src/engine/engine-client.ts) | Runs on the main thread. Matches replies to calls by `requestId`   |
-| [engine.worker.ts](../../../packages/core/src/engine/engine.worker.ts) | The worker's entry point. It only connects messages to the host    |
-| [engine-host.ts](../../../packages/core/src/engine/engine-host.ts)     | The queue, cancelling, and checking input                          |
-| [pdfium-engine.ts](../../../packages/core/src/engine/pdfium-engine.ts) | Open documents, held pages, rendering and building files           |
-| `pdfium-*.ts`                                                          | One helper per subject: annotations, comments, forms, images, text |
+Which file does what is in the [reference](#files).
 
 ## The protocol
 
@@ -61,6 +56,7 @@ while (queue.length > 0) {
 - **The order is a promise.** An edit followed by a save always gives a file with the edit in it.
 - **The short pause is on purpose.** It lets a "cancel" message that arrived in the same burst take effect before the work starts.
 - **An edit to a line cancels waiting renders of that page.** Those pictures would be out of date as soon as they arrived. See [`receive`](../../../packages/core/src/engine/engine-host.ts#receive).
+- **A crash ends everything.** If the worker crashes, the client rejects every waiting call and every later one ([`failAll`](../../../packages/core/src/engine/engine-client.ts#failAll)).
 - **One slow call delays all others.** Keep each call short. That is why the panels read pages in groups of eight with a pause between them ([`scanPages`](../../../packages/ui/src/editor/scan-pages.ts#scanPages)).
 
 ## Memory you must manage
@@ -99,14 +95,6 @@ Most calls load a page, do their work and close the page. Text editing is differ
 
 A held page also remembers whether it was really changed. Only changed pages are written back when a file is built ([`writeHeldPages`](../../../packages/core/src/engine/pdfium-engine.ts#writeHeldPages)). Pages you only looked at keep their original bytes.
 
-## Checking what comes in
-
-> **TL;DR:** The host checks text runs and blocks before PDFium sees them, because bad input to C++ code can crash the whole worker.
-
-[`checkedBlock`](../../../packages/core/src/engine/engine-host.ts#checkedBlock) rejects numbers that are not finite, text with line breaks inside a run, and blocks over the limits. A rejected block gives the error `"invalid-text-runs"`, and the page is unchanged.
-
-If the worker does crash, the client marks itself as crashed and rejects every waiting call. Read [`failAll`](../../../packages/core/src/engine/engine-client.ts#failAll).
-
 ## Walkthrough: drawing one page
 
 > **TL;DR:** One `renderPage` message goes out, and an image that was moved rather than copied comes back.
@@ -121,26 +109,62 @@ If the worker does crash, the client marks itself as crashed and rejects every w
 
 ## Check yourself
 
-1. What stops compiling if you add a method to `EngineMethods` and do nothing else?
-2. Why does the host wait for a zero-length timer before each call?
-3. Why does an edited page stay loaded until the document closes?
-4. What happens to waiting calls when the worker crashes?
-5. Why does `renderPage` copy the pixels before it destroys the bitmap?
+<Quiz />
 
-Answers: [The engine](../answers#engine). To practise, do [exercise 6](../exercises#exercise-6).
+Now say these in your own words, and then open the answer.
+
+1. Why does the host wait for a zero-length timer before each call?
+
+   ::: details Answer
+
+   So that a "cancel" message that is already waiting is read before the work starts. A worker reads new messages only between tasks. See [`createEngineHost`](../../../packages/core/src/engine/engine-host.ts#createEngineHost).
+
+   :::
+
+2. Why does an edited page stay loaded until the document closes?
+
+   ::: details Answer
+
+   Undo needs the old text objects. They exist only in the loaded page, and PDFium drops inactive objects when it closes the page ([`withHeldPage`](../../../packages/core/src/engine/pdfium-engine.ts#withHeldPage)).
+
+   :::
+
+3. Why does `renderPage` copy the pixels before it destroys the bitmap?
+
+   ::: details Answer
+
+   The pixels are in PDFium's memory. After the bitmap is destroyed, that memory may be used for something else ([`renderPage`](../../../packages/core/src/engine/pdfium-engine.ts#renderPage)).
+
+   :::
+
+To practise, do [exercise 6](../exercises#exercise-6).
 
 ## Where to look next
 
+- **Primary source:** [fpdfview.h](https://pdfium.googlesource.com/pdfium/+/refs/heads/main/public/fpdfview.h), where PDFium explains its own functions and who frees what. For transfers, [Transferable objects](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Transferable_objects) on MDN.
 - [Add an engine method](../add-a-feature#add-an-engine-method) for the steps.
 - [Drawing pages](./rendering) for what happens around the render call.
 - Tests beside the code: [engine.test.ts](../../../packages/core/src/engine/engine.test.ts) starts the real PDFium in Bun.
 
-## Words used here
+## Reference
 
-| Word      | Meaning                                                              |
-| --------- | -------------------------------------------------------------------- |
-| Bitmap    | A picture as rows of pixels                                          |
-| Handle    | A number that stands for an object inside PDFium                     |
-| Held page | A page kept loaded so that its text edits can be undone              |
-| Host      | The code in the worker that receives messages and runs them in order |
-| Transfer  | Moving memory to another thread without copying it                   |
+> **TL;DR:** Skip this on a first read. Come back when you need it.
+
+### Files
+
+> **TL;DR:** The client is on the main thread. Everything else is in the worker.
+
+| File                                                                   | Role                                                               |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| [protocol.ts](../../../packages/core/src/engine/protocol.ts)           | The list of calls: parameters, results and error codes             |
+| [engine-client.ts](../../../packages/core/src/engine/engine-client.ts) | Runs on the main thread. Matches replies to calls by `requestId`   |
+| [engine.worker.ts](../../../packages/core/src/engine/engine.worker.ts) | The worker's entry point. It only connects messages to the host    |
+| [engine-host.ts](../../../packages/core/src/engine/engine-host.ts)     | The queue, cancelling, and checking input                          |
+| [pdfium-engine.ts](../../../packages/core/src/engine/pdfium-engine.ts) | Open documents, held pages, rendering and building files           |
+| `pdfium-*.ts`                                                          | One helper per subject: annotations, comments, forms, images, text |
+
+### Checking what comes in
+
+> **TL;DR:** The host checks text runs and blocks before PDFium sees them, because bad input to C++ code can crash the whole worker.
+
+[`checkedBlock`](../../../packages/core/src/engine/engine-host.ts#checkedBlock) rejects numbers that are not finite, text with line breaks inside a run, and blocks over the limits. A rejected block gives the error `"invalid-text-runs"`, and the page is unchanged.

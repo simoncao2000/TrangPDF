@@ -8,12 +8,25 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 
 export const repoRoot = resolve(import.meta.dirname, "../..");
+export const repository = "https://github.com/simoncao2000/pdf-editor";
+/** Cloudflare Pages names the commit it builds, so published line numbers always match the linked file. */
+export const commit = process.env.CF_PAGES_COMMIT_SHA;
 
 /** A place in the code that a page points at. `problem` says what is wrong with the reference. */
 export interface SourceRef {
   path: string;
   line?: number;
   problem?: string;
+}
+
+/** @param page A page of this guide, without `.md`. @returns Its title. */
+export function pageTitle(page: string): string {
+  return /^# (.+)$/m.exec(readFileSync(resolve(import.meta.dirname, `${page}.md`), "utf8"))![1]!;
+}
+
+/** @param ref A place in the code. @returns Its address on GitHub. */
+export function githubUrl(ref: SourceRef): string {
+  return `${repository}/blob/${commit ?? "main"}/${ref.path}${ref.line ? `#L${ref.line}` : ""}`;
 }
 
 /**
@@ -37,14 +50,14 @@ function declarationLine(text: string, name: string): number | undefined {
  * Resolve a link from a page to a file of the repository.
  * @param page Absolute path of the Markdown page.
  * @param href The link as written.
- * @returns The place in the code, or undefined when the link does not leave the guide.
+ * @returns The place in the code, or undefined for a link to another page of the guide.
  */
 export function resolveLink(page: string, href: string): SourceRef | undefined {
-  if (!href.startsWith("../")) return undefined;
+  if (!/^\.\.?\//.test(href)) return undefined;
   const [target = "", name] = href.split("#");
   const file = resolve(dirname(page), target);
   const path = relative(repoRoot, file);
-  if (path.startsWith("apps/docs/")) return undefined;
+  if (path.startsWith("apps/docs/") && !target.endsWith(".ts")) return undefined;
   if (!existsSync(file)) return { path, problem: `${path} does not exist` };
   if (!name || statSync(file).isDirectory()) return { path };
   const line = declarationLine(readFileSync(file, "utf8"), name);

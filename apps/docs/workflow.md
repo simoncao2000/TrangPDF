@@ -1,28 +1,16 @@
-# Set up and daily work
+# Daily work
 
-> **TL;DR:** Install Bun, run `bun install` and `bun run dev`, and run the checks before you push.
+> **TL;DR:** Reproduce, change, test, look at it yourself, and run the checks before you push.
 
 ## Why this matters to you
 
-- You can have the app running in a few minutes. No server, no database and no keys are needed.
 - The checks here are the same ones that GitHub runs. If they pass on your machine, a red build is rare.
 
-## Get it running
+## Set up the browser tests
 
-> **TL;DR:** Three commands.
+> **TL;DR:** Two browsers and one Python package, once.
 
-You need [Bun](https://bun.sh/docs/installation). The version is in the root [package.json](../../package.json) under `packageManager`. Then:
-
-```bash
-git clone https://github.com/simoncao2000/pdf-editor.git
-cd pdf-editor
-bun install
-bun run dev
-```
-
-Open the address that Vite prints and add `/app` to go straight to the editor. The [test files](../../test-corpus/README.md) in `test-corpus/` are good PDFs to try.
-
-For the browser tests you also need two browsers and a Python package, once:
+[Your first change](./first-change#get-the-app-running) got the app running. The browser tests need a little more:
 
 ```bash
 bunx playwright install chromium webkit
@@ -30,7 +18,7 @@ python3 -m pip install pypdf
 bun run trang doctor
 ```
 
-`trang doctor` tells you what is still missing on your machine.
+`trang doctor` tells you what is still missing on your machine. The [test files](../../test-corpus/README.md) in `test-corpus/` are good PDFs to try things with.
 
 ## Commands
 
@@ -86,7 +74,7 @@ Not checked by a tool, but followed everywhere:
 - Style with Tailwind and the project's own colour names. There are no CSS files per component.
 - Every new or changed component gets a story, `Name.stories.tsx`, beside it.
 - Expected failures are return values ([`Result`](../../packages/shared/src/result.ts)), not exceptions.
-- Things that can be undone go through a command. See [The document, commands and undo](./areas/document).
+- Things that can be undone go through a command. See [Document and undo](./areas/document).
 
 ## Branches and commits
 
@@ -107,11 +95,25 @@ Say what changes for the user. GitHub runs all checks for every pull request and
 
 ## Check yourself
 
-1. Which command tells you what is missing on your machine?
-2. Which two checks does `trang check` leave out that GitHub runs?
-3. Why must you save and open the file again, and not only look at the screen?
+<Quiz />
 
-Answers: [Daily work](./answers#workflow).
+Now say these in your own words, and then open the answer.
+
+1. Why must you save and open the file again, and not only look at the screen?
+
+   ::: details Answer
+
+   The screen and the file are made in different ways. One can be right while the other is wrong.
+
+   :::
+
+2. You fixed a bug in the text box. Say what you look at before you push.
+
+   ::: details Answer
+
+   The box after it is closed. Undo and redo. The file after it is saved and opened again. Then `bun run e2e core` and `bun run trang check`.
+
+   :::
 
 ## Where to look next
 
