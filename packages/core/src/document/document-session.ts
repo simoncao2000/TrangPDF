@@ -56,6 +56,9 @@ export interface SessionEngine {
   ): CancellableWork<EngineResult<M>>;
 }
 
+/** Shared by all sessions: what the UI keeps by page id must never match a page of another open file. */
+let nextSourceNumber = 1;
+
 interface RegisteredFont {
   readonly documents: Set<DocId>;
   readonly work: Promise<null>;
@@ -329,7 +332,6 @@ export function createDocumentSession(engine: SessionEngine): DocumentSession {
   let history: History = EMPTY_HISTORY;
   /** Bumped on every load/close so a slow open cannot overwrite a newer one. */
   let generation = 0;
-  let nextSourceNumber = 1;
   /** Where the worker is holding an encrypted file's bytes, plus what is needed to finish opening it. */
   let locked: { lockedId: string; name: string; fileId: string | null } | null = null;
   /** Engine work of edits that has not finished yet. */
