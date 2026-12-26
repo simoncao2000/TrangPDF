@@ -25,6 +25,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type PointerEvent,
 } from "react";
@@ -32,6 +33,7 @@ import { useEditorServices } from "../../editor/hooks";
 import { useMediaQuery } from "../../hooks/use-media-query";
 import { useTextSelection, type PageTextSelection } from "../../state/text-selection-store";
 import { useAnnotationUi } from "../../state/annotation-store";
+import { SELECT_CURSOR } from "../annotations/tool-cursor";
 import { usePageTextObjects } from "../annotations/use-page-annotations";
 import type { PageDrawInfo } from "../viewer/use-page-geometry";
 import { keepGroups, useTextGroups } from "../../state/text-group-store";
@@ -748,7 +750,13 @@ export function PageTextLayer({ page, zoom, width, height, onEmptyDoubleTap }: P
 
   return (
     <>
-      <svg ref={svg} className="pointer-events-none absolute inset-0 overflow-visible" width={width} height={height}>
+      <svg
+        ref={svg}
+        className="pointer-events-none absolute inset-0 overflow-visible"
+        style={tool === "select" ? ({ "--page-cursor": SELECT_CURSOR } as CSSProperties) : undefined}
+        width={width}
+        height={height}
+      >
         {(tool === "select" || tool === "editText") && (
           <rect
             x={0}
@@ -760,7 +768,7 @@ export function PageTextLayer({ page, zoom, width, height, onEmptyDoubleTap }: P
             tabIndex={tool === "select" ? 0 : undefined}
             aria-description={tool === "select" ? "Drag or use Shift and arrow keys to select lines" : undefined}
             fill="transparent"
-            className="pointer-events-auto cursor-text"
+            className="pointer-events-auto cursor-[var(--page-cursor,text)]"
             onDoubleClick={(event) => {
               if (touchPointer.current) return;
               if (event.target !== event.currentTarget) return;

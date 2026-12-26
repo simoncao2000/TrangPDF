@@ -20,6 +20,7 @@ import { cssColor } from "./annotation-display";
 import { AnnotationShape } from "./AnnotationShape";
 import { CLICK_SLOP, extendStroke, rectBetween, shouldDiscardGesture } from "./drawing-geometry";
 import { useImageTool } from "../../state/image-store";
+import { DRAW_CURSOR, HIGHLIGHT_CURSOR } from "./tool-cursor";
 import { signaturePages } from "../signatures/signature-pages";
 
 /** A sticky note's size on the page, in points. */
@@ -52,21 +53,6 @@ interface DrawingSurfaceProps {
 
 const TEXT_MARKUPS: readonly DrawingTool[] = ["highlight", "underline", "strikeout", "squiggly"];
 const isTextTool = (tool: DrawingTool): tool is TextMarkupKind => TEXT_MARKUPS.includes(tool);
-/** @param paths Palette icon strokes. @param tip The nib hotspot. @returns A high contrast page cursor. */
-function inkCursor(paths: readonly string[], tip: string) {
-  const drawing = paths.map((d) => `<path d="${d}"/>`).join("");
-  const svg =
-    '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" ' +
-    'stroke-linecap="round" stroke-linejoin="round">' +
-    `<g fill="#2a2a26" stroke="white" stroke-width="2">${drawing}</g>` +
-    `<g fill="#2a2a26" stroke="#2a2a26" stroke-width="1">${drawing}</g></svg>`;
-  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") ${tip}, crosshair`;
-}
-const DRAW_CURSOR = inkCursor(["M18.414 2.586a2 2 0 0 1 2.828 2.828L7 19.657 3 21l1.343-4z"], "2 12");
-const HIGHLIGHT_CURSOR = inkCursor(
-  ["m9 11-6 6v3h9l3-3", "m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"],
-  "2 12",
-);
 const CURSORS: Record<DrawingTool, string> = {
   note: "cursor-copy",
   highlight: "cursor-text",

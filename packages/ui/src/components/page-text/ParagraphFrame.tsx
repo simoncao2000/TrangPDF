@@ -77,7 +77,7 @@ export const ParagraphFrame = memo(function ParagraphFrame({
         pointerEvents={range ? "none" : "visible"}
         className={[
           "transition-[fill,stroke] duration-(--duration-press) outline-none",
-          !range && "cursor-text hover:fill-paper-focus/8 active:cursor-grabbing",
+          !range && "cursor-[var(--page-cursor,text)] hover:fill-paper-focus/8 active:cursor-grabbing",
           selected && !range ? "fill-paper-focus/8" : "fill-none",
           !withinRange && (selected ? "stroke-paper-focus" : "stroke-paper-focus/35"),
           !withinRange && "hover:stroke-paper-focus focus-visible:stroke-paper-focus",

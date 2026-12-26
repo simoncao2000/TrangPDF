@@ -178,3 +178,23 @@ test("a press on another page lets go of a Select box", async ({ page }) => {
   await expect(rangeOf(page)).toHaveCount(0);
   await expect(page.getByRole("toolbar", { name: "Text formatting" })).toHaveCount(0);
 });
+
+test("the pointer looks like the Select tool's icon, and like a text cursor in Edit text", async ({ page }) => {
+  const boxes = await openWithSelect(page);
+  const [first] = boxes;
+  const onText = { x: first!.x + first!.width / 2, y: first!.y + first!.height / 2 };
+  const onPaper = { x: first!.x - 20, y: first!.y - 6 };
+  /** @param at A place on the page. @returns The pointer there. */
+  const pointer = (at: { x: number; y: number }) =>
+    page.evaluate(({ x, y }) => getComputedStyle(document.elementFromPoint(x, y)!).cursor, at);
+  const arrow = /^url\("data:image\/svg\+xml.*\) 3 3, default$/;
+  expect(await pointer(onPaper)).toMatch(arrow);
+  expect(await pointer(onText)).toMatch(arrow);
+  await drawBox(page, boxes);
+  await page.mouse.up();
+  await expect(rangeOf(page)).toHaveCount(1);
+  expect(await pointer(onText)).toMatch(arrow);
+  await palette(page, ">Edit text");
+  expect(await pointer(onText)).toBe("text");
+  expect(await pointer(onPaper)).toBe("text");
+});
