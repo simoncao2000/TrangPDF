@@ -180,19 +180,19 @@ The app runs in the browser, and the PDF engine runs beside it in a worker. This
 flowchart LR
     subgraph ui["packages/ui · React"]
         direction TB
-        views["<b>Pages and tools</b><br/>viewer, text boxes,<br/>comments, forms"]
+        views["<b>Pages and tools</b><br/>viewer, text,<br/>notes, forms"]
         actions["<b>Actions</b><br/>menus, palette,<br/>shortcuts"]
     end
 
     subgraph core["packages/core · no React"]
         direction TB
-        renderer["<b>Page renderer</b><br/>visible pages first,<br/>bitmap cache"]
-        session["<b>Document session</b><br/>commands,<br/>undo and redo"]
+        renderer["<b>Page renderer</b><br/>visible pages<br/>first, cached"]
+        session["<b>Session</b><br/>commands,<br/>undo and redo"]
     end
 
     subgraph worker["packages/core · in a Web Worker"]
         direction TB
-        pdfium["<b>PDFium</b><br/>reads, draws and<br/>writes the PDF"]
+        pdfium["<b>PDFium</b><br/>reads, draws,<br/>writes PDFs"]
         fonts["<b>HarfBuzz</b><br/>embeds only the<br/>letters used"]
     end
 
@@ -200,7 +200,7 @@ flowchart LR
         files["<b>File adapter</b><br/>open, save,<br/>recent files"]
     end
 
-    device[("<b>Your device</b><br/>nothing is uploaded")]
+    device[("<b>Your device</b><br/>nothing is<br/>uploaded")]
 
     views -- "show" --> renderer
     views -- "edit" --> session
