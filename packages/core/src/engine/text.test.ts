@@ -1,5 +1,6 @@
 /** Text selection geometry through the engine, on a page with two lines of Helvetica. */
 import { beforeAll, describe, expect, it } from "bun:test";
+import { samples } from "../testing/corpus-pages";
 import { corpusFile, createTestEngine } from "../testing/fixtures";
 import type { EngineClient } from "./engine-client";
 
@@ -48,6 +49,11 @@ describe("getTextRects", () => {
         .promise,
     ).toEqual([]);
   });
+
+  it("finds nothing at one point beside a line", async () => {
+    const at = { x: 60, y: 708 };
+    expect(await engine.call("getTextRects", { docId, pageIndex: 0, from: at, to: at }).promise).toEqual([]);
+  });
 });
 
 describe("getTextSelection", () => {
@@ -63,5 +69,33 @@ describe("getTextSelection", () => {
     expect(selection.rects).toHaveLength(2);
     expect(selection.text.startsWith("Tide tables for the headland\n")).toBe(true);
     expect(selection.text.split("\n")[1]?.startsWith("Che")).toBe(true);
+  });
+
+  const FIRST = "Tide tables for the headland";
+  const SECOND = "Check before you walk";
+  it.each([
+    ["from the margin to past the end", { x: 50, y: 708 }, { x: 420, y: 708 }, FIRST],
+    ["from the margin to past the end, backwards", { x: 420, y: 708 }, { x: 50, y: 708 }, FIRST],
+    ["to past the end of a shorter line", { x: 74, y: 708 }, { x: 500, y: 678 }, `${FIRST}\n${SECOND}`],
+    ["to under the last line", { x: 74, y: 678 }, { x: 420, y: 640 }, SECOND],
+    ["from above the first line", { x: 60, y: 760 }, { x: 420, y: 708 }, FIRST],
+    ["from a gap between large words", { x: 122.9, y: 707.7 }, { x: 420, y: 708 }, "tables for the headland"],
+  ])("takes in the text up to an end beside it: %s", async (_, from, to, text) => {
+    const selection = await engine.call("getTextSelection", { docId, pageIndex: 0, from, to }).promise;
+    expect(selection.text.trim()).toBe(text);
+  });
+
+  it("stays in a column when the drag ends in the gap beside it", async () => {
+    const { file, pageIndex } = samples.paper;
+    const page = {
+      docId: (await engine.call("open", { source: { bytes: corpusFile(file) } }).promise).docId,
+      pageIndex,
+    };
+    const lines = await engine.call("getTextObjects", page).promise;
+    const { x, y, width, height } = lines.find(({ text }) => text.startsWith("The survey crew"))!.bounds;
+    const row = y + height / 2;
+    const ends = { from: { x: x + 1, y: row }, to: { x: x + width + 14, y: row } };
+    const { text } = await engine.call("getTextSelection", { ...page, ...ends }).promise;
+    expect(text).toBe("The survey crew walked the northern transect twice each");
   });
 });
