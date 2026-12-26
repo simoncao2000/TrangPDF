@@ -24,16 +24,27 @@ function clearOfFrame(root: HTMLElement, caret: DOMRect): Pick<DOMRect, "left" |
   return top >= BAR_ROOM || bottom + BAR_ROOM <= window.innerHeight ? { left: caret.left, top, bottom } : caret;
 }
 
+/** @param root The editable block. @returns The selection in it, if any. */
+function selectionIn(root: HTMLElement): Range | null {
+  const selection = window.getSelection();
+  return selection?.rangeCount && root.contains(selection.anchorNode) ? selection.getRangeAt(0) : null;
+}
+
+/** @param root The editable block. @returns Where the caret or the start of the selection is, if it can be told. */
+export function caretRect(root: HTMLElement): DOMRect | undefined {
+  const start = selectionIn(root)?.getClientRects()[0];
+  return start && (start.height || start.width) ? start : undefined;
+}
+
 /**
  * Reads the browser's selection position and the visible bottom edge above the keyboard.
  * @param root The editable block.
  * @returns The selection or draft bounds, and the keyboard offset.
  */
 export function anchorOf(root: HTMLElement): Anchor {
-  const selection = window.getSelection();
-  const range = selection?.rangeCount && root.contains(selection.anchorNode) ? selection.getRangeAt(0) : null;
+  const range = selectionIn(root);
   const start = range?.getClientRects()[0];
-  const caret = start && (start.height || start.width) ? start : root.getBoundingClientRect();
+  const caret = caretRect(root) ?? root.getBoundingClientRect();
   const rect = clearOfFrame(root, caret);
   const viewport = window.visualViewport;
   return {

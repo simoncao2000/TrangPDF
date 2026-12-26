@@ -313,9 +313,6 @@ for (const { pointer, file } of [samples.bullets, samples.wordList].flatMap((fil
     await page.keyboard.insertText("X");
     await expect(editor).toHaveText(/^XCount the young trees/);
     await expect(page.locator("[data-page-text-editor] [data-block-marker]")).toHaveCount(0);
-    // Opening the box may scroll the page by a pixel, which a phone's screen rounds to other rows of its own pixels.
-    const scrolled = (await bounds(canvas)).y - originalCanvas.y;
-    await page.getByLabel("Document pages").evaluate((view, by) => (view.scrollTop += by), scrolled);
     expect(await bounds(canvas)).toEqual(originalCanvas);
     const after = await page.screenshot({ clip, caret: "hide" });
     const originalInk = await grayInk(page, before);

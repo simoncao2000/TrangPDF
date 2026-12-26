@@ -11,15 +11,15 @@ function rect(top: number, size = 40): RectLike {
   return { top, bottom: top + size, width: size, height: size };
 }
 
-it("picks the smallest top below the line", () => {
-  expect(pickStripTop([rect(700), rect(500), rect(300)], 400)).toBe(500);
+it("picks the highest strip docked at the bottom, also when it covers the line", () => {
+  expect(pickStripTop([rect(660), rect(640, 60), rect(300)], 700)).toBe(640);
 });
 
 it("ignores zero-size and offscreen candidates", () => {
-  const hidden: RectLike = { top: 450, bottom: 450, width: 0, height: 0 };
-  expect(pickStripTop([hidden, rect(-10), rect(600)], 400)).toBe(600);
+  const hidden: RectLike = { top: 700, bottom: 700, width: 0, height: 0 };
+  expect(pickStripTop([hidden, rect(-10, 800), rect(660)], 700)).toBe(660);
 });
 
-it("returns undefined when nothing qualifies", () => {
-  expect(pickStripTop([rect(100)], 400)).toBeUndefined();
+it("leaves out a bar that floats beside the text", () => {
+  expect(pickStripTop([rect(100), rect(500)], 700)).toBeUndefined();
 });

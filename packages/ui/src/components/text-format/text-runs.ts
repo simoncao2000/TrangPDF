@@ -7,6 +7,7 @@ import {
   type TextRunFamily,
 } from "@pdf-editor/core";
 import {
+  $addUpdateTag,
   $caretRangeFromSelection,
   $createParagraphNode,
   $createTextNode,
@@ -16,6 +17,7 @@ import {
   $isTextNode,
   $splitTextPointCaretSlice,
   getStyleObjectFromCSS,
+  SKIP_SCROLL_INTO_VIEW_TAG,
   type EditorState,
   type ElementNode,
   type RangeSelection,
@@ -144,6 +146,8 @@ export function $createRunNode(run: TextRun, index: number, faceId: (id: string)
  * @returns Nothing.
  */
 export function $loadPageTextRuns(runs: readonly TextRun[], faceId: (id: string) => string): void {
+  // The caret goes where the text was pressed, so the end of the text is nothing to scroll to.
+  $addUpdateTag(SKIP_SCROLL_INTO_VIEW_TAG);
   const paragraph = $createParagraphNode();
   $getRoot().append(paragraph);
   paragraph.append(...runs.map((run, index) => $createRunNode(run, index, faceId)));

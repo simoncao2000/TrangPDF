@@ -14,7 +14,6 @@ import {
   type TextRun,
 } from "@pdf-editor/core";
 import type { PdfRect } from "@pdf-editor/shared";
-import { AutoFocusPlugin } from "@lexical/react/LexicalAutoFocusPlugin";
 import { LexicalComposer } from "@lexical/react/LexicalComposer";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { ContentEditable } from "@lexical/react/LexicalContentEditable";
@@ -54,6 +53,7 @@ import {
   useItemFits,
   useLineEdgeKeys,
   usePlacedCaret,
+  useOpenFocus,
   useRevealOnTouch,
   useSourceFaces,
   useWordClicks,
@@ -334,6 +334,7 @@ function Draft({
     [block, frame],
   );
   const markInteracted = usePlacedCaret(editor, caretAt, ready, itemAt);
+  useOpenFocus(editor, caretAt);
   useRevealOnTouch(editor, touch);
   useWordClicks(editor);
   /** @returns The items as they are now, or null while they are what the box opened with. */
@@ -515,7 +516,6 @@ function Draft({
           onReturn={() => editor.focus()}
         />
         <SelectionAlwaysOnDisplay onReposition={markDraftSelection} />
-        <AutoFocusPlugin />
       </DraftBox>
       {guides}
       <PageTextControls

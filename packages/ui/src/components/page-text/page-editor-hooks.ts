@@ -1,6 +1,7 @@
 /** What the line editor and the paragraph editor share. */
 import type { BlockItem, DocumentSession, EditableBlock, ItemFit, ScreenPoint, TextRun } from "@pdf-editor/core";
 import {
+  $addUpdateTag,
   $getNearestNodeFromDOMNode,
   $isElementNode,
   $getRoot,
@@ -10,6 +11,7 @@ import {
   CLICK_COMMAND,
   COMMAND_PRIORITY_HIGH,
   KEY_DOWN_COMMAND,
+  SKIP_SCROLL_INTO_VIEW_TAG,
   type LexicalEditor,
 } from "lexical";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -168,6 +170,25 @@ export function useWordClicks(editor: LexicalEditor): void {
 export type CaretPlace = ScreenPoint | { readonly endOf: string };
 
 /**
+ * Focuses the text as it opens. What was pressed is on screen already, so then the page stays where it is.
+ * @param editor The text editor.
+ * @param place The click or paragraph that opened the editor, if there was one.
+ * @returns Nothing.
+ */
+export function useOpenFocus(editor: LexicalEditor, place: CaretPlace | undefined): void {
+  const pressed = useRef(place !== undefined && !("endOf" in place));
+  useEffect(() => {
+    editor.update(
+      () => {
+        if (pressed.current) $addUpdateTag(SKIP_SCROLL_INTO_VIEW_TAG);
+        editor.focus(() => editor.getRootElement()?.focus({ preventScroll: true }));
+      },
+      { discrete: true },
+    );
+  }, [editor]);
+}
+
+/**
  * Puts the caret where the text was clicked, once the editor is laid out.
  * @param editor The text editor.
  * @param place The click or paragraph that opened the editor, if there was one.
@@ -201,6 +222,7 @@ export function usePlacedCaret(
     const item = itemAt?.(at);
     const caret = "endOf" in at ? ({ kind: "end" } as const) : caretAtPoint(document, root, at);
     editor.update(() => {
+      if (!atEnd) $addUpdateTag(SKIP_SCROLL_INTO_VIEW_TAG);
       if (item !== undefined) {
         const paragraph = $getRoot().getChildAtIndex(item);
         const edge = $isElementNode(paragraph) ? paragraph[atEnd ? "getLastChild" : "getFirstChild"]() : null;

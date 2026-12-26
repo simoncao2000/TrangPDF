@@ -125,6 +125,8 @@ export function PageViewport({ narrow }: PageViewportProps) {
         style={narrow ? { scrollPaddingBottom: phoneBottomPadding(spacing.padding) } : undefined}
         onFocusCapture={(event) => {
           const target = event.target;
+          // Text that opens on the page was pressed, so it is on screen, and it may be wider than the screen.
+          if (target.closest("[data-page-text-editor]")) return;
           if (narrow && target.matches("input, textarea, select, button, [contenteditable=true]")) {
             requestAnimationFrame(() => {
               if (document.activeElement === target) target.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -143,7 +145,7 @@ export function PageViewport({ narrow }: PageViewportProps) {
         }}
         tabIndex={0}
         aria-label="Document pages"
-        className="relative min-h-0 [touch-action:pan-x_pan-y] overflow-auto bg-canvas outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-inset"
+        className="relative min-h-0 [touch-action:pan-x_pan-y] overflow-auto bg-canvas outline-none [overflow-anchor:none] focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-inset"
       >
         <div
           ref={stackRef}

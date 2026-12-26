@@ -13,7 +13,6 @@ import {
   type TextRun,
   type ScreenPoint,
 } from "@pdf-editor/core";
-import { AutoFocusPlugin } from "@lexical/react/LexicalAutoFocusPlugin";
 import { LexicalComposer } from "@lexical/react/LexicalComposer";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { ContentEditable } from "@lexical/react/LexicalContentEditable";
@@ -40,6 +39,7 @@ import { useTextStyleDraft } from "../text-format/use-text-style";
 import {
   useLineEdgeKeys,
   usePlacedCaret,
+  useOpenFocus,
   useRevealOnTouch,
   useSourceFaces,
   type CaretPlace,
@@ -231,6 +231,7 @@ function Draft({
   ]);
 
   const markInteracted = usePlacedCaret(editor, caretAt, facesReady);
+  useOpenFocus(editor, caretAt);
   useRevealOnTouch(editor, touch);
 
   /** @param keep Whether to commit the draft. @returns Nothing. */
@@ -356,7 +357,6 @@ function Draft({
           onReturn={() => editor.focus()}
         />
         <SelectionAlwaysOnDisplay onReposition={markDraftSelection} />
-        <AutoFocusPlugin />
       </DraftBox>
       {guides}
       <PageTextControls

@@ -1,6 +1,7 @@
 /** A block of page text as editor paragraphs. */
 import { itemLines, type BlockItem, type EditableBlock, type TextRun } from "@pdf-editor/core";
 import {
+  $addUpdateTag,
   $createParagraphNode,
   $getNodeByKey,
   $getRoot,
@@ -8,6 +9,7 @@ import {
   $isTextNode,
   getStyleObjectFromCSS,
   ParagraphNode,
+  SKIP_SCROLL_INTO_VIEW_TAG,
   TextNode,
   type EditorState,
   type ElementNode,
@@ -85,6 +87,8 @@ export function blockPieces(block: EditableBlock): BlockPiece[] {
  * @returns Nothing.
  */
 export function $loadBlock(pieces: readonly BlockPiece[], faceId: (id: string) => string, defaults: RunStyle): void {
+  // The caret goes where the text was pressed, so the end of the text is nothing to scroll to.
+  $addUpdateTag(SKIP_SCROLL_INTO_VIEW_TAG);
   const paragraphs: ParagraphNode[] = [];
   for (const [index, { run, item, line, end }] of pieces.entries()) {
     const paragraph = (paragraphs[item] ??= $createParagraphNode());

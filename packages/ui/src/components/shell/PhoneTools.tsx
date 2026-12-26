@@ -198,11 +198,14 @@ function PhoneToolBar({ editable, recent, onPick, onRecent }: PhoneToolBarProps)
     const bar = barRef.current;
     const host = bar?.parentElement;
     if (!bar || !host) return;
-    /** Publishes layout bounds independently of entry transforms. @returns Nothing. */
+    /**
+     * Publishes layout bounds independently of entry transforms. The room stays while text is open and the dock is
+     * away: without it the end of the document would move as the text opens.
+     * @returns Nothing.
+     */
     function measure() {
       if (!bar || !host) return;
-      const barTop = hasDraft ? host.clientHeight : bar.offsetTop;
-      const height = phoneChromeHeight(host.clientHeight, barTop);
+      const height = phoneChromeHeight(host.clientHeight, bar.offsetTop);
       host.style.setProperty("--phone-chrome-bottom", `${height}px`);
     }
     measure();
@@ -213,7 +216,7 @@ function PhoneToolBar({ editable, recent, onPick, onRecent }: PhoneToolBarProps)
       observer.disconnect();
       host.style.removeProperty("--phone-chrome-bottom");
     };
-  }, [hasDraft]);
+  }, []);
 
   useEffect(() => {
     /** @param y Pointer position in viewport pixels. @returns Whether it overlaps the dock vertically. */

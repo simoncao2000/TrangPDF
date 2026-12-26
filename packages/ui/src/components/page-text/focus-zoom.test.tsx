@@ -2,7 +2,7 @@ import { expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DraftBox } from "../text-format/DraftBox";
 import { FOCUS_ZOOM_MIN_PX, focusZoomFactor } from "./focus-zoom";
-import { revealDelta } from "./reveal-line";
+import { REVEAL_MARGIN_PX, revealDelta } from "./reveal-line";
 
 it("keeps the computed font size at the floor and leaves large text alone", () => {
   expect(focusZoomFactor(10, true) * 10).toBeCloseTo(FOCUS_ZOOM_MIN_PX);
@@ -25,9 +25,10 @@ it("inflates the editable to >=16px while its painted box equals the line box", 
   expect(size * scale).toBeCloseTo(fontPx);
 });
 
-it("scrolls only as far as needed to reveal the line", () => {
+it("scrolls only a line that is covered, and only as far as needed", () => {
   const band = { top: 0, bottom: 400 };
   expect(revealDelta({ top: 100, bottom: 120 }, band)).toBe(0);
-  expect(revealDelta({ top: 380, bottom: 400 }, band)).toBeGreaterThan(0);
-  expect(revealDelta({ top: -30, bottom: -10 }, band)).toBeLessThan(0);
+  expect(revealDelta({ top: 380, bottom: 400 }, band)).toBe(0);
+  expect(revealDelta({ top: 390, bottom: 410 }, band)).toBe(10 + REVEAL_MARGIN_PX);
+  expect(revealDelta({ top: -30, bottom: -10 }, band)).toBe(-30 - REVEAL_MARGIN_PX);
 });
