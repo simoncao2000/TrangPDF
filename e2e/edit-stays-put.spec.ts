@@ -165,6 +165,29 @@ test("phone gestures: opening text at the end of the document leaves the page wh
   expect(await paper(page)).toEqual(home);
 });
 
+test("phone gestures: opening text low on the screen does not press the bar that comes up there", async ({
+  page,
+}, info) => {
+  await openForEditing(page, await singlePage(info, samples.paper));
+  await zoomTo(page, 1632);
+  await openAt(page, await textNear(page, { x: 0.5, y: 0.35 }));
+  const strip = await bounds(page.getByRole("toolbar", { name: "Text formatting" }));
+  await page.keyboard.press("Escape");
+  await expect(editorOf(page)).toHaveCount(0);
+  const at = { x: 20, y: strip.y + 20 };
+  const view = page.getByLabel("Document pages");
+  await expect
+    .poll(async () => {
+      await view.evaluate((element) => element.scrollBy(0, 5));
+      return page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.getAttribute("aria-label"), at);
+    })
+    .toMatch(/^Edit text: /);
+  await openAt(page, at);
+  await expect(page.getByRole("dialog", { name: "Font" })).toHaveCount(0);
+  await page.getByRole("button", { name: /^Font: / }).tap();
+  await expect(page.getByRole("dialog", { name: "Font" })).toBeVisible();
+});
+
 test("phone gestures: the keyboard moves the page only when it covers the line, and only up", async ({
   page,
 }, info) => {

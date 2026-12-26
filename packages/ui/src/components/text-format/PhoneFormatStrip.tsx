@@ -1,4 +1,5 @@
 import { Check, ChevronDown, List, Minus, Plus } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { FontSizeInput } from "./FontSizeInput";
 import type { FormatPanel } from "./FormatBar";
 import { colorHex, displayFont, type RunStyle } from "./text-runs";
@@ -34,11 +35,25 @@ export function PhoneFormatStrip({
 }: PhoneFormatStripProps) {
   const font = displayFont(style);
   const size = style.fontSize === null ? null : displayTextSize(style.fontSize);
+  // The strip can come up under the finger that opened the text, before the browser sends that press's click.
+  const pressed = useRef(false);
+  useEffect(() => {
+    /** @returns Nothing. */
+    const press = () => {
+      pressed.current = true;
+    };
+    window.addEventListener("pointerdown", press, { capture: true, once: true });
+    return () => window.removeEventListener("pointerdown", press, true);
+  }, []);
   return (
     <div
       role="toolbar"
       aria-label="Text formatting"
       onMouseDown={(event) => event.preventDefault()}
+      onClickCapture={(event) => {
+        // A keyboard or screen reader clicks without a press, and then the detail is 0.
+        if (!pressed.current && event.detail) event.stopPropagation();
+      }}
       className="grid grid-cols-[repeat(6,minmax(--spacing(11),1fr))] border-y border-divider bg-toolbar text-sm text-ink"
     >
       <button
