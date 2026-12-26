@@ -64,6 +64,8 @@ function suite(where: string) {
   test(`${where}: new text keeps its frame when it closes, is undone and is reopened`, async ({ page }, info) => {
     await openForEditing(page, corpus("text.pdf"));
     await startText(page, { x: 0.2, y: 0.4 });
+    const format = page.getByRole("toolbar", { name: "Text formatting" });
+    await expect(format.getByRole("textbox", { name: "Font size" })).toHaveValue("9");
     await page.keyboard.type("one two three");
     await expectHugs(page, outlineOf(page));
     const typed = await bounds(outlineOf(page));
@@ -85,7 +87,9 @@ function suite(where: string) {
   test(`${where}: new text wraps before the page edge and keeps the width it is given`, async ({ page }, info) => {
     await openForEditing(page, corpus("text.pdf"));
     const { sheet } = await startText(page, { x: 0.5, y: 0.4 });
-    await page.keyboard.type("several plain words that keep running on until they meet the edge of the page");
+    await page.keyboard.type(
+      "several plain words that keep running on until they meet the edge of the page, and then go on below for a while",
+    );
     const wrapped = await bounds(outlineOf(page));
     expect(wrapped.x + wrapped.width).toBeLessThanOrEqual(sheet.x + sheet.width);
     await drag(page, await middle(control(page, "Resize text box from the right")), { x: -wrapped.width / 3, y: 0 });
