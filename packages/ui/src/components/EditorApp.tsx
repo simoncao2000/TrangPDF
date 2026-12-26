@@ -68,7 +68,7 @@ function Editor() {
 
   useActionKeys({ modalOpen, narrow, dragging, hasTabs });
 
-  // Toast actions and annotation selection belong to the document they were shown for.
+  // A toast and annotation selection belong to the document they were shown for.
   useEffect(() => {
     if (status === "loading" || status === "empty") {
       dismissToast();

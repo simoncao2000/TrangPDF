@@ -37,7 +37,7 @@ test.describe(
 
         await dblclickCenter(page, remove);
         await expect(toolbar.getByText("of 2")).toBeVisible();
-        await page.getByRole("button", { name: "Undo", exact: true }).last().click();
+        await page.getByRole("button", { name: /^Undo / }).click();
         await expect(toolbar.getByText("of 3")).toBeVisible();
 
         await first.hover();
@@ -74,7 +74,8 @@ test.describe(
         await expect(move).toBeVisible();
         await remove.click();
         await expect(third).toHaveCount(0);
-        await page.getByRole("button", { name: "Undo", exact: true }).last().click();
+        await expect(page.getByRole("button", { name: "Dismiss" })).toHaveCount(0);
+        await page.getByRole("button", { name: /^Undo / }).click();
         await expect(third).toBeVisible();
         await expect(remove).toBeHidden();
         await expect(move).toBeHidden();
@@ -106,14 +107,14 @@ test.describe(
         expect(y + height).toBeLessThanOrEqual(820);
 
         await menu.getByRole("menuitem", { name: "Blank page" }).click();
-        await expect(page.getByText("Added a blank page")).toBeVisible();
+        await expect(page.getByRole("status").getByText("Added a blank page")).toHaveClass("sr-only");
         const added = rail.getByRole("button", { name: "Page 2", exact: true });
         await expect(added).toHaveAttribute("aria-current", "page");
         await expect(added).toBeInViewport();
         await expect(page.locator('[data-page][aria-label="Page 2"]')).toBeInViewport();
         await expect(page.getByRole("textbox", { name: "Page number" })).toHaveValue("2");
 
-        await page.getByRole("button", { name: "Undo", exact: true }).last().click();
+        await page.getByRole("button", { name: /^Undo / }).click();
         await expect(added).toHaveCount(0);
         await expect(page.locator('[data-page][aria-label="Page 2"]')).toHaveCount(0);
       },

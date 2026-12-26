@@ -1,5 +1,4 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { fn } from "storybook/test";
 import { Button } from "./Button";
 import { Toaster } from "./Toaster";
 import { useToast } from "../../state/toast-store";
@@ -8,9 +7,7 @@ import { useToast } from "../../state/toast-store";
 function Example() {
   return (
     <>
-      <Button onClick={() => useToast.getState().show("Page deleted.", { action: { label: "Undo", run: fn() } })}>
-        Show toast
-      </Button>
+      <Button onClick={() => useToast.getState().show("Saved report.pdf")}>Show toast</Button>
       <Toaster />
     </>
   );

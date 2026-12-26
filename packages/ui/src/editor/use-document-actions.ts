@@ -1,6 +1,6 @@
 /**
  * Every edit and save the UI offers, in one place: runs the command through the session, confirms it
- * with a toast (with Undo), and gets save targets from the FileAdapter at click time.
+ * to screen readers, and gets save targets from the FileAdapter at click time.
  */
 import {
   EngineCallError,
@@ -73,19 +73,21 @@ export function useDocumentActions(): DocumentActions {
   const show = useToast((state) => state.show);
   const ask = useLeaveGuard((state) => state.ask);
 
+  const confirm = useCallback((message: string) => show(message, { tone: "spoken" }), [show]);
+
   const undoNow = useCallback(async () => {
     await session.prepared();
     const label = session.store.getState().undoLabel;
     session.undo();
-    if (label) show(`Undone: ${label.toLowerCase()}`, { action: { label: "Redo", run: () => session.redo() } });
-  }, [session, show]);
+    if (label) confirm(`Undone: ${label.toLowerCase()}`);
+  }, [session, confirm]);
 
   const redoNow = useCallback(async () => {
     await session.prepared();
     const label = session.store.getState().redoLabel;
     session.redo();
-    if (label) show(`Redone: ${label.toLowerCase()}`, { action: { label: "Undo", run: () => session.undo() } });
-  }, [session, show]);
+    if (label) confirm(`Redone: ${label.toLowerCase()}`);
+  }, [session, confirm]);
 
   /** Page numbers (1-based) of page ids in the current order. */
   const numbersOf = useCallback(
@@ -97,11 +99,6 @@ export function useDocumentActions(): DocumentActions {
         .filter((n) => n > 0);
     },
     [session],
-  );
-
-  const confirm = useCallback(
-    (message: string) => show(message, { action: { label: "Undo", run: () => session.undo() } }),
-    [session, show],
   );
 
   const writeWith = useCallback(

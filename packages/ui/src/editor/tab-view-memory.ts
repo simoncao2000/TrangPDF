@@ -24,7 +24,7 @@ export function useTabViewMemory(activeId: string | null): void {
     const restored = activeId ? saved.current.get(activeId) : undefined;
     if (restored) viewer.restore(restored);
     else viewer.reset();
-    // A selected annotation, and a toast's Undo, belong to the tab they were made in.
+    // A selected annotation and a toast belong to the tab they were made in.
     useAnnotationUi.getState().select(null);
     useToast.getState().dismiss();
   }, [activeId]);

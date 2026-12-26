@@ -7,7 +7,7 @@ import { useToast } from "../../state/toast-store";
 import { annotationName } from "./annotation-display";
 
 /**
- * Keys for the selected annotation: Delete or Backspace removes it (with an Undo toast), Escape
+ * Keys for the selected annotation: Delete or Backspace removes it, Escape
  * lets go of it.
  * @param enabled Turn off while a dialog is open.
  * @returns Nothing.
@@ -24,7 +24,7 @@ export function useAnnotationShortcuts(enabled: boolean): void {
     select(null);
     if (!target) return;
     session.dispatch((content) => deleteAnnotations(content, selected.pageId, [target]));
-    show(`${annotationName(target)} deleted`, { action: { label: "Undo", run: () => session.undo() } });
+    show(`${annotationName(target)} deleted`, { tone: "spoken" });
   }, [session, selected, select, show]);
 
   useShortcuts(

@@ -132,7 +132,9 @@ test("undo right after a text box was closed takes back that edit, not the one b
   await page.keyboard.insertText("Second ");
   await page.keyboard.press("Enter");
   await page.keyboard.press("ControlOrMeta+z");
-  await expect(page.getByRole("status").getByText("Undone: edit text")).toBeVisible();
+  // Only a screen reader is told: the page itself shows what happened.
+  await expect(page.getByRole("status").getByText("Undone: edit text")).toHaveClass("sr-only");
+  await expect(page.getByRole("button", { name: "Dismiss" })).toHaveCount(0);
   await expect(editedLine(page)).toBeVisible();
   await expect(page.getByRole("button", { name: /^Edit text: Second / })).toHaveCount(0);
 });
